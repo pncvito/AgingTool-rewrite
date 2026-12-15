@@ -1,41 +1,66 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgingTool.Shared.Contracts.Recipe;
 
 namespace AgingTool.Shared.Contracts.Aging;
 
-/// <summary>看板统计：轴循环、气缸、DO、DI、报警、定位超差。</summary>
+/// <summary>历史和报表共用的运行统计。属性名与现场日文件一致。</summary>
 public sealed class AgingRunStats
 {
     [JsonPropertyName("AxisCycles")]
     public long AxisCycles { get; set; }
 
-    [JsonPropertyName("CylinderCycles")]
-    public long CylinderCycles { get; set; }
+    [JsonPropertyName("CylinderActions")]
+    public long CylinderActions { get; set; }
 
-    [JsonPropertyName("DoCycles")]
-    public long DoCycles { get; set; }
+    [JsonPropertyName("DoToggles")]
+    public long DoToggles { get; set; }
 
-    [JsonPropertyName("DiCycles")]
-    public long DiCycles { get; set; }
+    [JsonPropertyName("DiEvents")]
+    public long DiEvents { get; set; }
 
     [JsonPropertyName("AlarmCount")]
     public long AlarmCount { get; set; }
 
-    [JsonPropertyName("AccuracyOutOfTolerance")]
-    public long AccuracyOutOfTolerance { get; set; }
+    [JsonPropertyName("DiAssertFails")]
+    public long DiAssertFails { get; set; }
+
+    [JsonPropertyName("CycleCount")]
+    public long CycleCount { get; set; }
+
+    [JsonPropertyName("LastCycleSeconds")]
+    public double LastCycleSeconds { get; set; }
+
+    [JsonPropertyName("AvgCycleSeconds")]
+    public double AvgCycleSeconds { get; set; }
+
+    [JsonPropertyName("AccuracyChecks")]
+    public long AccuracyChecks { get; set; }
+
+    [JsonPropertyName("AccuracyFails")]
+    public long AccuracyFails { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
     public AgingRunStats Copy() => new()
     {
         AxisCycles = AxisCycles,
-        CylinderCycles = CylinderCycles,
-        DoCycles = DoCycles,
-        DiCycles = DiCycles,
+        CylinderActions = CylinderActions,
+        DoToggles = DoToggles,
+        DiEvents = DiEvents,
         AlarmCount = AlarmCount,
-        AccuracyOutOfTolerance = AccuracyOutOfTolerance,
+        DiAssertFails = DiAssertFails,
+        CycleCount = CycleCount,
+        LastCycleSeconds = LastCycleSeconds,
+        AvgCycleSeconds = AvgCycleSeconds,
+        AccuracyChecks = AccuracyChecks,
+        AccuracyFails = AccuracyFails,
+        ExtensionData = ExtensionData is null ? null : new Dictionary<string, JsonElement>(ExtensionData),
     };
 }
 
-/// <summary>引擎当前看板。事件里传递的实例是快照，订阅方不要修改。</summary>
+/// <summary>引擎当前看板。事件里传递的实例是快照，订阅方不要修改。这不是日文件记录。</summary>
 public sealed class AgingRunData
 {
     public string? RunId { get; set; }
@@ -84,19 +109,34 @@ public sealed class AgingRunData
 }
 
 /// <summary>
-/// 日历史中的一条运行。进行中快照的 <c>EndTime</c> 与 <c>FinalState</c> 为空。
-/// 写入开始日那天的日文件，按 <c>RunId</c> 更新。
+/// 日历史中的一条运行。日文件本身是这种记录的 JSON 数组。
+/// 进行中快照的 <c>EndTime</c> 与 <c>FinalState</c> 为空。
+/// <c>FinalState</c> 保存 <see cref="StoredFinalState"/> 文本，不用枚举。
 /// </summary>
 public sealed class AgingSessionRecord
 {
-    [JsonPropertyName("RunId")]
-    public string RunId { get; set; } = "";
+    private List<JsonElement> _faults = [];
+
+    private List<JsonElement> _events = [];
+
+    private List<AccuracyRecord> _accuracyRecords = [];
+
+    private AgingRunStats _stats = new();
+
+    [JsonPropertyName("Id")]
+    public string Id { get; set; } = "";
+
+    [JsonPropertyName("RecipeId")]
+    public string RecipeId { get; set; } = "";
+
+    [JsonPropertyName("RecipeName")]
+    public string RecipeName { get; set; } = "";
+
+    [JsonPropertyName("MachineType")]
+    public string MachineType { get; set; } = "";
 
     [JsonPropertyName("Operator")]
     public string Operator { get; set; } = "";
-
-    [JsonPropertyName("LineStation")]
-    public string LineStation { get; set; } = "";
 
     [JsonPropertyName("StartTime")]
     public DateTimeOffset StartTime { get; set; }
@@ -104,77 +144,121 @@ public sealed class AgingSessionRecord
     [JsonPropertyName("EndTime")]
     public DateTimeOffset? EndTime { get; set; }
 
-    [JsonPropertyName("FinalState")]
-    public AgingFinalState? FinalState { get; set; }
-
-    [JsonPropertyName("FailureReason")]
-    public string? FailureReason { get; set; }
-
-    [JsonPropertyName("RunMode")]
-    public RunMode RunMode { get; set; }
-
-    [JsonPropertyName("RepeatTimes")]
-    public int RepeatTimes { get; set; }
-
-    [JsonPropertyName("DurationHours")]
-    public double DurationHours { get; set; }
+    [JsonPropertyName("TotalCycles")]
+    public int TotalCycles { get; set; }
 
     [JsonPropertyName("CompletedCycles")]
     public int CompletedCycles { get; set; }
 
-    [JsonPropertyName("Stats")]
-    public AgingRunStats Stats { get; set; } = new();
-}
+    [JsonPropertyName("IsSuccess")]
+    public bool IsSuccess { get; set; }
 
-/// <summary>一天的历史文件。</summary>
-public sealed class HistoryDayDocument
-{
-    private List<AgingSessionRecord> _sessions = [];
+    [JsonPropertyName("FailureReason")]
+    public string? FailureReason { get; set; }
 
-    [JsonPropertyName("Sessions")]
-    public List<AgingSessionRecord> Sessions
+    [JsonPropertyName("Faults")]
+    public List<JsonElement> Faults
     {
-        get => _sessions;
-        set => _sessions = value ?? [];
+        get => _faults;
+        set => _faults = value ?? [];
     }
+
+    [JsonPropertyName("MachineId")]
+    public string MachineId { get; set; } = "";
+
+    [JsonPropertyName("MachineName")]
+    public string MachineName { get; set; } = "";
+
+    [JsonPropertyName("RunMode")]
+    public RunMode RunMode { get; set; }
+
+    [JsonPropertyName("DurationHours")]
+    public double DurationHours { get; set; }
+
+    [JsonPropertyName("FinalState")]
+    public string? FinalState { get; set; }
+
+    [JsonPropertyName("Stats")]
+    public AgingRunStats Stats
+    {
+        get => _stats;
+        set => _stats = value ?? new();
+    }
+
+    [JsonPropertyName("Events")]
+    public List<JsonElement> Events
+    {
+        get => _events;
+        set => _events = value ?? [];
+    }
+
+    [JsonPropertyName("AccuracyRecords")]
+    public List<AccuracyRecord> AccuracyRecords
+    {
+        get => _accuracyRecords;
+        set => _accuracyRecords = value ?? [];
+    }
+
+    [JsonPropertyName("AccuracyTolerance")]
+    public double AccuracyTolerance { get; set; }
+
+    [JsonPropertyName("DryRun")]
+    public bool DryRun { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-/// <summary>一次定位抽检。超差只记录，不停机。</summary>
+/// <summary>一次定位抽检。精度文件是这种记录的 JSON 数组。</summary>
 public sealed class AccuracyRecord
 {
     [JsonPropertyName("Time")]
     public DateTimeOffset Time { get; set; }
 
+    [JsonPropertyName("Cycle")]
+    public int Cycle { get; set; }
+
+    [JsonPropertyName("AxisId")]
+    public string AxisId { get; set; } = "";
+
     [JsonPropertyName("AxisName")]
     public string AxisName { get; set; } = "";
+
+    [JsonPropertyName("AxisGroup")]
+    public string AxisGroup { get; set; } = "";
 
     [JsonPropertyName("Target")]
     public double Target { get; set; }
 
-    [JsonPropertyName("Actual")]
-    public double Actual { get; set; }
+    [JsonPropertyName("TargetPos")]
+    public double TargetPos { get; set; }
 
-    [JsonPropertyName("Error")]
-    public double Error { get; set; }
+    [JsonPropertyName("ActualPos")]
+    public double ActualPos { get; set; }
 
-    [JsonPropertyName("OutOfTolerance")]
-    public bool OutOfTolerance { get; set; }
-}
+    [JsonPropertyName("Deviation")]
+    public double Deviation { get; set; }
 
-/// <summary><c>Data/History/Accuracy/{RunId}.json</c>。</summary>
-public sealed class AccuracyDocument
-{
-    [JsonPropertyName("RunId")]
-    public string RunId { get; set; } = "";
+    [JsonPropertyName("Pass")]
+    public bool Pass { get; set; }
 
-    private List<AccuracyRecord> _records = [];
+    [JsonPropertyName("SpeedName")]
+    public string SpeedName { get; set; } = "";
 
-    [JsonPropertyName("Records")]
-    public List<AccuracyRecord> Records
-    {
-        get => _records;
-        set => _records = value ?? [];
-    }
+    [JsonPropertyName("SpeedValue")]
+    public double SpeedValue { get; set; }
+
+    [JsonPropertyName("AccTime")]
+    public double AccTime { get; set; }
+
+    [JsonPropertyName("DecTime")]
+    public double DecTime { get; set; }
+
+    [JsonPropertyName("LoadStatus")]
+    public AxisLoadStatus LoadStatus { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public enum RunEventKind
@@ -187,5 +271,5 @@ public enum RunEventKind
     Fault = 5,
 }
 
-/// <summary>运行日志的一行。界面保留最近 <see cref="AgingLimits.RunLogUiLimit"/> 行。</summary>
+/// <summary>运行日志的一行，只在内存里传递。界面保留最近 <see cref="AgingLimits.RunLogUiLimit"/> 行。</summary>
 public sealed record RunEvent(DateTimeOffset Time, RunEventKind Kind, AgingEngineState State, string Message);

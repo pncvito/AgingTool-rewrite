@@ -1,30 +1,8 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgingTool.Shared.Contracts;
 
 namespace AgingTool.Shared.Contracts.Audit;
-
-public static class AuditCategories
-{
-    public const string Login = "登录";
-
-    public const string Aging = "老化";
-
-    public const string Alarm = "告警";
-
-    public const string Motion = "板卡";
-
-    public const string Recipe = "配置";
-
-    public const string Report = "报表";
-
-    public const string LineStation = "线体工站";
-
-    public const string Shutdown = "关机";
-
-    public const string FindTravel = "寻限位";
-
-    public const string Debug = "调试";
-}
 
 public static class AuditUsers
 {
@@ -37,7 +15,9 @@ public sealed record OperationLogWrite
 {
     public string Category { get; init; } = "";
 
-    public string Message { get; init; } = "";
+    public string Action { get; init; } = "";
+
+    public string Detail { get; init; } = "";
 
     public bool Success { get; init; } = true;
 
@@ -58,8 +38,11 @@ public sealed class OperationLogEntry
     [JsonPropertyName("Category")]
     public string Category { get; set; } = "";
 
-    [JsonPropertyName("Message")]
-    public string Message { get; set; } = "";
+    [JsonPropertyName("Action")]
+    public string Action { get; set; } = "";
+
+    [JsonPropertyName("Detail")]
+    public string Detail { get; set; } = "";
 
     [JsonPropertyName("Success")]
     public bool Success { get; set; }
@@ -69,6 +52,9 @@ public sealed class OperationLogEntry
 
     [JsonPropertyName("Chain")]
     public string? Chain { get; set; }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 public sealed record AuditQuery
@@ -80,7 +66,7 @@ public sealed record AuditQuery
 
     public string? Category { get; init; }
 
-    /// <summary>匹配用户、类别和消息，不区分大小写。</summary>
+    /// <summary>匹配用户、类别、Action 和 Detail，不区分大小写。</summary>
     public string? Keyword { get; init; }
 }
 

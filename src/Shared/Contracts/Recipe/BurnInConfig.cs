@@ -1,21 +1,22 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace AgingTool.Shared.Contracts.Recipe;
 
 /// <summary>
-/// <c>Burnin/Config/BurnIn.json</c>。属性名、默认值和 <see cref="RunMode"/> 数值与 SPEC §6.3 一致。
+/// <c>Burnin/Config/BurnIn.json</c>。属性名、默认值和枚举数值与 SPEC §6.3 及现场文件一致。
 /// 未知属性放在 <see cref="ExtensionData"/>，保存时原样写回。
 /// </summary>
 public sealed class BurnInConfig
 {
-    [JsonPropertyName("RepeatTimes")]
-    public int RepeatTimes { get; set; } = BurnInDefaults.RepeatTimes;
-
     private List<BurnInTask> _tasks = [];
 
-    private JsonArray _mutexGroups = new();
+    private List<BurnInMutexGroup> _mutexGroups = [];
+
+    private List<BurnInAxis>? _endStep;
+
+    [JsonPropertyName("RepeatTimes")]
+    public int RepeatTimes { get; set; } = BurnInDefaults.RepeatTimes;
 
     [JsonPropertyName("Tasks")]
     public List<BurnInTask> Tasks
@@ -24,19 +25,24 @@ public sealed class BurnInConfig
         set => _tasks = value ?? [];
     }
 
-    /// <summary>仅文件。元素结构 SPEC 未展开，按原始 JSON 保留。</summary>
+    /// <summary>仅文件。每组含 <c>GroupName</c> 和完整轴条目 <c>Axes</c>。</summary>
     [JsonPropertyName("MutexGroups")]
-    public JsonArray MutexGroups
+    public List<BurnInMutexGroup> MutexGroups
     {
         get => _mutexGroups;
-        set => _mutexGroups = value ?? new JsonArray();
+        set => _mutexGroups = value ?? [];
     }
 
     /// <summary>
     /// 仅文件。null 表示所有启用往复轴都做收尾；空数组表示不收尾。
+    /// 元素与步骤轴相同。
     /// </summary>
     [JsonPropertyName("EndStep")]
-    public JsonNode? EndStep { get; set; }
+    public List<BurnInAxis>? EndStep
+    {
+        get => _endStep;
+        set => _endStep = value;
+    }
 
     [JsonPropertyName("RunMode")]
     public RunMode RunMode { get; set; } = RunMode.Cycle;
@@ -72,22 +78,34 @@ public sealed class BurnInConfig
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 
     [JsonIgnore]
-    public bool EndsAllEnabledAxes =>
-        EndStep is null || EndStep.GetValueKind() is JsonValueKind.Null or JsonValueKind.Undefined;
+    public bool EndsAllEnabledAxes => EndStep is null;
 
     [JsonIgnore]
-    public bool SkipsFinishMove => EndStep is JsonArray { Count: 0 };
+    public bool SkipsFinishMove => EndStep is { Count: 0 };
+}
+
+/// <summary>互斥组。仅文件。<c>Axes</c> 是完整轴条目。</summary>
+public sealed class BurnInMutexGroup
+{
+    private List<BurnInAxis> _axes = [];
+
+    [JsonPropertyName("GroupName")]
+    public string GroupName { get; set; } = "";
+
+    [JsonPropertyName("Axes")]
+    public List<BurnInAxis> Axes
+    {
+        get => _axes;
+        set => _axes = value ?? [];
+    }
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 /// <summary>老化步骤。JSON 名与 SPEC §6.3 的 <c>BurnInTask</c> 字段一致。</summary>
 public sealed class BurnInTask
 {
-    [JsonPropertyName("TaskName")]
-    public string TaskName { get; set; } = "";
-
-    [JsonPropertyName("Enabled")]
-    public bool Enabled { get; set; } = true;
-
     private List<BurnInAxis> _axes = [];
 
     private List<BurnInCylinder> _cylinders = [];
@@ -96,7 +114,13 @@ public sealed class BurnInTask
 
     private List<BurnInDoSignal> _doSignals = [];
 
-    private List<BurnInSafeAxis> _safeAxes = [];
+    private List<BurnInAxis> _safeAxes = [];
+
+    [JsonPropertyName("TaskName")]
+    public string TaskName { get; set; } = "";
+
+    [JsonPropertyName("Enabled")]
+    public bool Enabled { get; set; } = true;
 
     [JsonPropertyName("Axes")]
     public List<BurnInAxis> Axes
@@ -126,8 +150,9 @@ public sealed class BurnInTask
         set => _doSignals = value ?? [];
     }
 
+    /// <summary>安全轴，字段与往复轴相同，含 <c>Enabled</c>。</summary>
     [JsonPropertyName("SafeAxes")]
-    public List<BurnInSafeAxis> SafeAxes
+    public List<BurnInAxis> SafeAxes
     {
         get => _safeAxes;
         set => _safeAxes = value ?? [];
@@ -137,7 +162,7 @@ public sealed class BurnInTask
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-/// <summary>步骤内的往复轴。</summary>
+/// <summary>步骤内的轴，也用于安全轴、互斥组成员和收尾轴。</summary>
 public sealed class BurnInAxis
 {
     [JsonPropertyName("AxisGroup")]
@@ -178,65 +203,59 @@ public sealed class BurnInAxis
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-/// <summary>步骤开始时先走到安全位的轴。</summary>
-public sealed class BurnInSafeAxis
-{
-    [JsonPropertyName("AxisGroup")]
-    public string AxisGroup { get; set; } = "";
-
-    [JsonPropertyName("AxisIndex")]
-    public int AxisIndex { get; set; }
-
-    [JsonPropertyName("AxisName")]
-    public string AxisName { get; set; } = "";
-
-    [JsonPropertyName("SafePos")]
-    public double SafePos { get; set; }
-
-    [JsonPropertyName("SpeedName")]
-    public string SpeedName { get; set; } = BurnInDefaults.SpeedName;
-
-    [JsonExtensionData]
-    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
-}
-
-/// <summary>步骤内气缸。<c>DelayMs</c> 默认 500。名称对应硬件气缸，SPEC 未再展开其余字段。</summary>
+/// <summary>步骤内气缸。名称为 <c>CylinderName</c>，<c>DelayMs</c> 为小数，默认 500。</summary>
 public sealed class BurnInCylinder
 {
-    [JsonPropertyName("Name")]
-    public string Name { get; set; } = "";
+    [JsonPropertyName("CylinderName")]
+    public string CylinderName { get; set; } = "";
+
+    [JsonPropertyName("Enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("Remark")]
+    public string Remark { get; set; } = "";
 
     [JsonPropertyName("DelayMs")]
-    public int DelayMs { get; set; } = BurnInDefaults.DelayMs;
+    public double DelayMs { get; set; } = BurnInDefaults.DelayMs;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-/// <summary>步骤内 DO。<c>DelayMs</c> 默认 500。<c>Value</c> 为该步目标电平，true 表示打开。</summary>
+/// <summary>步骤内 DO。名称为 <c>DoName</c>，<c>DelayMs</c> 为小数，默认 500。</summary>
 public sealed class BurnInDoSignal
 {
-    [JsonPropertyName("Name")]
-    public string Name { get; set; } = "";
+    [JsonPropertyName("DoName")]
+    public string DoName { get; set; } = "";
 
-    [JsonPropertyName("Value")]
-    public bool Value { get; set; } = true;
+    [JsonPropertyName("Enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("Remark")]
+    public string Remark { get; set; } = "";
 
     [JsonPropertyName("DelayMs")]
-    public int DelayMs { get; set; } = BurnInDefaults.DelayMs;
+    public double DelayMs { get; set; } = BurnInDefaults.DelayMs;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
 /// <summary>
-/// 步骤内 DI。<c>SampleSeconds</c> 默认 4，小于等于 0 时引擎按 4 秒采样。
-/// <c>ExpectedLevel</c> 取 -1（不判断电平）、0（低）或 1（高）。
+/// 步骤内 DI。名称为 <c>DiName</c>。
+/// <c>SampleSeconds</c> 默认 4，小于等于 0 时引擎按 4 秒采样。
+/// <c>ExpectedLevel</c> 默认 -1（不判断），0 为低，1 为高。
 /// </summary>
 public sealed class BurnInDiSignal
 {
-    [JsonPropertyName("Name")]
-    public string Name { get; set; } = "";
+    [JsonPropertyName("DiName")]
+    public string DiName { get; set; } = "";
+
+    [JsonPropertyName("Enabled")]
+    public bool Enabled { get; set; } = true;
+
+    [JsonPropertyName("Remark")]
+    public string Remark { get; set; } = "";
 
     [JsonPropertyName("SampleSeconds")]
     public double SampleSeconds { get; set; } = BurnInDefaults.SampleSeconds;
@@ -245,7 +264,7 @@ public sealed class BurnInDiSignal
     public int MinToggleCount { get; set; }
 
     [JsonPropertyName("ExpectedLevel")]
-    public int ExpectedLevel { get; set; }
+    public int ExpectedLevel { get; set; } = BurnInDefaults.ExpectedLevel;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

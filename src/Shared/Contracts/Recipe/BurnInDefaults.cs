@@ -1,6 +1,6 @@
 namespace AgingTool.Shared.Contracts.Recipe;
 
-/// <summary>SPEC §6.3 表中的默认值。</summary>
+/// <summary>SPEC §6.3 表中的默认值。气缸和 DO 的 <c>DelayMs</c> 是小数。</summary>
 public static class BurnInDefaults
 {
     public const int RepeatTimes = 1;
@@ -15,7 +15,10 @@ public static class BurnInDefaults
 
     public const string SpeedName = "WorkSpeed";
 
-    public const int DelayMs = 500;
+    public const double DelayMs = 500;
 
     public const double SampleSeconds = 4;
+
+    /// <summary>不判断 DI 电平。</summary>
+    public const int ExpectedLevel = -1;
 }

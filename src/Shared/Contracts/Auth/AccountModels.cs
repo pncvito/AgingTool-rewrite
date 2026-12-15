@@ -12,21 +12,9 @@ public sealed record AccountInfo
 }
 
 /// <summary>
-/// <c>Data/Auth/accounts.json</c> 的根对象。属性名大小写不敏感（ARCH §3.3）。
+/// <c>Data/Auth/accounts.json</c> 的一条记录。文件本身是这种记录的 JSON 数组。
+/// 密码为 PBKDF2 或旧版无盐 SHA256 字符串，签名为 HMAC-SHA256。
 /// </summary>
-public sealed class AccountFile
-{
-    private List<AccountRecord> _accounts = [];
-
-    [JsonPropertyName("Accounts")]
-    public List<AccountRecord> Accounts
-    {
-        get => _accounts;
-        set => _accounts = value ?? [];
-    }
-}
-
-/// <summary>一条账号。密码为 PBKDF2 或旧版无盐 SHA256 字符串，签名为 HMAC-SHA256。</summary>
 public sealed class AccountRecord
 {
     [JsonPropertyName("UserName")]

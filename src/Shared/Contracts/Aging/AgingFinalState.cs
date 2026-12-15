@@ -1,8 +1,8 @@
 namespace AgingTool.Shared.Contracts.Aging;
 
 /// <summary>
-/// 一次运行的结束状态，JSON 字段名为 <c>FinalState</c>（ARCH §3.2）。
-/// SPEC 没有单列数值，这里按 Completed、Stopped、Failed、Interrupted 从 0 编号。
+/// 一次运行的结束状态，供内存使用。
+/// 历史文件里的 <c>FinalState</c> 是 <see cref="StoredFinalState"/> 字符串或 null。
 /// </summary>
 public enum AgingFinalState
 {
@@ -12,18 +12,26 @@ public enum AgingFinalState
     Interrupted = 3,
 }
 
-/// <summary>历史结果标签，与 SPEC §5.6 的完成、停止、故障、中断一致。</summary>
-public static class AgingFinalStateNames
+/// <summary>历史 JSON 中的 <c>FinalState</c> 文本。共享 JSON 选项不把枚举从字符串转回来。</summary>
+public static class StoredFinalState
 {
+    public const string Completed = "Completed";
+
+    public const string Stopped = "Stopped";
+
+    public const string Failed = "Failed";
+
+    public const string Interrupted = "Interrupted";
+
     /// <summary>中断原因必须包含这段文字（SPEC FR-33）。</summary>
     public const string InterruptedReason = "程序异常退出或断电";
 
-    public static string Chinese(AgingFinalState state) => state switch
+    public static string From(AgingFinalState state) => state switch
     {
-        AgingFinalState.Completed => "完成",
-        AgingFinalState.Stopped => "停止",
-        AgingFinalState.Failed => "故障",
-        AgingFinalState.Interrupted => "中断",
-        _ => string.Empty,
+        AgingFinalState.Completed => Completed,
+        AgingFinalState.Stopped => Stopped,
+        AgingFinalState.Failed => Failed,
+        AgingFinalState.Interrupted => Interrupted,
+        _ => state.ToString(),
     };
 }

@@ -51,6 +51,19 @@ public interface IMotionAdapter
     /// </summary>
     Task<OperationResult> HomeAxisAsync(string axisName, CancellationToken cancellationToken = default);
 
+    /// <summary>按给定顺序成批回零。任一根失败则停止后续轴。</summary>
+    Task<OperationResult> HomeAxesAsync(
+        IReadOnlyList<string> axisNames,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>回零一个轴组里的轴，组内顺序与配置投影一致。</summary>
+    Task<OperationResult> HomeGroupAsync(string axisGroup, CancellationToken cancellationToken = default);
+
+    bool IsAxisHomed(string axisName);
+
+    /// <summary>清除轴的指令位置。不写 Axis.Json。</summary>
+    Task<OperationResult> ClearAxisPosition(string axisName, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// 设零点。只有绝对值编码器轴可以执行。
     /// <paramref name="persistAxisJson"/> 为 true 时，写回 Axis.Json 之前先在硬件配置目录的 Backup 中留下备份：保留首次原始文件和最近 10 份。
@@ -88,7 +101,10 @@ public interface IMotionAdapter
         double velocity,
         CancellationToken cancellationToken = default);
 
-    /// <summary>减速停该轴。等待到位时，状态连续读失败 <see cref="MotionLimits.StatusReadFailureLimit"/> 次则停轴并失败。</summary>
+    /// <summary>
+    /// 减速停该轴。等待到位时，状态连续读失败 <see cref="MotionLimits.StatusReadFailureLimit"/> 次则停轴并失败。
+    /// 无法确认停稳时抛出 <see cref="AxisStopUnconfirmedException"/>。
+    /// </summary>
     Task<OperationResult> StopAxisAsync(string axisName, CancellationToken cancellationToken = default);
 
     Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default);
@@ -115,6 +131,16 @@ public interface IMotionAdapter
 
     /// <summary>一次伸出再缩回，传感器等待超时 <see cref="MotionLimits.CylinderTimeoutSeconds"/> 秒。</summary>
     Task<OperationResult> CylinderActAsync(string cylinderName, CancellationToken cancellationToken = default);
+
+    /// <summary>关闭全部气缸输出。</summary>
+    Task<OperationResult> CylindersOff(CancellationToken cancellationToken = default);
+
+    /// <summary>寻轴的软限位。安全距离与最大寻找行程由调用方给出。</summary>
+    Task<OperationResult> SearchLimitAsync(
+        string axisName,
+        double safetyDistance,
+        double maxTravel,
+        CancellationToken cancellationToken = default);
 
     /// <summary>未连接或读失败时，采样的 <see cref="SafetySample.ReadFailed"/> 为 true，不抛异常。</summary>
     SafetySample ReadSafetySample();
