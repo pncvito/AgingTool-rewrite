@@ -121,24 +121,38 @@ public class BurnInConfigValidatorTests
     public void Duplicate_axes_cylinders_do_and_di_are_rejected()
     {
         var config = Cycle(Axis("G", "X"));
-        config.Tasks[0].Axes.Add(Axis("g", "X"));
-        config.Tasks[0].Cylinders = [new BurnInCylinder { CylinderName = "Clamp" }, new BurnInCylinder { CylinderName = "clamp" }];
+        config.Tasks[0].Axes.Add(Axis("G", "X"));
+        config.Tasks[0].Cylinders = [new BurnInCylinder { CylinderName = "Clamp" }, new BurnInCylinder { CylinderName = " Clamp " }];
         config.Tasks[0].DoSignals = [new BurnInDoSignal { DoName = "Lamp" }, new BurnInDoSignal { DoName = "Lamp" }];
-        config.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor" }, new BurnInDiSignal { DiName = "sensor" }];
+        config.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor" }, new BurnInDiSignal { DiName = "Sensor" }];
 
         var result = _validator.Validate(config);
 
         Assert.Contains(result.Errors, error => error.TaskIndex == 0 && error.Message.Contains("轴「X」重复", StringComparison.Ordinal));
-        Assert.Contains(result.Errors, error => error.Message.Contains("气缸「clamp」重复", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, error => error.Message.Contains("气缸「Clamp」重复", StringComparison.Ordinal));
         Assert.Contains(result.Errors, error => error.Message.Contains("DO「Lamp」重复", StringComparison.Ordinal));
-        Assert.Contains(result.Errors, error => error.Message.Contains("DI「sensor」重复", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, error => error.Message.Contains("DI「Sensor」重复", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Duplicate_names_compare_case_sensitively_after_trimming()
+    {
+        var config = Cycle(Axis("G", "X"));
+        config.Tasks[0].Axes.Add(Axis("g", "X"));
+        config.Tasks[0].Cylinders =
+        [
+            new BurnInCylinder { CylinderName = "C" },
+            new BurnInCylinder { CylinderName = "c" },
+        ];
+
+        Assert.True(_validator.Validate(config).IsValid);
     }
 
     [Fact]
     public void An_axis_cannot_be_both_reciprocating_and_safe()
     {
         var config = Cycle(Axis("Gantry", "X"));
-        config.Tasks[0].SafeAxes = [Axis("gantry", "X")];
+        config.Tasks[0].SafeAxes = [Axis("Gantry", "X")];
 
         var error = Assert.Single(_validator.Validate(config).Errors);
 
@@ -169,9 +183,17 @@ public class BurnInConfigValidatorTests
         low.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor", SampleSeconds = -1 }];
         Assert.Contains(_validator.Validate(low).Errors, error => error.Message.Contains("采样时间", StringComparison.Ordinal));
 
+        var accepted = Cycle(Axis("G", "X"));
+        accepted.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor", SampleSeconds = 601 }];
+        Assert.True(_validator.Validate(accepted).IsValid);
+
+        var upper = Cycle(Axis("G", "X"));
+        upper.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor", SampleSeconds = BurnInConfigValidator.MaxSampleSeconds }];
+        Assert.True(_validator.Validate(upper).IsValid);
+
         var high = Cycle(Axis("G", "X"));
         high.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor", SampleSeconds = BurnInConfigValidator.MaxSampleSeconds + 1 }];
-        Assert.Contains(_validator.Validate(high).Errors, error => error.Message.Contains("600", StringComparison.Ordinal));
+        Assert.Contains(_validator.Validate(high).Errors, error => error.Message.Contains("3600", StringComparison.Ordinal));
 
         var toggles = Cycle(Axis("G", "X"));
         toggles.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor", MinToggleCount = -1 }];
@@ -180,6 +202,50 @@ public class BurnInConfigValidatorTests
         var edge = Cycle(Axis("G", "X"));
         edge.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "Sensor", SampleSeconds = 0, MinToggleCount = 0 }];
         Assert.True(_validator.Validate(edge).IsValid);
+    }
+
+    [Fact]
+    public void Cycle_repeat_times_must_be_from_1_to_10_million()
+    {
+        var upper = Cycle(Axis("G", "X"));
+        upper.RepeatTimes = BurnInConfigValidator.MaxRepeatTimes;
+        Assert.True(_validator.Validate(upper).IsValid);
+
+        var over = Cycle(Axis("G", "X"));
+        over.RepeatTimes = BurnInConfigValidator.MaxRepeatTimes + 1;
+        Assert.Contains(_validator.Validate(over).Errors, error => error.Message.Contains("10000000", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_blank_di_name_is_rejected()
+    {
+        var config = Cycle(Axis("G", "X"));
+        config.Tasks[0].DiSignals = [new BurnInDiSignal { DiName = "  " }];
+
+        var error = Assert.Single(_validator.Validate(config).Errors);
+
+        Assert.Equal(0, error.TaskIndex);
+        Assert.Equal("未选择 DI 信号", error.Message);
+    }
+
+    [Fact]
+    public void Duplicate_axes_in_end_step_and_in_a_mutex_group_are_rejected()
+    {
+        var config = Cycle(Axis("G", "X"));
+        config.EndStep = [Axis("Gantry", "Y"), Axis("Gantry", "Y")];
+        config.MutexGroups =
+        [
+            new BurnInMutexGroup
+            {
+                GroupName = "Table",
+                Axes = [Axis("Stage", "U"), Axis("Stage", "U")],
+            },
+        ];
+
+        var result = _validator.Validate(config);
+
+        Assert.Contains(result.Errors, error => error.TaskIndex is null && error.Message.Contains("收尾里的轴「Y」重复", StringComparison.Ordinal));
+        Assert.Contains(result.Errors, error => error.TaskIndex is null && error.Message.Contains("互斥组「Table」里的轴「U」重复", StringComparison.Ordinal));
     }
 
     [Fact]

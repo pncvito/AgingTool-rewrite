@@ -15,7 +15,6 @@ public sealed class RecipeModule : IModule
         containerRegistry.RegisterSingleton(
             typeof(IBurnInConfigStore),
             static provider => new BurnInConfigStore(
-                provider.Resolve<IBurnInConfigValidator>(),
                 () => provider.Resolve<IAgingEngine>().State,
                 AppContext.BaseDirectory));
     }

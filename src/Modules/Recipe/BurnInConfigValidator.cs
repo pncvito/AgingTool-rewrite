@@ -15,10 +15,14 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
 
     public const double MaxDurationHours = 10_000;
 
-    /// <summary>0 留给 SPEC 的“小于等于 0 时按 4 秒”。上限与延时的 10 分钟窗口一致。</summary>
+    /// <summary>0 留给 SPEC 的“小于等于 0 时按 4 秒”。上限 1 小时，与原校验一致。</summary>
     public const double MinSampleSeconds = 0;
 
-    public const double MaxSampleSeconds = 600;
+    public const double MaxSampleSeconds = 3600;
+
+    public const int MinRepeatTimes = 1;
+
+    public const int MaxRepeatTimes = 10_000_000;
 
     private const int MinAxisIndex = 0;
 
@@ -44,6 +48,7 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
         }
 
         ValidateAxes(config.EndStep, taskIndex: null, taskName: null, "收尾轴", requireSpeed: true, errors);
+        ReportDuplicateAxes(config.EndStep, taskIndex: null, taskName: null, "收尾", "轴", errors);
         ValidateMutexGroups(config.MutexGroups, errors);
         return errors.Count == 0
             ? BurnInValidationResult.Valid
@@ -57,9 +62,10 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
             errors.Add(Error(null, null, "运行模式无效。"));
         }
 
-        if (config.RunMode == RunMode.Cycle && config.RepeatTimes <= 0)
+        if (config.RunMode == RunMode.Cycle &&
+            (config.RepeatTimes < MinRepeatTimes || config.RepeatTimes > MaxRepeatTimes))
         {
-            errors.Add(Error(null, null, "循环次数必须大于 0。"));
+            errors.Add(Error(null, null, $"循环次数必须在 {MinRepeatTimes} 到 {MaxRepeatTimes} 之间。"));
         }
 
         if (config.RunMode == RunMode.Duration &&
@@ -158,6 +164,11 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
                 continue;
             }
 
+            if (string.IsNullOrWhiteSpace(signal.DiName))
+            {
+                errors.Add(Error(taskIndex, task.TaskName, "未选择 DI 信号"));
+            }
+
             if (!double.IsFinite(signal.SampleSeconds) ||
                 signal.SampleSeconds < MinSampleSeconds ||
                 signal.SampleSeconds > MaxSampleSeconds)
@@ -182,8 +193,8 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
 
     private static void ValidateDuplicates(BurnInTask task, int taskIndex, List<BurnInValidationError> errors)
     {
-        ReportDuplicateAxes(task.Axes, taskIndex, task.TaskName, "轴", errors);
-        ReportDuplicateAxes(task.SafeAxes, taskIndex, task.TaskName, "安全轴", errors);
+        ReportDuplicateAxes(task.Axes, taskIndex, task.TaskName, StepPrefix(taskIndex, task.TaskName), "轴", errors);
+        ReportDuplicateAxes(task.SafeAxes, taskIndex, task.TaskName, StepPrefix(taskIndex, task.TaskName), "安全轴", errors);
         ReportDuplicateNames(task.Cylinders?.Select(item => item?.CylinderName), taskIndex, task.TaskName, "气缸", errors);
         ReportDuplicateNames(task.DoSignals?.Select(item => item?.DoName), taskIndex, task.TaskName, "DO", errors);
         ReportDuplicateNames(task.DiSignals?.Select(item => item?.DiName), taskIndex, task.TaskName, "DI", errors);
@@ -295,6 +306,9 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
                     errors.Add(Error(null, null, $"{Named(role, axis.AxisName)}的位置必须是有限数值。"));
                 }
             }
+
+            var scope = groupName.Length == 0 ? "互斥组" : $"互斥组「{groupName}」";
+            ReportDuplicateAxes(group.Axes, taskIndex: null, taskName: null, scope, "轴", errors);
         }
     }
 
@@ -343,8 +357,9 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
 
     private static void ReportDuplicateAxes(
         IReadOnlyList<BurnInAxis>? axes,
-        int taskIndex,
+        int? taskIndex,
         string? taskName,
+        string scope,
         string role,
         List<BurnInValidationError> errors)
     {
@@ -360,7 +375,7 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
             {
                 if (axis is not null)
                 {
-                    errors.Add(Error(taskIndex, taskName, $"{StepPrefix(taskIndex, taskName)}里的{Named(role, axis.AxisName)}重复。"));
+                    errors.Add(Error(taskIndex, taskName, $"{scope}里的{Named(role, axis.AxisName)}重复。"));
                 }
             }
         }
@@ -378,7 +393,7 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
             return;
         }
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var name in names)
         {
             var clean = Clean(name);
@@ -405,7 +420,7 @@ public sealed class BurnInConfigValidator : IBurnInConfigValidator
         $"{Format(MinDelayMs)} 到 {Format(MaxDelayMs)} 毫秒之间";
 
     private static string AxisKey(BurnInAxis axis) =>
-        Clean(axis.AxisGroup).ToUpperInvariant() + "\n" + axis.AxisIndex.ToString(CultureInfo.InvariantCulture);
+        Clean(axis.AxisGroup) + "\n" + axis.AxisIndex.ToString(CultureInfo.InvariantCulture);
 
     private static string Format(double value) => value.ToString(CultureInfo.InvariantCulture);
 

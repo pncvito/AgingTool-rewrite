@@ -9,7 +9,7 @@ namespace AgingTool.Modules.Recipe;
 
 /// <summary>
 /// 读写 <c>Burnin/Config/BurnIn.json</c>。
-/// 保存只覆盖界面字段，仅文件字段和未知属性留在磁盘上的值。
+/// 保存只覆盖界面字段，仅文件字段和未知属性留在磁盘上的值。保存不跑结构校验。
 /// 无法解析时加载抛出 <see cref="InvalidDataException"/> 且不改文件。
 /// 保存遇到无法解析的现有文件时，先把它复制为 <c>BurnIn.json.corrupt</c>（覆盖旧备份），再写入新内容。
 /// </summary>
@@ -17,22 +17,15 @@ public sealed class BurnInConfigStore : IBurnInConfigStore
 {
     public const string CorruptFileSuffix = ".corrupt";
 
-    private readonly IBurnInConfigValidator _validator;
-
     private readonly Func<AgingEngineState> _readEngineState;
 
     private readonly string _configPath;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public BurnInConfigStore(
-        IBurnInConfigValidator validator,
-        Func<AgingEngineState> readEngineState,
-        string programDirectory)
+    public BurnInConfigStore(Func<AgingEngineState> readEngineState, string programDirectory)
     {
-        ArgumentNullException.ThrowIfNull(validator);
         ArgumentNullException.ThrowIfNull(readEngineState);
-        _validator = validator;
         _readEngineState = readEngineState;
         _configPath = AppPaths.Combine(programDirectory, AppPaths.BurnInConfigFile);
     }
@@ -77,12 +70,6 @@ public sealed class BurnInConfigStore : IBurnInConfigStore
             var existing = ReadForMerge(out var corrupt);
             var toSave = existing is null ? config : Merge(existing, config);
             BurnInConfigShape.ReplaceNullStrings(toSave);
-
-            var validation = _validator.Validate(toSave);
-            if (!validation.IsValid)
-            {
-                return OperationResult.Fail(FormatValidation(validation));
-            }
 
             if (corrupt)
             {
@@ -184,13 +171,4 @@ public sealed class BurnInConfigStore : IBurnInConfigStore
         _ => "老化进行中，不能保存配置。",
     };
 
-    private static string FormatValidation(BurnInValidationResult validation)
-    {
-        if (validation.Errors.Count == 0)
-        {
-            return "老化配置校验未通过，未写入文件。";
-        }
-
-        return string.Join('\n', validation.Errors.Select(error => error.Message));
-    }
 }

@@ -343,55 +343,31 @@ public class BurnInConfigStoreTests
     }
 
     [Fact]
-    public async Task Save_rejects_a_cylinder_do_clash_and_leaves_the_file()
+    public async Task Save_keeps_an_invalid_file_only_field_and_still_writes_the_ui_fields()
     {
         using var program = new TempProgram();
         var store = Store(program.Path);
-        var created = await store.SaveAsync(RichSample());
-        Assert.True(created.Success, created.Message);
-        var path = ConfigPath(program.Path);
-        var before = File.ReadAllBytes(path);
-        var bad = RichSample();
-        bad.Tasks[0].DoSignals.Add(new BurnInDoSignal { DoName = "Clamp" });
+        var seeded = ValidCycle(2);
+        seeded.MutexGroups =
+        [
+            new BurnInMutexGroup
+            {
+                GroupName = "Table",
+                Axes = [new BurnInAxis { AxisGroup = "", AxisName = "X" }],
+            },
+        ];
+        Assert.False(new BurnInConfigValidator().Validate(seeded).IsValid);
+        Assert.True((await store.SaveAsync(seeded)).Success);
 
-        var result = await store.SaveAsync(bad);
+        var ui = ValidCycle(9);
+        var saved = await store.SaveAsync(ui);
 
-        Assert.False(result.Success);
-        Assert.Contains("同一输出", result.Message, StringComparison.Ordinal);
-        Assert.Contains("步骤「往复夹紧」", result.Message, StringComparison.Ordinal);
-        Assert.Equal(before, File.ReadAllBytes(path));
-        var validation = new BurnInConfigValidator().Validate(bad);
-        var error = Assert.Single(validation.Errors);
-        Assert.Equal(0, error.TaskIndex);
-        Assert.Equal("往复夹紧", error.TaskName);
-    }
-
-    [Fact]
-    public async Task Save_rejects_when_the_validator_fails_and_does_not_create_a_file()
-    {
-        using var program = new TempProgram();
-        var store = Store(program.Path, validator: new RejectingValidator());
-
-        var result = await store.SaveAsync(new BurnInConfig());
-
-        Assert.False(result.Success);
-        Assert.Contains("同一输出", result.Message, StringComparison.Ordinal);
-        Assert.False(File.Exists(ConfigPath(program.Path)));
-    }
-
-    [Fact]
-    public async Task Save_rejects_an_invalid_document_without_replacing_existing_bytes()
-    {
-        using var program = new TempProgram();
-        var path = ConfigPath(program.Path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var original = "keep-me"u8.ToArray();
-        File.WriteAllBytes(path, original);
-
-        var result = await Store(program.Path, validator: new RejectingValidator()).SaveAsync(new BurnInConfig());
-
-        Assert.False(result.Success);
-        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.True(saved.Success, saved.Message);
+        var again = store.Load().Config;
+        Assert.Equal(9, again.RepeatTimes);
+        Assert.Equal("往复", again.Tasks[0].TaskName);
+        Assert.Equal("", again.MutexGroups[0].Axes[0].AxisGroup);
+        Assert.Equal("Table", again.MutexGroups[0].GroupName);
     }
 
     [Theory]
@@ -529,17 +505,20 @@ public class BurnInConfigStoreTests
     }
 
     [Fact]
-    public async Task Invalid_save_does_not_back_up_a_corrupt_file()
+    public async Task Save_backs_up_a_corrupt_file_even_when_the_new_config_would_fail_validation()
     {
         using var program = new TempProgram();
         var path = ConfigPath(program.Path);
         Write(program.Path, "{");
+        var incoming = new BurnInConfig();
+        Assert.False(new BurnInConfigValidator().Validate(incoming).IsValid);
 
-        var saved = await Store(program.Path).SaveAsync(new BurnInConfig());
+        var saved = await Store(program.Path).SaveAsync(incoming);
 
-        Assert.False(saved.Success);
-        Assert.Equal("{", File.ReadAllText(path));
-        Assert.False(File.Exists(path + BurnInConfigStore.CorruptFileSuffix));
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal("{", File.ReadAllText(path + BurnInConfigStore.CorruptFileSuffix));
+        Assert.Equal(BurnInLoadStatus.Loaded, Store(program.Path).Load().Status);
+        Assert.Empty(Store(program.Path).Load().Config.Tasks);
     }
 
     [Fact]
@@ -547,7 +526,6 @@ public class BurnInConfigStoreTests
     {
         using var program = new TempProgram();
         var store = new BurnInConfigStore(
-            new BurnInConfigValidator(),
             () => throw new NotImplementedException("IAgingEngine 的业务实现尚未接入。"),
             program.Path);
 
@@ -581,11 +559,8 @@ public class BurnInConfigStoreTests
             ],
         };
 
-    private static BurnInConfigStore Store(
-        string program,
-        AgingEngineState state = AgingEngineState.Idle,
-        IBurnInConfigValidator? validator = null) =>
-        new(validator ?? new BurnInConfigValidator(), () => state, program);
+    private static BurnInConfigStore Store(string program, AgingEngineState state = AgingEngineState.Idle) =>
+        new(() => state, program);
 
     private static string ConfigPath(string program) =>
         AppPaths.Combine(program, AppPaths.BurnInConfigFile);
@@ -730,17 +705,4 @@ public class BurnInConfigStoreTests
         public void Dispose() => _directory.Delete(recursive: true);
     }
 
-    private sealed class RejectingValidator : IBurnInConfigValidator
-    {
-        public BurnInValidationResult Validate(BurnInConfig config) =>
-            BurnInValidationResult.Invalid(
-            [
-                new BurnInValidationError
-                {
-                    TaskIndex = 2,
-                    TaskName = "夹紧",
-                    Message = "步骤「夹紧」的气缸「Clamp」与 DO「Clamp」指向同一输出。",
-                },
-            ]);
-    }
 }

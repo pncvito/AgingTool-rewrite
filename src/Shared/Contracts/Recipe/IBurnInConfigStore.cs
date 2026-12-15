@@ -44,6 +44,7 @@ public sealed record BurnInLoadResult
 /// <c>StopOnDiAssertFail</c>、<c>StopOnAxisAlarm</c> 和未知属性保持文件中的值。
 /// 无法解析时加载抛出 <see cref="System.IO.InvalidDataException"/> 且不改文件。
 /// 保存遇到无法解析的现有文件时，把它复制为 <c>BurnIn.json.corrupt</c>（覆盖旧备份）再写入新内容。
+/// 保存不跑结构校验，因此磁盘上无效的仅文件字段不会挡住界面保存。
 /// 老化处于预检、运行、暂停或停止中时保存必须失败，且不改文件。
 /// </summary>
 public interface IBurnInConfigStore
