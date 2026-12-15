@@ -1,0 +1,14 @@
+{
+  "Speeds": [
+    {
+      "Name": "Move",
+      "MoveVel": 50,
+      "MaxVel": 100
+    },
+    {
+      "Name": "Hold",
+      "MoveVel": 0,
+      "MaxVel": 0
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "Outputs": [
+    { "Name": "SafetyDoorShielding", "Channel": 0, "ValueNegation": false },
+    { "Name": "GratingShielding", "Channel": 1, "ValueNegation": false },
+    { "Name": "TriColorGreenLight", "Channel": 2, "ValueNegation": false },
+    { "Name": "TriColorYellowLight", "Channel": 3, "ValueNegation": false },
+    { "Name": "TriColorRedLight", "Channel": 4, "ValueNegation": false },
+    { "Name": "Buzzer", "Channel": 5, "ValueNegation": false },
+    { "Name": "ClampExtend", "Channel": 6, "ValueNegation": false },
+    { "Name": "ClampRetract", "Channel": 7, "ValueNegation": false }
+  ]
+}

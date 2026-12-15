@@ -14,4 +14,27 @@
   <ItemGroup>
     <PackageReference Include="Prism.DryIoc" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <Import Project="..\TestPackages.props" />
+
+  <!--
+    UseWPF stays on so this project can host UI tests and still reference the WPF app.
+    Off Windows the desktop shared framework is not installed, and the current sample
+    does not open a dispatcher. Compile still uses the WindowsDesktop reference assemblies.
+    The test host must not require Microsoft.WindowsDesktop.App, which has no Linux build.
+    Windows keeps that framework in the runtimeconfig.
+  -->
+  <Target Name="UseBaseRuntimeForNonWindowsTestHost"
+          BeforeTargets="GenerateBuildRuntimeConfigurationFiles"
+          Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <ItemGroup>
+      <RuntimeFramework Remove="Microsoft.WindowsDesktop.App" />
+      <RuntimeFramework Remove="Microsoft.WindowsDesktop.App.WPF" />
+      <RuntimeFramework Remove="Microsoft.WindowsDesktop.App.WindowsForms" />
+    </ItemGroup>
+  </Target>
 </Project>

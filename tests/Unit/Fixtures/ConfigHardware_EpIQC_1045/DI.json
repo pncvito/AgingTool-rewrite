@@ -1,0 +1,13 @@
+{
+  "Inputs": [
+    { "Name": "EStop", "Channel": 0, "Func": 3, "ValueNegation": false },
+    { "Name": "SafetyCircuitStatus", "Channel": 1, "Func": 0, "ValueNegation": false },
+    { "Name": "Start", "Channel": 2, "Func": 1, "ValueNegation": false },
+    { "Name": "Stop", "Channel": 3, "Func": 2, "ValueNegation": true },
+    { "Name": "Reset", "Channel": 4, "Func": 4, "ValueNegation": false },
+    { "Name": "Door", "Channel": 5, "Func": 5, "ValueNegation": false },
+    { "Name": "Grating", "Channel": 6, "Func": 6, "ValueNegation": false },
+    { "Name": "ClampExtended", "Channel": 7, "Func": 7, "ValueNegation": false },
+    { "Name": "ClampRetracted", "Channel": 8, "Func": 7, "ValueNegation": false }
+  ]
+}

@@ -19,5 +19,12 @@
     <ProjectReference Include="..\..\src\Modules\Auth\AgingTool.Modules.Auth.csproj" />
     <ProjectReference Include="..\..\src\Modules\Alarm\AgingTool.Modules.Alarm.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\AgingTool.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Unit\AgingTool.Tests.Unit.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <Import Project="..\TestPackages.props" />
 </Project>
