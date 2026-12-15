@@ -1,0 +1,8 @@
+{
+  "Groups": [
+    {
+      "Name": "Carrier",
+      "Axes": [ "AbsAxis", "EcAxis", "PulseAxis" ]
+    }
+  ]
+}

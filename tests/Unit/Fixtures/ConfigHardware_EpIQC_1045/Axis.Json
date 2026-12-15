@@ -1,0 +1,22 @@
+{
+  "Axes": [
+    {
+      "Name": "AbsAxis",
+      "Channel": 0,
+      "HomeKind": "AbsoluteEncoder",
+      "HomeOrder": 1
+    },
+    {
+      "Name": "EcAxis",
+      "Channel": 1,
+      "HomeKind": "EtherCatServo",
+      "HomeOrder": 2
+    },
+    {
+      "Name": "PulseAxis",
+      "Channel": 2,
+      "HomeKind": "Pulse",
+      "HomeOrder": 3
+    }
+  ]
+}

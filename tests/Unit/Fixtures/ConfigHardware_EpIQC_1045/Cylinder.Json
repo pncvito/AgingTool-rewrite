@@ -1,0 +1,11 @@
+{
+  "Cylinders": [
+    {
+      "Name": "Clamp",
+      "ExtendOutput": "ClampExtend",
+      "RetractOutput": "ClampRetract",
+      "ExtendInput": "ClampExtended",
+      "RetractInput": "ClampRetracted"
+    }
+  ]
+}
