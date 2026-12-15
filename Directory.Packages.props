@@ -6,5 +6,9 @@
     <!-- Pinned. Do not float. Prism 9, CommunityToolkit.Mvvm, and Microsoft.Extensions.Hosting are not used. -->
     <PackageVersion Include="Prism.DryIoc" Version="8.1.97" />
     <PackageVersion Include="Prism.Core" Version="8.1.97" />
+    <!-- Minimum packages so the T2 unit tests can run. T3 still owns the rest of the test skeleton. -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
   </ItemGroup>
 </Project>
