@@ -9,6 +9,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Shared\Contracts\AgingTool.Shared.Contracts.csproj" />
     <ProjectReference Include="..\..\Shared\Kernel\AgingTool.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\Shared\Infrastructure\AgingTool.Shared.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
   </ItemGroup>
 
   <ItemGroup>
