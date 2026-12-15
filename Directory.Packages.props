@@ -6,6 +6,8 @@
     <!-- Pinned. Do not float. Prism 9, CommunityToolkit.Mvvm, and Microsoft.Extensions.Hosting are not used. -->
     <PackageVersion Include="Prism.DryIoc" Version="8.1.97" />
     <PackageVersion Include="Prism.Core" Version="8.1.97" />
+    <!-- Same DryIoc build Prism.DryIoc 8.1.97 brings in. The integration test references it directly. -->
+    <PackageVersion Include="DryIoc.dll" Version="4.7.7" />
     <!-- Configured with LoggerConfiguration. Do not add Serilog.Extensions.Hosting. -->
     <PackageVersion Include="Serilog" Version="4.4.2" />
     <PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />

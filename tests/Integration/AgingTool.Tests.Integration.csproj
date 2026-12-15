@@ -20,4 +20,23 @@
     <ProjectReference Include="..\..\src\Modules\Alarm\AgingTool.Modules.Alarm.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\AgingTool.Modules.Audit.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\AgingTool.App\Composition\AppModuleCatalog.cs" Link="Composition\AppModuleCatalog.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DryIoc.dll" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Prism.Core" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
 </Project>
