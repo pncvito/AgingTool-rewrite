@@ -1,8 +1,9 @@
 namespace AgingTool.Shared.Contracts.Alarm;
 
 /// <summary>
-/// 活动告警。同一 <see cref="AlarmCode"/> 同时只有一条；再次 Raise 会替换它并刷新时间。
-/// 消音只停蜂鸣器。Raise 清除消音，使新告警可以再响。Clear 不消音，也不抑制后续重报。
+/// 活动告警。同一 <see cref="AlarmCode"/> 同时只有一条；再次 Raise 会替换它并刷新时间，且不取消消音。
+/// 消音只停蜂鸣器，不移除告警。新出现的代码会取消消音，使该告警可以再响。
+/// Clear 与 ClearAll 不消音，也不抑制后续重报。
 /// </summary>
 public interface IAlarmService
 {

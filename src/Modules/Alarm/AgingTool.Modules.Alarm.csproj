@@ -14,4 +14,8 @@
   <ItemGroup>
     <PackageReference Include="Prism.Core" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
+  </ItemGroup>
 </Project>
