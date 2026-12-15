@@ -115,9 +115,9 @@ public sealed class AgingRunData
 /// </summary>
 public sealed class AgingSessionRecord
 {
-    private List<JsonElement> _faults = [];
+    private List<SessionFaultLog> _faults = [];
 
-    private List<JsonElement> _events = [];
+    private List<RunEvent> _events = [];
 
     private List<AccuracyRecord> _accuracyRecords = [];
 
@@ -157,7 +157,7 @@ public sealed class AgingSessionRecord
     public string? FailureReason { get; set; }
 
     [JsonPropertyName("Faults")]
-    public List<JsonElement> Faults
+    public List<SessionFaultLog> Faults
     {
         get => _faults;
         set => _faults = value ?? [];
@@ -186,7 +186,7 @@ public sealed class AgingSessionRecord
     }
 
     [JsonPropertyName("Events")]
-    public List<JsonElement> Events
+    public List<RunEvent> Events
     {
         get => _events;
         set => _events = value ?? [];
@@ -209,17 +209,20 @@ public sealed class AgingSessionRecord
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-/// <summary>一次定位抽检。精度文件是这种记录的 JSON 数组。</summary>
+/// <summary>
+/// 一次定位抽检。精度文件和会话里的 <c>AccuracyRecords</c> 都是这种记录的数组。
+/// <c>AxisId</c> 是数字。<c>Target</c> 是 <c>End</c> 或 <c>Start</c> 文本，位置在 <c>TargetPos</c>。
+/// </summary>
 public sealed class AccuracyRecord
 {
     [JsonPropertyName("Time")]
-    public DateTimeOffset Time { get; set; }
+    public DateTime Time { get; set; }
 
     [JsonPropertyName("Cycle")]
     public int Cycle { get; set; }
 
     [JsonPropertyName("AxisId")]
-    public string AxisId { get; set; } = "";
+    public int AxisId { get; set; }
 
     [JsonPropertyName("AxisName")]
     public string AxisName { get; set; } = "";
@@ -228,7 +231,7 @@ public sealed class AccuracyRecord
     public string AxisGroup { get; set; } = "";
 
     [JsonPropertyName("Target")]
-    public double Target { get; set; }
+    public string Target { get; set; } = "";
 
     [JsonPropertyName("TargetPos")]
     public double TargetPos { get; set; }
@@ -261,15 +264,31 @@ public sealed class AccuracyRecord
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
 
-public enum RunEventKind
+/// <summary>会话 <c>Faults</c> 数组里的一条。属性名与已有文件一致。</summary>
+public sealed class SessionFaultLog
 {
-    Information = 0,
-    Precheck = 1,
-    State = 2,
-    Motion = 3,
-    Accuracy = 4,
-    Fault = 5,
+    [JsonPropertyName("Timestamp")]
+    public DateTime Timestamp { get; set; }
+
+    [JsonPropertyName("Code")]
+    public string Code { get; set; } = "";
+
+    [JsonPropertyName("Message")]
+    public string Message { get; set; } = "";
 }
 
-/// <summary>运行日志的一行，只在内存里传递。界面保留最近 <see cref="AgingLimits.RunLogUiLimit"/> 行。</summary>
-public sealed record RunEvent(DateTimeOffset Time, RunEventKind Kind, AgingEngineState State, string Message);
+/// <summary>
+/// 会话 <c>Events</c> 数组里的一条，也是引擎运行日志的一行。
+/// <c>Level</c> 按文件里的文本保存。界面保留最近 <see cref="AgingLimits.RunLogUiLimit"/> 行。
+/// </summary>
+public sealed class RunEvent
+{
+    [JsonPropertyName("Time")]
+    public DateTime Time { get; set; }
+
+    [JsonPropertyName("Level")]
+    public string Level { get; set; } = "";
+
+    [JsonPropertyName("Message")]
+    public string Message { get; set; } = "";
+}
