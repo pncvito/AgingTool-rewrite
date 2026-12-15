@@ -1,7 +1,11 @@
+using System.Collections.Concurrent;
 using AgingTool.Modules.Alarm;
 using AgingTool.Shared.Contracts.Alarm;
 using AgingTool.Shared.Contracts.Events;
 using Prism.Events;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace AgingTool.Tests.Unit;
 
@@ -74,7 +78,7 @@ public class AlarmServiceTests
         Assert.Equal(AlarmSeverity.Critical, service.HighestSeverity);
 
         service.ClearAll();
-        Assert.True(service.IsMuted);
+        Assert.False(service.IsMuted);
         Assert.Empty(service.Active);
         Assert.Null(service.HighestSeverity);
 
@@ -147,6 +151,7 @@ public class AlarmServiceTests
 
         service.Clear(AlarmCode.SafetyReadFailed);
         Assert.False(service.IsActive(AlarmCode.SafetyReadFailed));
+        Assert.False(service.IsMuted);
         service.Raise(AlarmCode.SafetyInterlock, AlarmSeverity.Critical, "安全回路再次出现");
         Assert.False(service.IsMuted);
         Assert.Equal("安全回路再次出现", Assert.Single(service.Active).Message);
@@ -165,12 +170,10 @@ public class AlarmServiceTests
 
         service.Clear(AlarmCode.CommunicationLost);
         Assert.Equal(AlarmSeverity.Error, service.HighestSeverity);
-
-        service.Raise(AlarmCode.PrecheckFailed, AlarmSeverity.Warning, "预检降级");
-        Assert.Equal(AlarmSeverity.Warning, service.HighestSeverity);
         Assert.Equal(
             [AlarmCode.RecipeLoadFailed, AlarmCode.PrecheckFailed],
             service.Active.Select(alarm => alarm.Code));
+        Assert.Equal("预检", service.Active[1].Message);
     }
 
     [Fact]
@@ -252,6 +255,203 @@ public class AlarmServiceTests
         }
     }
 
+    [Fact]
+    public void Raise_lower_severity_does_not_downgrade_an_active_alarm()
+    {
+        var instant = Start;
+        var published = 0;
+        var aggregator = new EventAggregator();
+        var service = new AlarmService(aggregator, () => instant);
+        aggregator.GetEvent<PubSubEvent<AlarmChangedEvent>>().Subscribe(
+            _ => published++,
+            ThreadOption.PublisherThread,
+            keepSubscriberReferenceAlive: true);
+
+        service.Raise(AlarmCode.AxisAlarm, AlarmSeverity.Critical, "严重");
+        service.Mute();
+        var raisedAt = Assert.Single(service.Active).RaisedAt;
+        var notifications = 0;
+        service.Changed += () => notifications++;
+        instant = instant.AddMinutes(1);
+
+        service.Raise(AlarmCode.AxisAlarm, AlarmSeverity.Error, "降低");
+
+        var alarm = Assert.Single(service.Active);
+        Assert.Equal(AlarmSeverity.Critical, alarm.Severity);
+        Assert.Equal("严重", alarm.Message);
+        Assert.Equal(raisedAt, alarm.RaisedAt);
+        Assert.True(service.IsMuted);
+        Assert.Equal(0, notifications);
+        Assert.Equal(2, published);
+    }
+
+    [Theory]
+    [InlineData(AlarmCode.AxisAlarm, AlarmSeverity.Error, AlarmSeverity.Critical)]
+    [InlineData(AlarmCode.SafetyDoorOpen, AlarmSeverity.Warning, AlarmSeverity.Critical)]
+    public void Raise_same_code_escalation_cancels_mute(AlarmCode code, AlarmSeverity from, AlarmSeverity to)
+    {
+        var instant = Start;
+        var service = new AlarmService(null, () => instant);
+        service.Raise(code, from, "之前");
+        service.Mute();
+        Assert.True(service.IsMuted);
+
+        var notifications = 0;
+        service.Changed += () => notifications++;
+        instant = instant.AddSeconds(2);
+        service.Raise(code, to, "升高");
+
+        Assert.False(service.IsMuted);
+        Assert.Equal(1, notifications);
+        var alarm = Assert.Single(service.Active);
+        Assert.Equal(to, alarm.Severity);
+        Assert.Equal("升高", alarm.Message);
+        Assert.Equal(instant, alarm.RaisedAt);
+    }
+
+    [Fact]
+    public void Raise_identical_code_severity_and_message_does_not_refresh_or_notify()
+    {
+        var instant = Start;
+        var published = 0;
+        var aggregator = new EventAggregator();
+        var service = new AlarmService(aggregator, () => instant);
+        aggregator.GetEvent<PubSubEvent<AlarmChangedEvent>>().Subscribe(
+            _ => published++,
+            ThreadOption.PublisherThread,
+            keepSubscriberReferenceAlive: true);
+
+        service.Raise(AlarmCode.CylinderFault, AlarmSeverity.Error, "相同");
+        service.Mute();
+        var raisedAt = Assert.Single(service.Active).RaisedAt;
+        var notifications = 0;
+        service.Changed += () => notifications++;
+        instant = instant.AddHours(1);
+
+        service.Raise(AlarmCode.CylinderFault, AlarmSeverity.Error, "相同");
+
+        var alarm = Assert.Single(service.Active);
+        Assert.Equal("相同", alarm.Message);
+        Assert.Equal(AlarmSeverity.Error, alarm.Severity);
+        Assert.Equal(raisedAt, alarm.RaisedAt);
+        Assert.True(service.IsMuted);
+        Assert.Equal(0, notifications);
+        Assert.Equal(2, published);
+    }
+
+    [Fact]
+    public void Throwing_changed_subscriber_is_logged_and_later_subscribers_still_run()
+    {
+        var sink = new ListSink();
+        using var logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        var aggregator = new EventAggregator();
+        var service = new AlarmService(aggregator, () => Start, logger);
+        var calls = new List<string>();
+        var published = 0;
+        service.Changed += () =>
+        {
+            calls.Add("first");
+            throw new InvalidOperationException("first failed");
+        };
+        service.Changed += () => calls.Add("second");
+        aggregator.GetEvent<PubSubEvent<AlarmChangedEvent>>().Subscribe(
+            _ => published++,
+            ThreadOption.PublisherThread,
+            keepSubscriberReferenceAlive: true);
+
+        service.Raise(AlarmCode.IoFault, AlarmSeverity.Warning, "IO");
+
+        Assert.Equal(["first", "second"], calls);
+        Assert.Equal(1, published);
+        Assert.Equal("IO", Assert.Single(service.Active).Message);
+        Assert.Contains(sink.Events, entry => entry.Exception is InvalidOperationException);
+    }
+
+    [Fact]
+    public void Throwing_alarm_changed_subscriber_does_not_escape_raise()
+    {
+        var sink = new ListSink();
+        using var logger = new LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        var aggregator = new EventAggregator();
+        var service = new AlarmService(aggregator, () => Start, logger);
+        aggregator.GetEvent<PubSubEvent<AlarmChangedEvent>>().Subscribe(
+            _ => throw new InvalidOperationException("event failed"),
+            ThreadOption.PublisherThread,
+            keepSubscriberReferenceAlive: true);
+
+        service.Raise(AlarmCode.HistoryWriteFailed, AlarmSeverity.Error, "历史");
+
+        Assert.Equal("历史", Assert.Single(service.Active).Message);
+        Assert.Contains(sink.Events, entry =>
+            entry.Exception is InvalidOperationException &&
+            entry.RenderMessage().Contains("告警事件发布失败", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Concurrent_raises_notify_in_commit_order()
+    {
+        var tick = Start.Ticks;
+        var service = new AlarmService(
+            null,
+            () => new DateTimeOffset(Interlocked.Increment(ref tick), TimeSpan.Zero));
+        var seen = new ConcurrentQueue<DateTimeOffset>();
+        service.Changed += () =>
+        {
+            var raisedAt = Assert.Single(service.Active).RaisedAt;
+            Thread.SpinWait(20);
+            seen.Enqueue(raisedAt);
+        };
+
+        const int count = 300;
+        Parallel.For(0, count, i => service.Raise(AlarmCode.AxisAlarm, AlarmSeverity.Warning, "m" + i));
+
+        var times = seen.ToArray();
+        Assert.Equal(count, times.Length);
+        for (var i = 1; i < times.Length; i++)
+        {
+            Assert.True(times[i] > times[i - 1]);
+        }
+    }
+
+    [Fact]
+    public void Mute_with_no_active_alarms_does_nothing()
+    {
+        var service = new AlarmService();
+        var notifications = 0;
+        service.Changed += () => notifications++;
+
+        service.Mute();
+
+        Assert.False(service.IsMuted);
+        Assert.Empty(service.Active);
+        Assert.Equal(0, notifications);
+    }
+
+    [Fact]
+    public void Clear_last_alarm_and_ClearAll_turn_mute_off()
+    {
+        var service = new AlarmService();
+        service.Raise(AlarmCode.SafetyInterlock, AlarmSeverity.Critical, "回路");
+        service.Raise(AlarmCode.SafetyDoorOpen, AlarmSeverity.Warning, "门");
+        service.Mute();
+
+        service.Clear(AlarmCode.SafetyDoorOpen);
+        Assert.True(service.IsMuted);
+        Assert.True(service.IsActive(AlarmCode.SafetyInterlock));
+
+        service.Clear(AlarmCode.SafetyInterlock);
+        Assert.False(service.IsMuted);
+        Assert.Empty(service.Active);
+
+        service.Raise(AlarmCode.CommunicationLost, AlarmSeverity.Critical, "掉线");
+        service.Raise(AlarmCode.IoFault, AlarmSeverity.Error, "IO");
+        service.Mute();
+        service.ClearAll();
+        Assert.False(service.IsMuted);
+        Assert.Empty(service.Active);
+        Assert.Null(service.HighestSeverity);
+    }
+
     private sealed class Probe : IDisposable
     {
         private readonly SubscriptionToken _subscription;
@@ -283,5 +483,12 @@ public class AlarmServiceTests
             Assert.Equal(Service.IsMuted, payload.IsMuted);
             Assert.Equal(ChangedCount, Published.Count);
         }
+    }
+
+    private sealed class ListSink : ILogEventSink
+    {
+        public List<LogEvent> Events { get; } = [];
+
+        public void Emit(LogEvent logEvent) => Events.Add(logEvent);
     }
 }
