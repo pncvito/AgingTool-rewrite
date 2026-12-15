@@ -122,3 +122,18 @@ https://aka.ms/dotnet-core-applaunch?framework=Microsoft.WindowsDesktop.App&fram
 ## 供应商文件
 
 45 个文件与输入归档逐字节一致（SHA-256）：`lib/` 2 个 DLL，`src/AgingTool.App/Assets/` 2 个图标，`build/installer/inno/` 41 个 Inno 文件。`docs/SPEC.md`、`docs/ARCH.md`、`docs/TASKS.md` 与修订 3 原文一致。构建脚本只使用仓库内路径，不读取 `D:\AgingToolPrototype`。
+
+## 另一次 Windows 运行（报告结果）
+
+本节是追加记录。上面各节是 Ubuntu 24.04 上的原始记录，保持原样。
+
+这些 Windows 结果来自另一次、在 Windows 机器上对提交 `768aa2fbd19ed271e59f033aa134516ef07f5b84` 的临时检出。那次检出没有修改仓库，也没有推送。命令不是在写本文档的 Linux 环境里执行的。
+
+那台 Windows 机器没有安装 .NET 10 SDK。`global.json` 允许 `rollForward: major`，因此那次构建使用 SDK **11.0.101**。输出的目标框架仍是 `net10.0` / `net10.0-windows`。
+
+报告的结果：
+
+- `dotnet build AgingTool.slnx` 成功，0 个警告，0 个错误。
+- `dotnet run --project verification/PrismSmoke -p:Platform=x64 --no-build -- prism-smoke-result.txt` 退出码为 0。控制台输出和结果文件第一行都是 `PASS module=True navigation=True region=ContentRegion view=SmokeView`。
+- 这次运行没有报告缺少 `System.Configuration.ConfigurationManager`。
+- 依赖版本与上文已经记录的版本一致（Prism.DryIoc / Prism.Wpf / Prism.Core 8.1.97，DryIoc.dll 4.7.7，Microsoft.Xaml.Behaviors.Wpf 1.1.31）。
