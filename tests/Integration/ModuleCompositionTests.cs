@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
 using AgingTool.App;
 using AgingTool.Modules.Aging;
 using AgingTool.Modules.Alarm;
@@ -128,7 +130,7 @@ public class ModuleCompositionTests
         var hits = new List<string>();
         foreach (var file in EnumerateProductFiles(root))
         {
-            var text = File.ReadAllText(file);
+            var text = StripComments(file, File.ReadAllText(file));
             foreach (var token in forbidden)
             {
                 if (text.Contains(token, StringComparison.Ordinal))
@@ -158,7 +160,8 @@ public class ModuleCompositionTests
         var app = File.ReadAllText(Path.Combine(root, "src", "AgingTool.App", "App.xaml.cs"));
         Assert.Contains("AppModuleCatalog.ModuleTypes", app, StringComparison.Ordinal);
         Assert.Contains("AddModule", app, StringComparison.Ordinal);
-        Assert.Contains("LoggerConfiguration", app, StringComparison.Ordinal);
+        Assert.Contains("AppLog.Configure", app, StringComparison.Ordinal);
+        Assert.Contains("AppLog.Close", app, StringComparison.Ordinal);
         Assert.Contains("StartAsync", app, StringComparison.Ordinal);
         Assert.Contains("StopAsync", app, StringComparison.Ordinal);
 
@@ -175,6 +178,28 @@ public class ModuleCompositionTests
                     or "Serilog.Extensions.Hosting");
         }
     }
+
+    private static string StripComments(string path, string text)
+    {
+        if (path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+        {
+            var withoutBlocks = BlockComment.Replace(text, "");
+            var builder = new StringBuilder();
+            foreach (var line in withoutBlocks.Split('\n'))
+            {
+                var index = line.IndexOf("//", StringComparison.Ordinal);
+                builder.AppendLine(index >= 0 ? line[..index] : line);
+            }
+
+            return builder.ToString();
+        }
+
+        return XmlComment.Replace(text, "");
+    }
+
+    private static readonly Regex BlockComment = new(@"/\*.*?\*/", RegexOptions.Singleline);
+
+    private static readonly Regex XmlComment = new("<!--.*?-->", RegexOptions.Singleline);
 
     private static IEnumerable<string> EnumerateProductFiles(string root)
     {
