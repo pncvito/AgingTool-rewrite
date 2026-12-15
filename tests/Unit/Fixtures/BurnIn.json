@@ -1,0 +1,96 @@
+{
+  "RepeatTimes": 2,
+  "Tasks": [
+    {
+      "TaskName": "往复夹紧",
+      "Enabled": true,
+      "Axes": [
+        {
+          "AxisGroup": "Gantry",
+          "AxisIndex": 0,
+          "AxisName": "X",
+          "StartPos": 0,
+          "EndPos": 12.5,
+          "SafePos": 1.5,
+          "SpeedName": "WorkSpeed",
+          "MutexGroup": "Table",
+          "Enabled": true,
+          "Remark": "水平",
+          "LoadStatus": 1
+        }
+      ],
+      "Cylinders": [
+        {
+          "CylinderName": "Clamp",
+          "Enabled": true,
+          "Remark": "",
+          "DelayMs": 500
+        }
+      ],
+      "DiSignals": [
+        {
+          "DiName": "ClampSensor",
+          "Enabled": true,
+          "Remark": "",
+          "SampleSeconds": 4,
+          "MinToggleCount": 2,
+          "ExpectedLevel": 1
+        }
+      ],
+      "DoSignals": [
+        {
+          "DoName": "Lamp",
+          "Enabled": true,
+          "Remark": "",
+          "DelayMs": 250.5
+        }
+      ],
+      "SafeAxes": [
+        {
+          "AxisGroup": "Gantry",
+          "AxisIndex": 1,
+          "AxisName": "Z",
+          "StartPos": 0,
+          "EndPos": 0,
+          "SafePos": 8,
+          "SpeedName": "WorkSpeed",
+          "MutexGroup": "",
+          "Enabled": true,
+          "Remark": "",
+          "LoadStatus": 0
+        }
+      ]
+    }
+  ],
+  "MutexGroups": [
+    {
+      "GroupName": "Table",
+      "Axes": [
+        {
+          "AxisGroup": "Gantry",
+          "AxisIndex": 0,
+          "AxisName": "X",
+          "StartPos": 0,
+          "EndPos": 12.5,
+          "SafePos": 1.5,
+          "SpeedName": "WorkSpeed",
+          "MutexGroup": "Table",
+          "Enabled": true,
+          "Remark": "水平",
+          "LoadStatus": 1
+        }
+      ]
+    }
+  ],
+  "EndStep": null,
+  "RunMode": 1,
+  "DurationHours": 1.5,
+  "DryRun": true,
+  "MaxConsecutiveFailures": 3,
+  "StopOnDiAssertFail": false,
+  "StopOnAxisAlarm": false,
+  "AccuracyTolerance": 0.5,
+  "AccuracySampleInterval": 10,
+  "StationNote": "线体A",
+  "SchemaRevision": 3
+}
