@@ -8,8 +8,9 @@
     <PackageVersion Include="Prism.Core" Version="8.1.97" />
     <!-- Same DryIoc build Prism.DryIoc 8.1.97 brings in. The integration test references it directly. -->
     <PackageVersion Include="DryIoc.dll" Version="4.7.7" />
-    <!-- Direct LoggerConfiguration only. File rolling policy belongs to T5. -->
+    <!-- Configured with LoggerConfiguration. Do not add Serilog.Extensions.Hosting. -->
     <PackageVersion Include="Serilog" Version="4.4.2" />
+    <PackageVersion Include="Serilog.Sinks.File" Version="8.0.0" />
     <!-- Minimum packages so the T2 unit tests can run. T3 still owns the rest of the test skeleton. -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />

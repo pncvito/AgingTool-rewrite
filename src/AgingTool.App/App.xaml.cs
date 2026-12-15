@@ -1,9 +1,9 @@
 using System.Windows;
+using AgingTool.Shared.Infrastructure;
 using AgingTool.Shared.Kernel;
 using Prism.DryIoc;
 using Prism.Ioc;
 using Prism.Modularity;
-using Serilog;
 
 namespace AgingTool.App;
 
@@ -11,7 +11,8 @@ public partial class App : PrismApplication
 {
     protected override void OnStartup(StartupEventArgs e)
     {
-        ConfigureSerilog();
+        // ARCH 2.6: configure Serilog before the rest of startup.
+        AppLog.Configure(AppContext.BaseDirectory);
         base.OnStartup(e);
     }
 
@@ -46,22 +47,13 @@ public partial class App : PrismApplication
             {
                 RunOrchestrator(static orchestrator => orchestrator.StopAsync());
             }
+
+            base.OnExit(e);
         }
         finally
         {
-            Log.CloseAndFlush();
-            base.OnExit(e);
+            AppLog.Close();
         }
-    }
-
-    /// <summary>
-    /// Direct Serilog setup. Daily rolling files, retention, and source overrides belong to T5.
-    /// </summary>
-    private static void ConfigureSerilog()
-    {
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Information()
-            .CreateLogger();
     }
 
     private void RunOrchestrator(Func<BackgroundServiceOrchestrator, Task> call)
