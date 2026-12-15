@@ -33,7 +33,7 @@ public static class AppPaths
     public static string AccuracyFile(string runId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
-        if (!IsSingleFileName(runId))
+        if (!IsSingleFileName(runId) || IsReservedDeviceName(runId))
         {
             throw new ArgumentException("RunId 必须是单个文件名。", nameof(runId));
         }
@@ -84,5 +84,31 @@ public static class AppPaths
         }
 
         return name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
+    }
+
+    /// <summary>
+    /// Windows rejects CON, PRN, AUX, NUL, COM1–COM9, and LPT1–LPT9, including with trailing spaces or dots.
+    /// <c>CON.json</c> is reserved, so those names cannot be accuracy run ids.
+    /// </summary>
+    private static bool IsReservedDeviceName(string name)
+    {
+        var stem = name.TrimEnd(' ', '.');
+        if (stem.Length == 0)
+        {
+            return false;
+        }
+
+        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return stem.Length == 4
+            && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+            && stem[3] is >= '1' and <= '9';
     }
 }

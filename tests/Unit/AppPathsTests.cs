@@ -50,7 +50,10 @@ public class AppPathsTests
     [InlineData("..")]
     [InlineData(@"a\b")]
     [InlineData("a/b")]
-    public void AccuracyFile_rejects_a_path(string runId)
+    [InlineData("CON")]
+    [InlineData("nul")]
+    [InlineData("COM1")]
+    public void AccuracyFile_rejects_a_path_or_windows_device_name(string runId)
     {
         Assert.Throws<ArgumentException>(() => AppPaths.AccuracyFile(runId));
     }
