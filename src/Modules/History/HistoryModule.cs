@@ -21,9 +21,9 @@ public sealed class HistoryModule : IModule
 }
 
 /// <summary>
-/// 启动时清理过期精度明细，再把未结束运行补记为中断。
-/// 设置 <see cref="RefreshEndDayReport"/> 后，每个新的结束日重生成一次日报表。
-/// 运行事件订阅不在这里。
+/// 启动时删除过期精度明细，再补记 <c>EndTime</c> 为空的运行。
+/// <see cref="RefreshEndDayReport"/> 留给 T11/T12 接到 <c>IBurnInReportService.GenerateAsync</c>。
+/// 未设置时启动只改历史，不生成报表。运行事件订阅不在这里。
 /// </summary>
 public sealed class HistoryRecorder : IBackgroundService
 {
@@ -35,7 +35,10 @@ public sealed class HistoryRecorder : IBackgroundService
         _history = history;
     }
 
-    /// <summary>补记写出的每个结束日调用一次。未设置时只改历史。</summary>
+    /// <summary>
+    /// 补记写出的每个结束日调用一次。T11/T12 接到报表服务后再赋值。
+    /// 默认不调用，启动不会重生成日报表。
+    /// </summary>
     public EndDayReportRefresh? RefreshEndDayReport { get; set; }
 
     public async Task StartAsync(CancellationToken cancellationToken)

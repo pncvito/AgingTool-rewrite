@@ -91,81 +91,193 @@ public class HistoryServiceTests
     }
 
     [Fact]
-    public async Task Restart_marks_a_recent_unfinished_run_interrupted_and_the_report_contains_it()
+    public async Task Restart_interrupts_open_runs_from_midnight_and_does_not_write_a_report()
     {
         var (service, root, clock) = Create(Noon);
         try
         {
             var now = clock.GetUtcNow();
-            await service.RecordSessionAsync(Session("recent", now - TimeSpan.FromDays(5)));
-            await service.RecordSessionAsync(Session("exact", now - AgingLimits.InterruptedLookback));
-            await service.RecordSessionAsync(Session("stale", now - AgingLimits.InterruptedLookback - TimeSpan.FromSeconds(1)));
-            await service.RecordSessionAsync(Session(
-                "done",
-                now - TimeSpan.FromDays(2),
-                now - TimeSpan.FromDays(1),
-                StoredFinalState.Completed,
-                success: true));
+            var lookback = new DateTimeOffset(2026, 11, 15, 0, 0, 0, TimeSpan.Zero);
+            var recentStart = now - TimeSpan.FromDays(5);
+            await service.RecordSessionAsync(Session("recent", recentStart));
+            var withReason = Session("reason", now - TimeSpan.FromDays(1));
+            withReason.FailureReason = "轴报警";
+            await service.RecordSessionAsync(withReason);
+            await service.RecordSessionAsync(Session("boundary", lookback));
+            await service.RecordSessionAsync(Session("stale", lookback - TimeSpan.FromSeconds(1)));
 
-            var reported = new List<string>();
-            var recorder = new HistoryRecorder(service)
-            {
-                RefreshEndDayReport = (day, _) =>
-                {
-                    var ended = service.Query(new HistoryQuery())
-                        .Where(session => session.EndTime is { } end && LocalDay(end) == day)
-                        .ToList();
-                    var path = AppPaths.Combine(root, AppPaths.DailyReportFile(day));
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    var body = string.Join(
-                        Environment.NewLine,
-                        ended.Select(session => $"{session.Id}\t{session.FinalState}\t{session.FailureReason}"));
-                    File.WriteAllText(path, body);
-                    reported.Add(body);
-                    return Task.CompletedTask;
-                },
-            };
+            await new HistoryRecorder(service).StartAsync(CancellationToken.None);
 
-            await recorder.StartAsync(CancellationToken.None);
-
-            var endDay = DateOnly.FromDateTime(now.UtcDateTime);
-            var report = Assert.Single(reported);
-            Assert.Contains("recent", report, StringComparison.Ordinal);
-            Assert.Contains("exact", report, StringComparison.Ordinal);
-            Assert.Contains(StoredFinalState.Interrupted, report, StringComparison.Ordinal);
-            Assert.Contains(StoredFinalState.InterruptedReason, report, StringComparison.Ordinal);
-            Assert.DoesNotContain("stale", report, StringComparison.Ordinal);
-            Assert.DoesNotContain("done", report, StringComparison.Ordinal);
-            Assert.Equal(report, File.ReadAllText(ReportPath(root, endDay)));
+            Assert.False(Directory.Exists(Path.Combine(root, "Burnin")));
 
             var recent = service.Query(new HistoryQuery()).Single(session => session.Id == "recent");
+            Assert.Equal(StoredFinalState.Interrupted, recent.FinalState);
+            Assert.False(recent.IsSuccess);
+            Assert.Equal(recentStart, recent.EndTime);
+            Assert.Equal(StoredFinalState.InterruptedReason, recent.FailureReason);
             Assert.Contains(
                 "\"FinalState\": \"Interrupted\"",
                 File.ReadAllText(DayPath(root, LocalDay(recent.StartTime))),
                 StringComparison.Ordinal);
-            Assert.Equal(StoredFinalState.Interrupted, recent.FinalState);
-            Assert.False(recent.IsSuccess);
-            Assert.Equal(now, recent.EndTime);
-            Assert.Contains(StoredFinalState.InterruptedReason, recent.FailureReason, StringComparison.Ordinal);
-            Assert.Equal(endDay, LocalDay(recent.EndTime!.Value));
-            Assert.Equal(
-                DateOnly.FromDateTime((now - TimeSpan.FromDays(5)).UtcDateTime),
-                LocalDay(recent.StartTime));
 
+            var reason = service.Query(new HistoryQuery()).Single(session => session.Id == "reason");
+            Assert.Equal(StoredFinalState.Interrupted, reason.FinalState);
+            Assert.Equal("轴报警", reason.FailureReason);
+
+            Assert.Equal(
+                StoredFinalState.Interrupted,
+                service.Query(new HistoryQuery()).Single(session => session.Id == "boundary").FinalState);
             var stale = service.Query(new HistoryQuery()).Single(session => session.Id == "stale");
             Assert.Null(stale.EndTime);
             Assert.Null(stale.FinalState);
 
-            var done = service.Query(new HistoryQuery()).Single(session => session.Id == "done");
-            Assert.Equal(StoredFinalState.Completed, done.FinalState);
-            Assert.True(done.IsSuccess);
-            Assert.Equal(now - TimeSpan.FromDays(1), done.EndTime);
-
             var endTime = recent.EndTime;
-            reported.Clear();
-            await recorder.StartAsync(CancellationToken.None);
-            Assert.Empty(reported);
+            await new HistoryRecorder(service).StartAsync(CancellationToken.None);
             Assert.Equal(endTime, service.Query(new HistoryQuery()).Single(session => session.Id == "recent").EndTime);
+            Assert.False(Directory.Exists(Path.Combine(root, "Burnin")));
+        }
+        finally
+        {
+            Delete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Old_finished_record_with_end_time_and_no_final_state_is_left_unchanged()
+    {
+        var (service, root, clock) = Create(Noon);
+        try
+        {
+            var start = clock.GetUtcNow() - TimeSpan.FromDays(3);
+            var end = start + TimeSpan.FromHours(2);
+            var session = Session("finished-no-state", start, end, success: true);
+            session.FailureReason = "操作员停止";
+            await service.RecordSessionAsync(session);
+
+            await new HistoryRecorder(service).StartAsync(CancellationToken.None);
+
+            var loaded = Assert.Single(service.Query(new HistoryQuery()));
+            Assert.Null(loaded.FinalState);
+            Assert.True(loaded.IsSuccess);
+            Assert.Equal(end, loaded.EndTime);
+            Assert.Equal("操作员停止", loaded.FailureReason);
+        }
+        finally
+        {
+            Delete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Interrupted_end_time_is_the_latest_activity_capped_at_now()
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+        var start = new DateTimeOffset(2026, 12, 11, 20, 0, 0, TimeSpan.Zero);
+        var (service, root, _) = Create(now);
+        try
+        {
+            var session = Session("est", start);
+            session.Events.Add(new RunEvent
+            {
+                Time = new DateTime(2026, 12, 11, 20, 30, 0),
+                Level = "Info",
+                Message = "末次",
+            });
+            session.Faults.Add(new SessionFaultLog
+            {
+                Timestamp = new DateTime(2026, 12, 11, 20, 10, 0),
+                Code = "E1",
+                Message = "报警",
+            });
+            session.CompletedCycles = 3;
+            session.Stats.AvgCycleSeconds = 100;
+            await service.RecordSessionAsync(session);
+
+            var capped = Session("capped", start + TimeSpan.FromMinutes(1));
+            capped.Events.Add(new RunEvent
+            {
+                Time = new DateTime(2026, 12, 20, 8, 0, 0),
+                Level = "Info",
+                Message = "未来",
+            });
+            capped.CompletedCycles = 1000;
+            capped.Stats.AvgCycleSeconds = 100_000;
+            await service.RecordSessionAsync(capped);
+
+            await new HistoryRecorder(service).StartAsync(CancellationToken.None);
+
+            var estimated = service.Query(new HistoryQuery()).Single(row => row.Id == "est");
+            var expected = new DateTimeOffset(2026, 12, 11, 20, 30, 0, TimeSpan.Zero);
+            Assert.Equal(expected, estimated.EndTime);
+            Assert.Equal(new DateOnly(2026, 12, 11), LocalDay(estimated.EndTime!.Value));
+            Assert.NotEqual(now, estimated.EndTime);
+
+            var limited = service.Query(new HistoryQuery()).Single(row => row.Id == "capped");
+            Assert.Equal(now, limited.EndTime);
+        }
+        finally
+        {
+            Delete(root);
+        }
+    }
+
+    [Fact]
+    public async Task Embedded_accuracy_stays_until_another_run_on_the_same_day_moves_it_out()
+    {
+        var (service, root, _) = Create(Noon);
+        try
+        {
+            var day = new DateOnly(2026, 12, 15);
+            var start = new DateTimeOffset(2026, 12, 15, 8, 0, 0, TimeSpan.Zero);
+            Write(DayPath(root, day), """
+                [
+                  {
+                    "Id": "embedded",
+                    "Operator": "操作员",
+                    "StartTime": "2026-12-15T08:00:00+00:00",
+                    "AccuracyRecords": [
+                      {
+                        "Time": "2026-12-15T08:30:00",
+                        "Cycle": 2,
+                        "AxisId": 5,
+                        "AxisName": "嵌入轴",
+                        "Target": "End",
+                        "TargetPos": 3.5,
+                        "ActualPos": 3.4,
+                        "Pass": true,
+                        "LoadStatus": "Load"
+                      }
+                    ]
+                  }
+                ]
+                """);
+
+            var embedded = Assert.Single(service.GetAccuracy("embedded")!);
+            Assert.Equal(5, embedded.AxisId);
+            Assert.Equal("End", embedded.Target);
+            Assert.Equal(3.5, embedded.TargetPos);
+            Assert.False(File.Exists(AccuracyPath(root, "embedded")));
+
+            var update = Session("embedded", start);
+            update.CompletedCycles = 4;
+            await service.RecordSessionAsync(update);
+
+            Assert.False(File.Exists(AccuracyPath(root, "embedded")));
+            var kept = JsonNode.Parse(File.ReadAllText(DayPath(root, day)))!.AsArray()[0]!;
+            Assert.Equal(4, kept["CompletedCycles"]!.GetValue<int>());
+            Assert.Equal("嵌入轴", kept["AccuracyRecords"]![0]!["AxisName"]!.GetValue<string>());
+            Assert.Equal(5, Assert.Single(service.GetAccuracy("embedded")!).AxisId);
+
+            await service.RecordSessionAsync(Session("other", start.AddMinutes(1)));
+
+            var movedDay = JsonNode.Parse(File.ReadAllText(DayPath(root, day)))!.AsArray();
+            Assert.Empty(movedDay.Single(row => row!["Id"]!.GetValue<string>() == "embedded")!["AccuracyRecords"]!.AsArray());
+            var movedFile = JsonNode.Parse(File.ReadAllText(AccuracyPath(root, "embedded")))!.AsArray()[0]!;
+            Assert.Equal("嵌入轴", movedFile["AxisName"]!.GetValue<string>());
+            Assert.Equal(5, movedFile["AxisId"]!.GetValue<int>());
+            Assert.Equal(5, Assert.Single(service.GetAccuracy("embedded")!).AxisId);
+            Assert.Equal(4, service.Query(new HistoryQuery()).Single(row => row.Id == "embedded").CompletedCycles);
+            Assert.Empty(service.Query(new HistoryQuery()).Single(row => row.Id == "other").AccuracyRecords);
         }
         finally
         {
@@ -340,14 +452,17 @@ public class HistoryServiceTests
             Write(AccuracyPath(root, "bad-run"), "{");
 
             Assert.Empty(service.Query(new HistoryQuery()));
-            Assert.False(File.Exists(day));
-            Assert.True(File.Exists(day + ".corrupt"));
+            Assert.True(File.Exists(day));
+            Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(day)!, "*.corrupt"));
             Assert.Null(service.GetAccuracy("bad-run"));
             Assert.False(File.Exists(AccuracyPath(root, "bad-run")));
-            Assert.True(File.Exists(AccuracyPath(root, "bad-run") + ".corrupt"));
+            Assert.Equal(
+                AccuracyPath(root, "bad-run") + ".20261215120000.corrupt",
+                Assert.Single(Directory.GetFiles(Path.GetDirectoryName(AccuracyPath(root, "bad-run"))!, "*.corrupt")));
             Assert.Null(service.GetAccuracy("missing-run"));
 
             await service.RecordSessionAsync(Session("after-corrupt", Noon));
+            Assert.Equal("not-json", File.ReadAllText(day + ".20261215120000.corrupt"));
             Assert.Equal("after-corrupt", Assert.Single(service.Query(new HistoryQuery())).Id);
 
             await Assert.ThrowsAsync<ArgumentException>(() => service.RecordSessionAsync(new AgingSessionRecord()));
@@ -368,6 +483,7 @@ public class HistoryServiceTests
         {
             Write(DayPath(root, new DateOnly(2026, 12, 1)), """
                 [
+                  null,
                   { "Id": "a", "Operator": "zhang", "StartTime": "2026-12-01T01:00:00+00:00", "Stats": { "CycleCount": 1 } },
                   { "Id": "b", "Operator": "李四", "StartTime": "2026-12-01T02:00:00+00:00" }
                 ]
@@ -383,18 +499,18 @@ public class HistoryServiceTests
                 """);
 
             var all = service.Query(new HistoryQuery());
-            Assert.Equal(["b", "a", "c", "d"], all.Select(row => row.Id).ToArray());
+            Assert.Equal(["d", "c", "a", "b"], all.Select(row => row.Id).ToArray());
             Assert.Equal(9, all.Single(row => row.Id == "a").Stats.CycleCount);
 
-            var zhang = service.Query(new HistoryQuery { OperatorName = "  Zhang " });
-            Assert.Equal(["a", "c", "d"], zhang.Select(row => row.Id).ToArray());
+            var zhang = service.Query(new HistoryQuery { OperatorName = " han " });
+            Assert.Equal(["d", "c", "a"], zhang.Select(row => row.Id).ToArray());
 
             var oneDay = service.Query(new HistoryQuery
             {
                 From = new DateOnly(2026, 12, 2),
                 To = new DateOnly(2026, 12, 2),
             });
-            Assert.Equal(["a", "c"], oneDay.Select(row => row.Id).ToArray());
+            Assert.Equal(["c", "a"], oneDay.Select(row => row.Id).ToArray());
             Assert.Empty(service.Query(new HistoryQuery
             {
                 From = new DateOnly(2026, 12, 4),
@@ -425,9 +541,6 @@ public class HistoryServiceTests
 
     private static string AccuracyPath(string root, string runId) =>
         AppPaths.Combine(root, AppPaths.AccuracyFile(runId));
-
-    private static string ReportPath(string root, DateOnly day) =>
-        AppPaths.Combine(root, AppPaths.DailyReportFile(day));
 
     private static void Write(string path, string contents)
     {

@@ -68,7 +68,13 @@ public sealed class HistoryService : IHistoryService
         _gate.Wait();
         try
         {
-            return ReadAccuracyUnlocked(path);
+            if (File.Exists(path))
+            {
+                return ReadAccuracyUnlocked(path);
+            }
+
+            var embedded = FindEmbeddedAccuracy(runId);
+            return embedded is { Count: > 0 } ? embedded : null;
         }
         finally
         {
@@ -123,7 +129,24 @@ public sealed class HistoryService : IHistoryService
         CancellationToken cancellationToken)
     {
         var day = LocalDay(stored.StartTime);
-        var records = ReadDay(day);
+        var path = DayPath(day);
+        var loaded = LoadDay(path);
+        if (loaded.Corrupt)
+        {
+            Quarantine(path);
+        }
+
+        var records = loaded.Corrupt ? [] : loaded.Records;
+        if (accuracy.Count == 0 && !File.Exists(AccuracyPath(stored.Id)))
+        {
+            var embedded = FindEmbeddedAccuracy(stored.Id);
+            if (embedded is { Count: > 0 })
+            {
+                stored.AccuracyRecords = embedded.ToList();
+            }
+        }
+
+        await SpillEmbeddedAccuracyAsync(records, stored.Id, cancellationToken).ConfigureAwait(false);
         var alreadyThere = records.Exists(record => record.Id == stored.Id);
         records = Merge(records, stored);
         await WriteDayAsync(day, records, cancellationToken).ConfigureAwait(false);
@@ -143,7 +166,7 @@ public sealed class HistoryService : IHistoryService
         CancellationToken cancellationToken)
     {
         var now = Now();
-        var earliest = now - AgingLimits.InterruptedLookback;
+        var earliest = LookbackStart(now);
         var recovered = new List<AgingSessionRecord>();
         var endDays = new List<DateOnly>();
 
@@ -155,21 +178,26 @@ public sealed class HistoryService : IHistoryService
                 continue;
             }
 
-            foreach (var session in ReadDay(day))
+            var loaded = LoadDay(DayPath(day));
+            if (loaded.Corrupt)
             {
-                if (!NeedsInterrupt(session) || session.StartTime < earliest || !IsSafeRunId(session.Id))
+                continue;
+            }
+
+            foreach (var session in loaded.Records)
+            {
+                if (session.EndTime is not null || session.StartTime < earliest || !IsSafeRunId(session.Id))
                 {
                     continue;
                 }
 
-                if (session.EndTime is null)
-                {
-                    session.EndTime = now;
-                }
-
+                session.EndTime = EstimateEnd(session, now);
                 session.FinalState = StoredFinalState.Interrupted;
                 session.IsSuccess = false;
-                session.FailureReason = WithInterruptedReason(session.FailureReason);
+                if (string.IsNullOrWhiteSpace(session.FailureReason))
+                {
+                    session.FailureReason = StoredFinalState.InterruptedReason;
+                }
 
                 var accuracy = session.AccuracyRecords.ToList();
                 var stored = ForDayFile(session);
@@ -204,7 +232,13 @@ public sealed class HistoryService : IHistoryService
                 continue;
             }
 
-            foreach (var record in ReadDay(day))
+            var loaded = LoadDay(DayPath(day));
+            if (loaded.Corrupt)
+            {
+                continue;
+            }
+
+            foreach (var record in loaded.Records)
             {
                 if (string.IsNullOrEmpty(record.Id))
                 {
@@ -220,12 +254,12 @@ public sealed class HistoryService : IHistoryService
         if (!string.IsNullOrWhiteSpace(query.OperatorName))
         {
             var name = query.OperatorName.Trim();
-            rows = rows.Where(record => string.Equals(record.Operator?.Trim(), name, StringComparison.OrdinalIgnoreCase));
+            rows = rows.Where(record => record.Operator?.Contains(name, StringComparison.OrdinalIgnoreCase) == true);
         }
 
         return rows
-            .OrderBy(record => record.StartTime)
-            .ThenBy(record => record.Id, StringComparer.Ordinal)
+            .OrderByDescending(record => record.StartTime)
+            .ThenByDescending(record => record.Id, StringComparer.Ordinal)
             .ToArray();
     }
 
@@ -286,37 +320,41 @@ public sealed class HistoryService : IHistoryService
                 continue;
             }
 
-            var records = ReadDay(day);
-            if (records.RemoveAll(record => record.Id == id) > 0)
+            var loaded = LoadDay(DayPath(day));
+            if (loaded.Corrupt)
             {
-                await WriteDayAsync(day, records, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            if (loaded.Records.RemoveAll(record => record.Id == id) > 0)
+            {
+                await WriteDayAsync(day, loaded.Records, cancellationToken).ConfigureAwait(false);
             }
         }
     }
 
-    private List<AgingSessionRecord> ReadDay(DateOnly day)
+    private readonly record struct DayLoad(List<AgingSessionRecord> Records, bool Corrupt);
+
+    private static DayLoad LoadDay(string path)
     {
-        var path = DayPath(day);
         if (!File.Exists(path))
         {
-            return [];
+            return new([], false);
         }
 
         try
         {
-            var records = JsonSerializer.Deserialize<List<AgingSessionRecord>>(File.ReadAllText(path), HistoryJson.Options);
+            var records = JsonSerializer.Deserialize<List<AgingSessionRecord?>>(File.ReadAllText(path), HistoryJson.Options);
             if (records is null)
             {
-                Quarantine(path);
-                return [];
+                return new([], true);
             }
 
-            return records;
+            return new(records.Where(record => record is not null).Select(record => record!).ToList(), false);
         }
         catch (JsonException)
         {
-            Quarantine(path);
-            return [];
+            return new([], true);
         }
     }
 
@@ -393,6 +431,129 @@ public sealed class HistoryService : IHistoryService
     private string AccuracyPath(string runId) => AppPaths.Combine(_programDirectory, AppPaths.AccuracyFile(runId));
 
     private DateTimeOffset Now() => TimeZoneInfo.ConvertTime(_time.GetUtcNow(), _time.LocalTimeZone);
+
+    /// <summary>本地今天零点再往前 30 天，不是从现在倒推 30×24 小时。</summary>
+    private DateTimeOffset LookbackStart(DateTimeOffset now)
+    {
+        var startDay = LocalDay(now).AddDays(-AgingLimits.InterruptedLookback.Days);
+        var midnight = DateTime.SpecifyKind(startDay.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        return new DateTimeOffset(midnight, _time.LocalTimeZone.GetUtcOffset(midnight));
+    }
+
+    private DateTimeOffset EstimateEnd(AgingSessionRecord session, DateTimeOffset now)
+    {
+        DateTimeOffset latest;
+        try
+        {
+            latest = session.StartTime + CycleDuration(session);
+        }
+        catch (OverflowException)
+        {
+            latest = now;
+        }
+
+        foreach (var item in session.Events)
+        {
+            var time = ToLocalOffset(item.Time);
+            if (time > latest)
+            {
+                latest = time;
+            }
+        }
+
+        foreach (var fault in session.Faults)
+        {
+            var time = ToLocalOffset(fault.Timestamp);
+            if (time > latest)
+            {
+                latest = time;
+            }
+        }
+
+        return latest > now ? now : latest;
+    }
+
+    private static TimeSpan CycleDuration(AgingSessionRecord session)
+    {
+        var seconds = session.CompletedCycles * session.Stats.AvgCycleSeconds;
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds <= 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        try
+        {
+            return TimeSpan.FromSeconds(seconds);
+        }
+        catch (OverflowException)
+        {
+            return TimeSpan.MaxValue;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return TimeSpan.MaxValue;
+        }
+    }
+
+    private DateTimeOffset ToLocalOffset(DateTime time)
+    {
+        if (time.Kind == DateTimeKind.Utc)
+        {
+            return new DateTimeOffset(time, TimeSpan.Zero);
+        }
+
+        var unspecified = DateTime.SpecifyKind(time, DateTimeKind.Unspecified);
+        return new DateTimeOffset(unspecified, _time.LocalTimeZone.GetUtcOffset(unspecified));
+    }
+
+    private IReadOnlyList<AccuracyRecord>? FindEmbeddedAccuracy(string runId)
+    {
+        AgingSessionRecord? best = null;
+        foreach (var day in ListDays())
+        {
+            var loaded = LoadDay(DayPath(day));
+            if (loaded.Corrupt)
+            {
+                continue;
+            }
+
+            foreach (var record in loaded.Records)
+            {
+                if (record.Id != runId || record.AccuracyRecords.Count == 0)
+                {
+                    continue;
+                }
+
+                if (best is null || record.StartTime >= best.StartTime)
+                {
+                    best = record;
+                }
+            }
+        }
+
+        return best?.AccuracyRecords;
+    }
+
+    private async Task SpillEmbeddedAccuracyAsync(
+        List<AgingSessionRecord> records,
+        string skipId,
+        CancellationToken cancellationToken)
+    {
+        foreach (var record in records)
+        {
+            if (record.AccuracyRecords.Count == 0 || record.Id == skipId || !IsSafeRunId(record.Id))
+            {
+                continue;
+            }
+
+            if (!File.Exists(AccuracyPath(record.Id)))
+            {
+                await WriteAccuracyAsync(record.Id, record.AccuracyRecords, cancellationToken).ConfigureAwait(false);
+            }
+
+            record.AccuracyRecords = [];
+        }
+    }
 
     private DateOnly LocalDay(DateTimeOffset time) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time, _time.LocalTimeZone).DateTime);
@@ -473,24 +634,6 @@ public sealed class HistoryService : IHistoryService
         };
     }
 
-    private static bool NeedsInterrupt(AgingSessionRecord session) =>
-        string.IsNullOrWhiteSpace(session.FinalState);
-
-    private static string WithInterruptedReason(string? reason)
-    {
-        if (string.IsNullOrWhiteSpace(reason))
-        {
-            return StoredFinalState.InterruptedReason;
-        }
-
-        if (reason.Contains(StoredFinalState.InterruptedReason, StringComparison.Ordinal))
-        {
-            return reason;
-        }
-
-        return reason.Trim() + "（" + StoredFinalState.InterruptedReason + "）";
-    }
-
     private static void RequireRunId(string? runId)
     {
         _ = AppPaths.AccuracyFile(runId ?? "");
@@ -509,24 +652,20 @@ public sealed class HistoryService : IHistoryService
         }
     }
 
-    private static void Quarantine(string path)
+    private void Quarantine(string path)
     {
         if (!File.Exists(path))
         {
             return;
         }
 
-        var destination = path + ".corrupt";
-        if (File.Exists(destination))
+        var stamp = Now().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+        var destination = path + "." + stamp + ".corrupt";
+        var suffix = 2;
+        while (File.Exists(destination))
         {
-            var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-            destination = path + "." + stamp + ".corrupt";
-            var suffix = 0;
-            while (File.Exists(destination))
-            {
-                suffix++;
-                destination = path + "." + stamp + "-" + suffix.ToString(CultureInfo.InvariantCulture) + ".corrupt";
-            }
+            destination = path + "." + stamp + "-" + suffix.ToString(CultureInfo.InvariantCulture) + ".corrupt";
+            suffix++;
         }
 
         File.Move(path, destination);
