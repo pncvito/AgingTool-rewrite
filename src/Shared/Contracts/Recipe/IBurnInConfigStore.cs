@@ -10,7 +10,11 @@ public enum BurnInLoadStatus
     /// <summary>文件不存在。返回默认配置，且尚未写盘。</summary>
     Missing = 1,
 
-    /// <summary>无法解析。实现把原文件备份为 <c>.corrupt</c> 后返回默认配置，不自动写回新文件。</summary>
+    /// <summary>
+    /// 保留值。无法解析时 <see cref="IBurnInConfigStore.Load"/> 抛出
+    /// <see cref="System.IO.InvalidDataException"/>，不返回该状态，也不改动原文件。
+    /// 保存时才把损坏文件复制为 <c>.corrupt</c>。
+    /// </summary>
     ResetAfterCorrupt = 2,
 }
 
@@ -33,8 +37,13 @@ public sealed record BurnInLoadResult
 }
 
 /// <summary>
-/// 加载并原子保存 <c>BurnIn.json</c>。反序列化属性名大小写不敏感。
-/// 保存写入调用方给出的模型，包含仅文件字段和 <see cref="BurnInConfig.ExtensionData"/>。
+/// 加载并原子保存 <c>BurnIn.json</c>。属性名大小写不敏感，允许注释和尾随逗号。
+/// 保存先读现有文件，只覆盖界面维护的字段：<c>RepeatTimes</c>、<c>Tasks</c>、<c>RunMode</c>、
+/// <c>DurationHours</c>、<c>AccuracyTolerance</c>、<c>AccuracySampleInterval</c>。
+/// <c>MutexGroups</c>、<c>EndStep</c>、<c>DryRun</c>、<c>MaxConsecutiveFailures</c>、
+/// <c>StopOnDiAssertFail</c>、<c>StopOnAxisAlarm</c> 和未知属性保持文件中的值。
+/// 无法解析时加载抛出 <see cref="System.IO.InvalidDataException"/> 且不改文件。
+/// 保存遇到无法解析的现有文件时，把它复制为 <c>BurnIn.json.corrupt</c>（覆盖旧备份）再写入新内容。
 /// 老化处于预检、运行、暂停或停止中时保存必须失败，且不改文件。
 /// </summary>
 public interface IBurnInConfigStore

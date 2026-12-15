@@ -29,6 +29,7 @@ internal static class BurnInJson
             WriteIndented = true,
             PropertyNameCaseInsensitive = true,
             ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
         };
         options.MakeReadOnly(populateMissingResolver: true);
         return options;

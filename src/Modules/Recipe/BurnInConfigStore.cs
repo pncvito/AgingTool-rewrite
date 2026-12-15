@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.IO;
 using System.Text.Json;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Aging;
@@ -9,9 +9,9 @@ namespace AgingTool.Modules.Recipe;
 
 /// <summary>
 /// 读写 <c>Burnin/Config/BurnIn.json</c>。
-/// 保存写出调用方给出的模型，包含仅文件字段和 <see cref="BurnInConfig.ExtensionData"/>。
-/// 校验失败，或老化处于预检、运行、暂停、停止中时，不修改文件。
-/// 无法解析时把原文件挪到同名 <c>.corrupt</c>，返回默认配置，不写回新文件。
+/// 保存只覆盖界面字段，仅文件字段和未知属性留在磁盘上的值。
+/// 无法解析时加载抛出 <see cref="InvalidDataException"/> 且不改文件。
+/// 保存遇到无法解析的现有文件时，先把它复制为 <c>BurnIn.json.corrupt</c>（覆盖旧备份），再写入新内容。
 /// </summary>
 public sealed class BurnInConfigStore : IBurnInConfigStore
 {
@@ -42,7 +42,19 @@ public sealed class BurnInConfigStore : IBurnInConfigStore
         _gate.Wait();
         try
         {
-            return LoadCore();
+            if (!File.Exists(_configPath))
+            {
+                return BurnInLoadResult.FileMissing();
+            }
+
+            try
+            {
+                return BurnInLoadResult.LoadedFromDisk(ReadOrThrow());
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return BurnInLoadResult.FileMissing();
+            }
         }
         finally
         {
@@ -57,20 +69,27 @@ public sealed class BurnInConfigStore : IBurnInConfigStore
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            var state = _readEngineState();
-            if (BlocksSave(state))
+            if (IsConfigLocked(out var busy))
             {
-                return OperationResult.Fail(BusyMessage(state));
+                return OperationResult.Fail(busy);
             }
 
-            var validation = _validator.Validate(config);
+            var existing = ReadForMerge(out var corrupt);
+            var toSave = existing is null ? config : Merge(existing, config);
+            BurnInConfigShape.ReplaceNullStrings(toSave);
+
+            var validation = _validator.Validate(toSave);
             if (!validation.IsValid)
             {
                 return OperationResult.Fail(FormatValidation(validation));
             }
 
-            var json = BurnInJson.Serialize(config);
+            if (corrupt)
+            {
+                File.Copy(_configPath, _configPath + CorruptFileSuffix, overwrite: true);
+            }
+
+            var json = BurnInJson.Serialize(toSave);
             await AtomicFile.WriteAllTextAsync(_configPath, json, cancellationToken).ConfigureAwait(false);
             return OperationResult.Ok();
         }
@@ -80,80 +99,80 @@ public sealed class BurnInConfigStore : IBurnInConfigStore
         }
     }
 
-    private static bool BlocksSave(AgingEngineState state) =>
-        state is AgingEngineState.Prechecking
-            or AgingEngineState.Running
-            or AgingEngineState.Paused
-            or AgingEngineState.Stopping;
-
-    private BurnInLoadResult LoadCore()
+    private BurnInConfig ReadOrThrow()
     {
-        if (!File.Exists(_configPath))
-        {
-            return BurnInLoadResult.FileMissing();
-        }
-
-        string json;
+        var json = File.ReadAllText(_configPath);
         try
         {
-            json = File.ReadAllText(_configPath);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return BurnInLoadResult.FileMissing();
-        }
-
-        try
-        {
-            var config = BurnInJson.Deserialize(json);
-            if (config is null)
-            {
-                MoveToCorrupt();
-                return BurnInLoadResult.Corrupt(CorruptMessage(null));
-            }
-
-            return BurnInLoadResult.LoadedFromDisk(config);
+            var config = BurnInJson.Deserialize(json) ?? throw new InvalidDataException("BurnIn.json 无法解析。");
+            BurnInConfigShape.EnsureNoNullItems(config);
+            BurnInConfigShape.ReplaceNullStrings(config);
+            return config;
         }
         catch (JsonException ex)
         {
-            MoveToCorrupt();
-            return BurnInLoadResult.Corrupt(CorruptMessage(ex));
+            throw new InvalidDataException("BurnIn.json 无法解析。", ex);
         }
     }
 
-    private void MoveToCorrupt()
+    private BurnInConfig? ReadForMerge(out bool corrupt)
     {
-        var corruptPath = _configPath + CorruptFileSuffix;
-        if (File.Exists(corruptPath))
+        corrupt = false;
+        if (!File.Exists(_configPath))
         {
-            File.Move(corruptPath, NextArchivePath(corruptPath));
+            return null;
         }
 
-        File.Move(_configPath, corruptPath);
-    }
-
-    private static string NextArchivePath(string corruptPath)
-    {
-        var stamp = DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-        var directory = Path.GetDirectoryName(corruptPath) ?? "";
-        var archived = Path.Combine(directory, "BurnIn.json." + stamp + CorruptFileSuffix);
-        var suffix = 0;
-        while (File.Exists(archived))
+        try
         {
-            suffix++;
-            var disambiguator = suffix.ToString(CultureInfo.InvariantCulture);
-            archived = Path.Combine(directory, "BurnIn.json." + stamp + "-" + disambiguator + CorruptFileSuffix);
+            return ReadOrThrow();
         }
-
-        return archived;
+        catch (InvalidDataException)
+        {
+            corrupt = true;
+            return null;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
     }
 
-    private static string CorruptMessage(Exception? exception)
+    private static BurnInConfig Merge(BurnInConfig existing, BurnInConfig incoming)
     {
-        const string lead = "BurnIn.json 无法解析，已备份为 BurnIn.json.corrupt。";
-        return exception is null || string.IsNullOrWhiteSpace(exception.Message)
-            ? lead
-            : lead + " " + exception.Message;
+        existing.RepeatTimes = incoming.RepeatTimes;
+        existing.Tasks = incoming.Tasks ?? [];
+        existing.RunMode = incoming.RunMode;
+        existing.DurationHours = incoming.DurationHours;
+        existing.AccuracyTolerance = incoming.AccuracyTolerance;
+        existing.AccuracySampleInterval = incoming.AccuracySampleInterval;
+        return existing;
+    }
+
+    private bool IsConfigLocked(out string message)
+    {
+        AgingEngineState state;
+        try
+        {
+            state = _readEngineState();
+        }
+        catch (NotImplementedException)
+        {
+            message = "";
+            return false;
+        }
+
+        if (state is AgingEngineState.Prechecking
+            or AgingEngineState.Running
+            or AgingEngineState.Paused
+            or AgingEngineState.Stopping)
+        {
+            message = BusyMessage(state);
+            return true;
+        }
+
+        message = "";
+        return false;
     }
 
     private static string BusyMessage(AgingEngineState state) => state switch

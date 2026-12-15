@@ -96,6 +96,19 @@ public class BurnInConfigStoreTests
         Assert.Equal(6, Store(program.Path).Load().Config.RepeatTimes);
     }
 
+    [Fact]
+    public void Trailing_comma_is_readable()
+    {
+        using var program = new TempProgram();
+        Write(program.Path, """{ "RepeatTimes": 1, }""");
+
+        var result = Store(program.Path).Load();
+
+        Assert.Equal(BurnInLoadStatus.Loaded, result.Status);
+        Assert.Equal(1, result.Config.RepeatTimes);
+        Assert.False(File.Exists(ConfigPath(program.Path) + BurnInConfigStore.CorruptFileSuffix));
+    }
+
     [Theory]
     [InlineData("{")]
     [InlineData("")]
@@ -105,8 +118,7 @@ public class BurnInConfigStoreTests
     [InlineData("\"x\"")]
     [InlineData("123")]
     [InlineData("{ \"RunMode\": \"Cycle\" }")]
-    [InlineData("{ \"RepeatTimes\": 1, }")]
-    public void Unreadable_json_is_moved_to_corrupt_and_not_replaced(string json)
+    public void Unreadable_json_throws_and_leaves_the_file(string json)
     {
         using var program = new TempProgram();
         var path = ConfigPath(program.Path);
@@ -114,32 +126,56 @@ public class BurnInConfigStoreTests
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, original);
 
-        var result = Store(program.Path).Load();
+        var error = Assert.Throws<InvalidDataException>(() => Store(program.Path).Load());
 
-        Assert.Equal(BurnInLoadStatus.ResetAfterCorrupt, result.Status);
-        Assert.Contains("BurnIn.json.corrupt", result.Message, StringComparison.Ordinal);
-        Assert.Equal(BurnInDefaults.RepeatTimes, result.Config.RepeatTimes);
-        Assert.False(File.Exists(path));
-        Assert.Equal(original, File.ReadAllBytes(path + BurnInConfigStore.CorruptFileSuffix));
+        Assert.Contains("无法解析", error.Message, StringComparison.Ordinal);
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.False(File.Exists(path + BurnInConfigStore.CorruptFileSuffix));
     }
 
     [Fact]
-    public void A_second_corrupt_file_keeps_the_previous_backup()
+    public void Null_string_fields_load_as_empty_strings()
+    {
+        using var program = new TempProgram();
+        Write(
+            program.Path,
+            """
+            {
+              "Tasks": [
+                {
+                  "TaskName": null,
+                  "Axes": [ { "AxisGroup": null, "AxisName": null, "SpeedName": null, "Remark": null } ]
+                }
+              ]
+            }
+            """);
+
+        var task = Store(program.Path).Load().Config.Tasks[0];
+
+        Assert.Equal("", task.TaskName);
+        Assert.Equal("", task.Axes[0].AxisGroup);
+        Assert.Equal("", task.Axes[0].AxisName);
+        Assert.Equal("", task.Axes[0].SpeedName);
+        Assert.Equal("", task.Axes[0].Remark);
+    }
+
+    [Theory]
+    [InlineData("""{ "Tasks": [ null ] }""", "Tasks[0]")]
+    [InlineData("""{ "Tasks": [ { "Axes": [ null ] } ] }""", "Tasks[0].Axes[0]")]
+    [InlineData("""{ "Tasks": [ { "Cylinders": [ null ] } ] }""", "Tasks[0].Cylinders[0]")]
+    [InlineData("""{ "MutexGroups": [ null ] }""", "MutexGroups[0]")]
+    [InlineData("""{ "EndStep": [ null ] }""", "EndStep[0]")]
+    public void Null_list_items_throw_and_name_the_position(string json, string position)
     {
         using var program = new TempProgram();
         var path = ConfigPath(program.Path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path + BurnInConfigStore.CorruptFileSuffix, "old-bad");
-        File.WriteAllText(path, "{");
+        Write(program.Path, json);
 
-        var result = Store(program.Path).Load();
+        var error = Assert.Throws<InvalidDataException>(() => Store(program.Path).Load());
 
-        Assert.Equal(BurnInLoadStatus.ResetAfterCorrupt, result.Status);
-        Assert.Equal("{", File.ReadAllText(path + BurnInConfigStore.CorruptFileSuffix));
-        Assert.False(File.Exists(path));
-        var archived = Directory.GetFiles(Path.GetDirectoryName(path)!, "BurnIn.json.*.corrupt");
-        var previous = Assert.Single(archived);
-        Assert.Equal("old-bad", File.ReadAllText(previous));
+        Assert.Contains(position, error.Message, StringComparison.Ordinal);
+        Assert.Equal(json, File.ReadAllText(path));
+        Assert.False(File.Exists(path + BurnInConfigStore.CorruptFileSuffix));
     }
 
     [Fact]
@@ -168,6 +204,7 @@ public class BurnInConfigStoreTests
         var config = new BurnInConfig
         {
             RunMode = RunMode.Duration,
+            DurationHours = 1,
             EndStep = [],
             Tasks =
             [
@@ -215,7 +252,7 @@ public class BurnInConfigStoreTests
     public async Task EndStep_null_stays_null()
     {
         using var program = new TempProgram();
-        var saved = await Store(program.Path).SaveAsync(new BurnInConfig { EndStep = null });
+        var saved = await Store(program.Path).SaveAsync(ValidCycle());
 
         Assert.True(saved.Success, saved.Message);
         using var document = JsonDocument.Parse(File.ReadAllText(ConfigPath(program.Path)));
@@ -366,7 +403,7 @@ public class BurnInConfigStoreTests
     {
         using var program = new TempProgram();
         var idle = Store(program.Path);
-        Assert.True((await idle.SaveAsync(new BurnInConfig { RepeatTimes = 2 })).Success);
+        Assert.True((await idle.SaveAsync(ValidCycle(2))).Success);
         var before = File.ReadAllBytes(ConfigPath(program.Path));
 
         var result = await Store(program.Path, state).SaveAsync(new BurnInConfig { RepeatTimes = 9 });
@@ -386,7 +423,7 @@ public class BurnInConfigStoreTests
     {
         using var program = new TempProgram();
 
-        var result = await Store(program.Path, state).SaveAsync(new BurnInConfig { RepeatTimes = 4 });
+        var result = await Store(program.Path, state).SaveAsync(ValidCycle(4));
 
         Assert.True(result.Success, result.Message);
         Assert.Equal(4, Store(program.Path).Load().Config.RepeatTimes);
@@ -412,6 +449,114 @@ public class BurnInConfigStoreTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => Store(program.Path).SaveAsync(null!));
     }
 
+    [Fact]
+    public async Task Save_of_a_ui_model_keeps_file_only_fields_and_unknown_properties()
+    {
+        using var program = new TempProgram();
+        var store = Store(program.Path);
+        var seeded = RichSample();
+        seeded.EndStep =
+        [
+            new BurnInAxis
+            {
+                AxisGroup = "Gantry",
+                AxisIndex = 2,
+                AxisName = "Y",
+                SpeedName = "WorkSpeed",
+            },
+        ];
+        Assert.True((await store.SaveAsync(seeded)).Success);
+
+        var ui = new BurnInConfig
+        {
+            RepeatTimes = 9,
+            RunMode = RunMode.Cycle,
+            DurationHours = 0,
+            AccuracyTolerance = 0,
+            AccuracySampleInterval = 10,
+            DryRun = false,
+            MaxConsecutiveFailures = 1,
+            StopOnDiAssertFail = true,
+            StopOnAxisAlarm = true,
+            EndStep = null,
+            MutexGroups = [],
+            Tasks =
+            [
+                new BurnInTask
+                {
+                    TaskName = "界面步骤",
+                    Axes = [new BurnInAxis { AxisGroup = "Stage", AxisName = "U", SpeedName = "WorkSpeed" }],
+                },
+            ],
+        };
+
+        var saved = await store.SaveAsync(ui);
+
+        Assert.True(saved.Success, saved.Message);
+        var again = store.Load().Config;
+        Assert.Equal(9, again.RepeatTimes);
+        Assert.Equal(RunMode.Cycle, again.RunMode);
+        Assert.Equal(0, again.DurationHours);
+        Assert.Equal(0, again.AccuracyTolerance);
+        Assert.Equal(10, again.AccuracySampleInterval);
+        Assert.Equal("界面步骤", again.Tasks[0].TaskName);
+        Assert.Equal("Stage", again.Tasks[0].Axes[0].AxisGroup);
+        Assert.True(again.DryRun);
+        Assert.Equal(3, again.MaxConsecutiveFailures);
+        Assert.False(again.StopOnDiAssertFail);
+        Assert.False(again.StopOnAxisAlarm);
+        Assert.Equal("Table", again.MutexGroups[0].GroupName);
+        Assert.Equal("Y", again.EndStep![0].AxisName);
+        Assert.Equal("线体A", again.ExtensionData!["StationNote"].GetString());
+        Assert.Equal(3, again.ExtensionData["SchemaRevision"].GetInt32());
+    }
+
+    [Fact]
+    public async Task Save_copies_a_corrupt_file_over_the_previous_backup_then_writes()
+    {
+        using var program = new TempProgram();
+        var path = ConfigPath(program.Path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path + BurnInConfigStore.CorruptFileSuffix, "previous-backup");
+        File.WriteAllText(path, "{");
+
+        var saved = await Store(program.Path).SaveAsync(ValidCycle(4));
+
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal("{", File.ReadAllText(path + BurnInConfigStore.CorruptFileSuffix));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "BurnIn.json.*.corrupt"));
+        Assert.Equal(4, Store(program.Path).Load().Config.RepeatTimes);
+    }
+
+    [Fact]
+    public async Task Invalid_save_does_not_back_up_a_corrupt_file()
+    {
+        using var program = new TempProgram();
+        var path = ConfigPath(program.Path);
+        Write(program.Path, "{");
+
+        var saved = await Store(program.Path).SaveAsync(new BurnInConfig());
+
+        Assert.False(saved.Success);
+        Assert.Equal("{", File.ReadAllText(path));
+        Assert.False(File.Exists(path + BurnInConfigStore.CorruptFileSuffix));
+    }
+
+    [Fact]
+    public async Task Placeholder_engine_state_does_not_block_save()
+    {
+        using var program = new TempProgram();
+        var store = new BurnInConfigStore(
+            new BurnInConfigValidator(),
+            () => throw new NotImplementedException("IAgingEngine 的业务实现尚未接入。"),
+            program.Path);
+
+        var saved = await store.SaveAsync(ValidCycle(3));
+
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(3, store.Load().Config.RepeatTimes);
+    }
+
     private static void AssertSameText(byte[] expected, byte[] actual)
     {
         Assert.Equal(Encoding.UTF8.GetString(expected), Encoding.UTF8.GetString(actual));
@@ -420,6 +565,21 @@ public class BurnInConfigStoreTests
 
     private static string SamplePath() =>
         Path.Combine(TestPaths.RepoRoot(), "tests", "Unit", "Fixtures", "BurnIn.json");
+
+    private static BurnInConfig ValidCycle(int repeatTimes = 1) =>
+        new()
+        {
+            RepeatTimes = repeatTimes,
+            RunMode = RunMode.Cycle,
+            Tasks =
+            [
+                new BurnInTask
+                {
+                    TaskName = "往复",
+                    Axes = [new BurnInAxis { AxisGroup = "G", AxisName = "X", SpeedName = "WorkSpeed" }],
+                },
+            ],
+        };
 
     private static BurnInConfigStore Store(
         string program,
