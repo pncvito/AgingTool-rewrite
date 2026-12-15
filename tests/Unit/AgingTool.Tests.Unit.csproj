@@ -31,5 +31,9 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Serilog" />
+  </ItemGroup>
+
   <Import Project="..\TestPackages.props" />
 </Project>

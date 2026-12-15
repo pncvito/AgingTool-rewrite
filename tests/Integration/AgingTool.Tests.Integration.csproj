@@ -23,7 +23,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\AgingTool.App\Composition\AppModuleCatalog.cs" Link="Composition\AppModuleCatalog.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DryIoc.dll" />
   </ItemGroup>
 
   <Import Project="..\TestPackages.props" />
