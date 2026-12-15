@@ -13,5 +13,10 @@
 
   <ItemGroup>
     <PackageReference Include="Prism.Core" />
+    <PackageReference Include="Serilog" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
   </ItemGroup>
 </Project>
