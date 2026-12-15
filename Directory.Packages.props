@@ -6,6 +6,10 @@
     <!-- Pinned. Do not float. Prism 9, CommunityToolkit.Mvvm, and Microsoft.Extensions.Hosting are not used. -->
     <PackageVersion Include="Prism.DryIoc" Version="8.1.97" />
     <PackageVersion Include="Prism.Core" Version="8.1.97" />
+    <!-- Same DryIoc build Prism.DryIoc 8.1.97 brings in. The integration test references it directly. -->
+    <PackageVersion Include="DryIoc.dll" Version="4.7.7" />
+    <!-- Direct LoggerConfiguration only. File rolling policy belongs to T5. -->
+    <PackageVersion Include="Serilog" Version="4.4.2" />
     <!-- Minimum packages so the T2 unit tests can run. T3 still owns the rest of the test skeleton. -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
