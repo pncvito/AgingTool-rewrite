@@ -1,0 +1,66 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AgingTool.App/AgingTool.App.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Aging/AgingTool.Modules.Aging.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Alarm/AgingTool.Modules.Alarm.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Audit/AgingTool.Modules.Audit.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Auth/AgingTool.Modules.Auth.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Debug/AgingTool.Modules.Debug.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/History/AgingTool.Modules.History.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Motion/AgingTool.Modules.Motion.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Recipe/AgingTool.Modules.Recipe.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Modules/Report/AgingTool.Modules.Report.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/src/Shared/">
+    <Project Path="src/Shared/Contracts/AgingTool.Shared.Contracts.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Shared/Infrastructure/AgingTool.Shared.Infrastructure.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Shared/Kernel/AgingTool.Shared.Kernel.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Integration/AgingTool.Tests.Integration.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="tests/Unit/AgingTool.Tests.Unit.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="tests/Wpf/AgingTool.Tests.Wpf.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/verification/">
+    <Project Path="verification/PrismSmoke.Module/AgingTool.Verification.PrismSmoke.Module.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="verification/PrismSmoke/AgingTool.Verification.PrismSmoke.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

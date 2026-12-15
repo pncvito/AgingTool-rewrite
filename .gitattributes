@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.dll binary
+*.exe binary
+*.ico binary
+*.bmp binary
+*.e32 binary
+*.e64 binary
+*.issig binary
+lib/** binary
+src/AgingTool.App/Assets/** binary
+build/installer/inno/** binary

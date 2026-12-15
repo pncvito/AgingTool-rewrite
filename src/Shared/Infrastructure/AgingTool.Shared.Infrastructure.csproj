@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AgingTool.Shared.Infrastructure</RootNamespace>
+    <AssemblyName>AgingTool.Shared.Infrastructure</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Contracts\AgingTool.Shared.Contracts.csproj" />
+  </ItemGroup>
+</Project>

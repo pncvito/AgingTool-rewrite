@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AgingTool.Modules.Report</RootNamespace>
+    <AssemblyName>AgingTool.Modules.Report</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\Contracts\AgingTool.Shared.Contracts.csproj" />
+    <ProjectReference Include="..\..\Shared\Kernel\AgingTool.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\Shared\Infrastructure\AgingTool.Shared.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Prism.Core" />
+  </ItemGroup>
+</Project>

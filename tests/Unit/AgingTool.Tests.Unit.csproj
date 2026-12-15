@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AgingTool.Tests.Unit</RootNamespace>
+    <AssemblyName>AgingTool.Tests.Unit</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Shared\Contracts\AgingTool.Shared.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Shared\Kernel\AgingTool.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\Shared\Infrastructure\AgingTool.Shared.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Motion\AgingTool.Modules.Motion.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Recipe\AgingTool.Modules.Recipe.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Aging\AgingTool.Modules.Aging.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Debug\AgingTool.Modules.Debug.csproj" />
+    <ProjectReference Include="..\..\src\Modules\History\AgingTool.Modules.History.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Report\AgingTool.Modules.Report.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Auth\AgingTool.Modules.Auth.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Alarm\AgingTool.Modules.Alarm.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Audit\AgingTool.Modules.Audit.csproj" />
+  </ItemGroup>
+</Project>

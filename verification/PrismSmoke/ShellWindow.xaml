@@ -1,0 +1,10 @@
+<Window x:Class="AgingTool.Verification.PrismSmoke.ShellWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:prism="http://prismlibrary.com/"
+        Title="PrismSmoke"
+        Width="320"
+        Height="180"
+        WindowStartupLocation="CenterScreen">
+    <ContentControl prism:RegionManager.RegionName="ContentRegion" />
+</Window>
