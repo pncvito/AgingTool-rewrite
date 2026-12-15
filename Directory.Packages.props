@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Pinned. Do not float. Prism 9, CommunityToolkit.Mvvm, and Microsoft.Extensions.Hosting are not used. -->
+    <PackageVersion Include="Prism.DryIoc" Version="8.1.97" />
+    <PackageVersion Include="Prism.Core" Version="8.1.97" />
+  </ItemGroup>
+</Project>
