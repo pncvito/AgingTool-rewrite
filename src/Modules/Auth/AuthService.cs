@@ -169,7 +169,7 @@ public sealed class AuthService : IAuthService
         if (!AccountSigner.Verify(account, RequireKey()))
         {
             PasswordHasher.BurnUnknownUserTime(password);
-            return (FailLogin(name, "账号签名校验失败。"), false);
+            return (FailLogin(name, "账号签名校验未通过。"), false);
         }
 
         var match = PasswordHasher.Verify(password, account.PasswordHash);

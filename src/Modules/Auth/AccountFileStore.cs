@@ -94,11 +94,17 @@ internal sealed class AccountFileStore
     }
 
     /// <summary>
-    /// A rebuilt key re-signs every account. An old file with an empty signature is signed in place.
-    /// A non-empty signature that does not match is left alone.
+    /// A rebuilt key re-signs every account. A file where no record has a signature is signed in place.
+    /// When any record is already signed, empty signatures are left unsigned.
     /// </summary>
     private static bool ResignAccounts(List<AccountRecord> accounts, byte[] key, bool keyRebuilt)
     {
+        var anySigned = accounts.Exists(static account => !string.IsNullOrWhiteSpace(account.Signature));
+        if (!keyRebuilt && anySigned)
+        {
+            return false;
+        }
+
         var changed = false;
         foreach (var account in accounts)
         {

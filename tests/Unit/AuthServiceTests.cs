@@ -253,6 +253,39 @@ public class AuthServiceTests
     }
 
     [Fact]
+    public async Task Unsigned_record_among_signed_accounts_stays_unsigned_and_cannot_log_in()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True((await world.Auth.AddAccountAsync("eng", "eng-pass", UserRole.Engineer)).Success);
+
+        var stored = ReadAccounts(world.AccountsPath);
+        stored.Add(new AccountRecord
+        {
+            UserName = "evil",
+            PasswordHash = PasswordHasher.Hash("evil-pass"),
+            Role = UserRole.Admin,
+            Signature = "",
+        });
+        WriteAccounts(world.AccountsPath, stored);
+
+        var restarted = world.Restart();
+        var evil = await restarted.LoginAsync("evil", "evil-pass");
+        var admin = await restarted.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        var engineer = await restarted.LoginAsync("eng", "eng-pass");
+
+        Assert.False(evil.Success);
+        Assert.Contains("签名校验未通过", evil.Message, StringComparison.Ordinal);
+        Assert.True(admin.Success);
+        Assert.True(engineer.Success);
+        var reread = ReadAccounts(world.AccountsPath);
+        Assert.Equal("", reread.Single(account => account.UserName == "evil").Signature);
+        Assert.Contains(reread, account => account.UserName == "admin" && !string.IsNullOrWhiteSpace(account.Signature));
+        Assert.Contains(reread, account => account.UserName == "eng" && !string.IsNullOrWhiteSpace(account.Signature));
+        Assert.Null(restarted.AccountFileNotice);
+    }
+
+    [Fact]
     public async Task Unsigned_old_accounts_are_signed_in_place()
     {
         using var world = new Fixture();
