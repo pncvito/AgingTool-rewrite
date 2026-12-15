@@ -22,15 +22,24 @@ internal sealed class AccountFileStore
         _keyPath = keyPath;
     }
 
-    internal AccountLoad Load()
+    /// <param name="residentKey">
+    /// Key already loaded in this process. When the key file disappears while running, this key is kept
+    /// and the accounts are not re-signed.
+    /// </param>
+    internal AccountLoad Load(byte[]? residentKey)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_accountsPath)!);
 
         var keyExisted = File.Exists(_keyPath);
         var accountsExisted = File.Exists(_accountsPath);
-        var keyReset = false;
+        var keepResident = residentKey is { Length: AuthConstants.AccountsKeyBytes } && !keyExisted;
         byte[] key;
-        if (keyExisted && AccountSigner.TryReadKey(_keyPath, out key))
+        var keyRebuilt = false;
+        if (keepResident)
+        {
+            key = residentKey!;
+        }
+        else if (keyExisted && AccountSigner.TryReadKey(_keyPath, out key))
         {
             // Existing hex key.
         }
@@ -39,11 +48,11 @@ internal sealed class AccountFileStore
             if (keyExisted)
             {
                 Backup(_keyPath);
-                keyReset = true;
             }
 
             key = AccountSigner.CreateKey();
             WriteAtomic(_keyPath, AccountSigner.FormatKey(key));
+            keyRebuilt = true;
         }
 
         var accountsCorrupt = false;
@@ -67,18 +76,40 @@ internal sealed class AccountFileStore
         {
             accounts = [CreateBuiltInAdmin(key)];
             Save(accounts);
-            var fresh = !keyExisted && !accountsExisted && !keyReset && !accountsCorrupt;
+            var fresh = !keyExisted && !accountsExisted && !accountsCorrupt;
             if (!fresh)
             {
                 notice = "账号文件校验：账号文件缺失或损坏，已恢复默认管理员 admin。";
             }
         }
-        else if (keyReset || !keyExisted)
+        else if (ResignAccounts(accounts, key, keyRebuilt))
         {
-            notice = "账号文件校验：账号密钥缺失或损坏，已重新生成，原账号签名无法通过。";
+            Save(accounts);
+            notice = keyRebuilt
+                ? "账号文件校验：账号密钥缺失或损坏，已为现有账号重新签名。"
+                : "账号文件校验：发现未签名的账号，已补写签名。";
         }
 
         return new AccountLoad(accounts, key, notice);
+    }
+
+    /// <summary>
+    /// A rebuilt key re-signs every account. An old file with an empty signature is signed in place.
+    /// A non-empty signature that does not match is left alone.
+    /// </summary>
+    private static bool ResignAccounts(List<AccountRecord> accounts, byte[] key, bool keyRebuilt)
+    {
+        var changed = false;
+        foreach (var account in accounts)
+        {
+            if (keyRebuilt || string.IsNullOrWhiteSpace(account.Signature))
+            {
+                account.Signature = AccountSigner.Sign(account, key);
+                changed = true;
+            }
+        }
+
+        return changed;
     }
 
     internal void Save(IReadOnlyList<AccountRecord> accounts)

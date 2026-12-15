@@ -51,8 +51,8 @@ public class AuthServiceTests
         Assert.StartsWith(AuthConstants.Pbkdf2HashPrefix, stored, StringComparison.Ordinal);
         var parts = stored.Split('$');
         Assert.Equal(["PBKDF2", AuthConstants.Pbkdf2Iterations.ToString(), parts[2], parts[3]], parts);
-        Assert.Equal(AuthConstants.SaltLength, Convert.FromBase64String(parts[2]).Length);
-        Assert.Equal(AuthConstants.HashLength, Convert.FromBase64String(parts[3]).Length);
+        Assert.Equal(AuthConstants.SaltLength, Convert.FromHexString(parts[2]).Length);
+        Assert.Equal(AuthConstants.HashLength, Convert.FromHexString(parts[3]).Length);
         Assert.Contains("\"Role\": \"Admin\"", File.ReadAllText(world.AccountsPath), StringComparison.Ordinal);
         Assert.Equal("2", JsonSerializer.Serialize(UserRole.Admin, JsonOptions.Default));
     }
@@ -151,14 +151,16 @@ public class AuthServiceTests
         File.WriteAllText(world.AccountsPath, json);
 
         var login = await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
-        var shortcut = await world.Auth.LoginWithoutPasswordAsync();
         var change = await world.Auth.ChangeOwnPasswordAsync(AuthConstants.DefaultAdminPassword, "next");
         var reset = await world.Auth.ResetPasswordAsync(AuthConstants.BuiltInAdmin, "next");
+        var shortcut = await world.Auth.LoginWithoutPasswordAsync();
 
         Assert.False(login.Success);
         Assert.Contains("签名", login.Message, StringComparison.Ordinal);
-        Assert.False(shortcut.Success);
-        Assert.Contains("签名", shortcut.Message, StringComparison.Ordinal);
+        Assert.True(shortcut.Success);
+        Assert.Equal(AuthConstants.BuiltInAdmin, shortcut.Account!.UserName);
+        Assert.Contains(world.Log.Entries, entry => entry.Detail.Contains("警告", StringComparison.Ordinal)
+            && entry.Detail.Contains("签名", StringComparison.Ordinal));
         Assert.False(change.Success);
         Assert.Contains("签名", change.Message, StringComparison.Ordinal);
         Assert.False(reset.Success);
@@ -217,15 +219,176 @@ public class AuthServiceTests
     {
         using var world = new Fixture();
         await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True((await world.Auth.AddAccountAsync("op", "op-pass", UserRole.Operator)).Success);
         File.Delete(world.KeyPath);
+
+        var restarted = world.Restart();
+        var admin = await restarted.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        var op = await restarted.LoginAsync("op", "op-pass");
+
+        Assert.True(admin.Success);
+        Assert.True(op.Success);
+        Assert.Equal(UserRole.Operator, op.Account!.Role);
+        Assert.NotNull(restarted.AccountFileNotice);
+        Assert.Contains("密钥", restarted.AccountFileNotice, StringComparison.Ordinal);
+        Assert.Contains("校验", restarted.AccountFileNotice, StringComparison.Ordinal);
+        Assert.Contains(world.Log.Entries, entry => entry.Action.Contains("校验", StringComparison.Ordinal));
+        Assert.True(AccountSigner.TryReadKey(world.KeyPath, out var key));
+        Assert.All(ReadAccounts(world.AccountsPath), account => Assert.True(AccountSigner.Verify(account, key)));
+    }
+
+    [Fact]
+    public async Task Corrupt_key_re_signs_existing_accounts()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        File.WriteAllText(world.KeyPath, "not-a-key");
 
         var restarted = world.Restart();
         var login = await restarted.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
 
-        Assert.False(login.Success);
-        Assert.Contains("签名", login.Message, StringComparison.Ordinal);
+        Assert.True(login.Success);
         Assert.Contains("密钥", restarted.AccountFileNotice, StringComparison.Ordinal);
-        Assert.Contains(world.Log.Entries, entry => entry.Action.Contains("校验", StringComparison.Ordinal));
+        Assert.Contains("not-a-key", File.ReadAllText(world.KeyPath + ".corrupt"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unsigned_old_accounts_are_signed_in_place()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True((await world.Auth.AddAccountAsync("op", "op-pass", UserRole.Operator)).Success);
+        var stored = ReadAccounts(world.AccountsPath);
+        foreach (var account in stored)
+        {
+            account.Signature = "";
+        }
+
+        WriteAccounts(world.AccountsPath, stored);
+
+        var restarted = world.Restart();
+        var admin = await restarted.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        var op = await restarted.LoginAsync("op", "op-pass");
+
+        Assert.True(admin.Success);
+        Assert.True(op.Success);
+        Assert.Contains("未签名", restarted.AccountFileNotice, StringComparison.Ordinal);
+        Assert.True(AccountSigner.TryReadKey(world.KeyPath, out var key));
+        Assert.All(ReadAccounts(world.AccountsPath), account =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(account.Signature));
+            Assert.True(AccountSigner.Verify(account, key));
+        });
+    }
+
+    [Fact]
+    public async Task Deleted_key_file_keeps_the_key_already_loaded()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True(AccountSigner.TryReadKey(world.KeyPath, out var key));
+        var signature = ReadAccounts(world.AccountsPath).Single().Signature;
+        File.Delete(world.KeyPath);
+
+        var again = await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+
+        Assert.True(again.Success);
+        Assert.Null(world.Auth.AccountFileNotice);
+        Assert.False(File.Exists(world.KeyPath));
+        var stored = ReadAccounts(world.AccountsPath).Single();
+        Assert.Equal(signature, stored.Signature);
+        Assert.True(AccountSigner.Verify(stored, key));
+    }
+
+    [Fact]
+    public async Task Original_format_accounts_accept_password_and_passwordless_login()
+    {
+        using var world = new Fixture();
+        var key = RandomNumberGenerator.GetBytes(AuthConstants.AccountsKeyBytes);
+        Directory.CreateDirectory(Path.GetDirectoryName(world.AccountsPath)!);
+        File.WriteAllText(world.KeyPath, Convert.ToHexString(key).ToLowerInvariant());
+
+        var adminHash = OriginalPbkdf2(AuthConstants.DefaultAdminPassword, uppercase: true);
+        var fieldHash = OriginalPbkdf2("field-pass", uppercase: false);
+        var adminSignature = OriginalSignature(key, AuthConstants.BuiltInAdmin, UserRole.Admin, adminHash, uppercase: true);
+        var fieldSignature = OriginalSignature(key, "field", UserRole.Operator, fieldHash, uppercase: false);
+        File.WriteAllText(world.AccountsPath, $$"""
+            [
+              {
+                "UserName": "admin",
+                "PasswordHash": "{{adminHash}}",
+                "Role": "Admin",
+                "Signature": "{{adminSignature}}"
+              },
+              {
+                "UserName": "field",
+                "PasswordHash": "{{fieldHash}}",
+                "Role": 0,
+                "Signature": "{{fieldSignature}}"
+              }
+            ]
+            """);
+
+        var password = await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        var field = await world.Auth.LoginAsync("field", "field-pass");
+        await world.Auth.LogoutAsync();
+        var shortcut = await world.Auth.LoginWithoutPasswordAsync();
+
+        Assert.True(password.Success);
+        Assert.True(password.UsesDefaultPassword);
+        Assert.Equal(UserRole.Admin, password.Account!.Role);
+        Assert.True(field.Success);
+        Assert.Equal(UserRole.Operator, field.Account!.Role);
+        Assert.True(shortcut.Success);
+        Assert.Equal(AuthConstants.BuiltInAdmin, shortcut.Account!.UserName);
+        Assert.Null(world.Auth.AccountFileNotice);
+    }
+
+    [Fact]
+    public async Task New_accounts_use_the_original_signature_payload_and_hex_hash()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True(AccountSigner.TryReadKey(world.KeyPath, out var key));
+
+        var stored = ReadAccounts(world.AccountsPath).Single();
+        var payload = $"AgingTool.Account.v1\n{stored.UserName}\n{(int)stored.Role}\n{stored.PasswordHash}";
+        using var hmac = new HMACSHA256(key);
+        var expected = hmac.ComputeHash(Encoding.UTF8.GetBytes(payload));
+        Assert.Equal(expected, Convert.FromHexString(stored.Signature));
+
+        var parts = stored.PasswordHash.Split('$');
+        Assert.Equal(AuthConstants.SaltLength, Convert.FromHexString(parts[2]).Length);
+        Assert.Equal(AuthConstants.HashLength, Convert.FromHexString(parts[3]).Length);
+    }
+
+    [Fact]
+    public async Task Failed_login_table_stops_at_256_names()
+    {
+        using var world = new Fixture();
+        for (var i = 0; i < 256; i++)
+        {
+            Assert.False((await world.Auth.LoginAsync($"n{i}", "")).Success);
+        }
+
+        for (var i = 0; i < AuthConstants.MaxFailedLogins; i++)
+        {
+            var failed = await world.Auth.LoginAsync("overflow", "");
+            Assert.False(failed.Success);
+            Assert.DoesNotContain("锁定", failed.Message);
+        }
+
+        var stillOpen = await world.Auth.LoginAsync("overflow", "");
+        Assert.False(stillOpen.Success);
+        Assert.DoesNotContain("锁定", stillOpen.Message);
+
+        for (var i = 0; i < AuthConstants.MaxFailedLogins - 1; i++)
+        {
+            Assert.DoesNotContain("锁定", (await world.Auth.LoginAsync("n0", "")).Message);
+        }
+
+        var locked = await world.Auth.LoginAsync("n0", "");
+        Assert.Contains("锁定", locked.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -323,7 +486,10 @@ public class AuthServiceTests
     {
         using var world = new Fixture();
 
-        var first = await world.Auth.LoginAsync("  admin  ", AuthConstants.DefaultAdminPassword);
+        var padded = await world.Auth.LoginAsync("  admin  ", AuthConstants.DefaultAdminPassword);
+        Assert.False(padded.Success);
+
+        var first = await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
         Assert.True(first.Success);
         Assert.True(first.UsesDefaultPassword);
         Assert.Contains("初始密码", first.Message, StringComparison.Ordinal);
@@ -478,6 +644,34 @@ public class AuthServiceTests
         Assert.True((await world.Auth.LoginAsync("op", "new-pass")).Success);
         Assert.Equal(UserRole.Operator, world.Auth.Current!.Role);
         Assert.False((await world.Auth.LoginAsync("op", "old-pass")).Success);
+    }
+
+    private static string OriginalPbkdf2(string password, bool uppercase)
+    {
+        var salt = RandomNumberGenerator.GetBytes(AuthConstants.SaltLength);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(
+            password,
+            salt,
+            AuthConstants.Pbkdf2Iterations,
+            HashAlgorithmName.SHA256,
+            AuthConstants.HashLength);
+        var saltHex = Convert.ToHexString(salt);
+        var hashHex = Convert.ToHexString(hash);
+        if (!uppercase)
+        {
+            saltHex = saltHex.ToLowerInvariant();
+            hashHex = hashHex.ToLowerInvariant();
+        }
+
+        return $"PBKDF2${AuthConstants.Pbkdf2Iterations}${saltHex}${hashHex}";
+    }
+
+    private static string OriginalSignature(byte[] key, string userName, UserRole role, string passwordHash, bool uppercase)
+    {
+        var payload = $"AgingTool.Account.v1\n{userName}\n{(int)role}\n{passwordHash}";
+        using var hmac = new HMACSHA256(key);
+        var signature = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload)));
+        return uppercase ? signature : signature.ToLowerInvariant();
     }
 
     private static List<AccountRecord> ReadAccounts(string path) =>

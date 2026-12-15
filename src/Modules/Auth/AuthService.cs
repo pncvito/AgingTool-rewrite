@@ -17,6 +17,8 @@ public sealed class AuthService : IAuthService
     private readonly TimeProvider _clock;
     private readonly IOperationLog? _operationLog;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private const int MaxTrackedFailureNames = 256;
+
     private readonly Dictionary<string, int> _failures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _lockedUntil = new(StringComparer.Ordinal);
 
@@ -52,7 +54,7 @@ public sealed class AuthService : IAuthService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(() => LoginWithPassword(userName?.Trim() ?? "", password ?? ""), cancellationToken);
+        return RunAsync(() => LoginWithPassword(userName ?? "", password ?? ""), cancellationToken);
     }
 
     public Task<LoginResult> LoginWithoutPasswordAsync(CancellationToken cancellationToken = default)
@@ -194,17 +196,21 @@ public sealed class AuthService : IAuthService
     {
         Reload();
         var admin = _accounts.FirstOrDefault(account => IsBuiltIn(account.UserName));
-        if (admin is null || !AccountSigner.Verify(admin, RequireKey()))
+        if (admin is null)
         {
-            var message = admin is null
-                ? "找不到内置管理员，无法免密登录。"
-                : "账号签名校验失败，无法免密登录。";
+            const string message = "找不到内置管理员，无法免密登录。";
             TryAudit(LoginEntry(AuthConstants.BuiltInAdmin, "免密登录", message, success: false));
             return (LoginResult.Failed(message), false);
         }
 
+        var signatureOk = AccountSigner.Verify(admin, RequireKey());
+        if (!signatureOk)
+        {
+            TryAudit(LoginEntry(admin.UserName, "免密登录", "警告：管理员账号签名校验失败，维护快捷键仍允许登录。", success: false));
+        }
+
         var match = PasswordHasher.Verify(AuthConstants.DefaultAdminPassword, admin.PasswordHash);
-        if (match == PasswordMatch.LegacySha256)
+        if (signatureOk && match == PasswordMatch.LegacySha256)
         {
             admin.PasswordHash = PasswordHasher.Hash(AuthConstants.DefaultAdminPassword);
             admin.Signature = AccountSigner.Sign(admin, RequireKey());
@@ -412,7 +418,7 @@ public sealed class AuthService : IAuthService
 
     private void Reload()
     {
-        var load = _store.Load();
+        var load = _store.Load(_key.Length == AuthConstants.AccountsKeyBytes ? _key : null);
         _accounts = load.Accounts;
         _key = load.Key;
         if (string.IsNullOrEmpty(load.Notice)
@@ -451,6 +457,11 @@ public sealed class AuthService : IAuthService
     private void RegisterFailure(string userName)
     {
         var key = FailureKey(userName);
+        if (!_failures.ContainsKey(key) && _failures.Count >= MaxTrackedFailureNames)
+        {
+            return;
+        }
+
         var count = _failures.GetValueOrDefault(key) + 1;
         _failures[key] = count;
         if (count >= AuthConstants.MaxFailedLogins)

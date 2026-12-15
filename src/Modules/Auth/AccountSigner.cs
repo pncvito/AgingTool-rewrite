@@ -6,14 +6,16 @@ using AgingTool.Shared.Contracts.Auth;
 namespace AgingTool.Modules.Auth;
 
 /// <summary>
-/// HMAC-SHA256 over a length-prefixed payload of user name, password hash, and role name.
-/// The signature is lowercase hex. The key file is 32 random bytes written as hex.
+/// HMAC-SHA256 over <c>AgingTool.Account.v1\n{Username}\n{(int)Role}\n{PasswordHash}</c>.
+/// The signature and the key file are hex. Verification accepts either hex case.
 /// </summary>
 internal static class AccountSigner
 {
+    internal const string PayloadPrefix = "AgingTool.Account.v1";
+
     internal static byte[] CreateKey() => RandomNumberGenerator.GetBytes(AuthConstants.AccountsKeyBytes);
 
-    internal static string FormatKey(byte[] key) => Convert.ToHexString(key).ToLowerInvariant();
+    internal static string FormatKey(byte[] key) => Convert.ToHexString(key);
 
     internal static bool TryReadKey(string path, out byte[] key)
     {
@@ -37,7 +39,7 @@ internal static class AccountSigner
     }
 
     internal static string Sign(AccountRecord account, byte[] key) =>
-        Convert.ToHexString(Mac(account, key)).ToLowerInvariant();
+        Convert.ToHexString(Mac(account, key));
 
     internal static bool Verify(AccountRecord account, byte[] key)
     {
@@ -70,9 +72,8 @@ internal static class AccountSigner
     {
         var name = account.UserName ?? "";
         var hash = account.PasswordHash ?? "";
-        var role = Enum.IsDefined(account.Role) ? account.Role.ToString() : ((int)account.Role).ToString(CultureInfo.InvariantCulture);
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"v1\n{name.Length}:{name}\n{hash.Length}:{hash}\n{role}");
+            $"{PayloadPrefix}\n{name}\n{(int)account.Role}\n{hash}");
     }
 }

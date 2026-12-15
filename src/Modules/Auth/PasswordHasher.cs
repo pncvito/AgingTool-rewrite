@@ -13,7 +13,7 @@ internal enum PasswordMatch
 }
 
 /// <summary>
-/// PBKDF2-SHA256 stored as <c>PBKDF2$迭代次数$Base64盐$Base64哈希</c>.
+/// PBKDF2-SHA256 stored as <c>PBKDF2$迭代次数$十六进制盐$十六进制哈希</c>.
 /// Legacy unsalted SHA-256 (UTF-8 password, hex or Base64) still verifies and is upgraded by the service.
 /// </summary>
 internal static class PasswordHasher
@@ -32,7 +32,7 @@ internal static class PasswordHasher
         var hash = Derive(password, salt, AuthConstants.Pbkdf2Iterations, AuthConstants.HashLength);
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{AuthConstants.Pbkdf2HashPrefix}{AuthConstants.Pbkdf2Iterations}${Convert.ToBase64String(salt)}${Convert.ToBase64String(hash)}");
+            $"{AuthConstants.Pbkdf2HashPrefix}{AuthConstants.Pbkdf2Iterations}${Convert.ToHexString(salt)}${Convert.ToHexString(hash)}");
     }
 
     internal static string LegacySha256(string password)
@@ -80,14 +80,7 @@ internal static class PasswordHasher
             return false;
         }
 
-        byte[] salt;
-        byte[] expected;
-        try
-        {
-            salt = Convert.FromBase64String(parts[2]);
-            expected = Convert.FromBase64String(parts[3]);
-        }
-        catch (FormatException)
+        if (!TryDecodeHex(parts[2], out var salt) || !TryDecodeHex(parts[3], out var expected))
         {
             return false;
         }
@@ -126,6 +119,25 @@ internal static class PasswordHasher
 
     private static byte[] Derive(string password, byte[] salt, int iterations, int length) =>
         Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, length);
+
+    private static bool TryDecodeHex(string text, out byte[] bytes)
+    {
+        bytes = [];
+        if (text.Length == 0 || (text.Length % 2) != 0 || !IsHex(text))
+        {
+            return false;
+        }
+
+        try
+        {
+            bytes = Convert.FromHexString(text);
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
 
     private static bool IsHex(string text)
     {
