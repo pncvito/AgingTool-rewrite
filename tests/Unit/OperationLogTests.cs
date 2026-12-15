@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using AgingTool.Modules.Audit;
 using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Infrastructure;
@@ -42,6 +44,7 @@ public class OperationLogTests
         Assert.Equal(["保存配置", "点动", "登录失败"], all.Entries.Select(entry => entry.Action).ToArray());
         Assert.Equal("手动调试", Assert.Single(temp.Log.Query(new AuditQuery { Day = Day, Keyword = "互锁" }).Entries).Category);
         Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day, UserName = "OPERATOR" }).Entries.Count);
+        Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day, UserName = "era" }).Entries.Count);
 
         var text = await File.ReadAllTextAsync(temp.AuditPath(Day));
         Assert.Contains("\"Action\":", text, StringComparison.Ordinal);
@@ -113,20 +116,29 @@ public class OperationLogTests
         Assert.Equal("完整记录", Assert.Single(torn.Entries).Detail);
         Assert.True(temp.Log.Verify(Day).Intact);
 
+        temp.Log.Record(Entry("配置", "保存配置", "续写", success: true, "operator", Morning.AddMinutes(1)));
+        await temp.Log.FlushAsync();
+        var kept = await File.ReadAllTextAsync(path);
+        Assert.Contains("TORN-PARTIAL\n", kept, StringComparison.Ordinal);
+        Assert.Contains("完整记录", kept, StringComparison.Ordinal);
+        Assert.True(temp.Log.Verify(Day).Intact);
+        Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day }).Entries.Count);
+
         await File.WriteAllTextAsync(path, "TORN-PARTIAL");
         Assert.True(temp.Log.Verify(Day).Intact);
         Assert.Empty(temp.Log.Query(new AuditQuery { Day = Day }).Entries);
 
-        temp.Log.Record(Entry("配置", "保存配置", "续写", success: true, "operator", Morning.AddMinutes(1)));
-        await temp.Log.FlushAsync();
-        var text = await File.ReadAllTextAsync(path);
-        Assert.DoesNotContain("TORN-PARTIAL", text, StringComparison.Ordinal);
-        Assert.True(temp.Log.Verify(Day).Intact);
-        Assert.Equal("续写", Assert.Single(temp.Log.Query(new AuditQuery { Day = Day }).Entries).Detail);
+        var restarted = new OperationLog(temp.Directory);
+        restarted.Record(Entry("配置", "保存配置", "续写", success: true, "operator", Morning.AddMinutes(1)));
+        await restarted.FlushAsync();
+        var rewritten = await File.ReadAllTextAsync(path);
+        Assert.StartsWith("TORN-PARTIAL\n", rewritten, StringComparison.Ordinal);
+        Assert.True(restarted.Verify(Day).Intact);
+        Assert.Equal("续写", Assert.Single(restarted.Query(new AuditQuery { Day = Day }).Entries).Detail);
     }
 
     [Fact]
-    public async Task A_broken_line_before_the_end_is_reported()
+    public async Task A_damaged_line_before_the_end_is_not_modified()
     {
         using var temp = TempAudit.Create();
         temp.Log.Record(Entry("登录", "登录失败", "完整记录", success: false, "operator", Morning));
@@ -134,11 +146,12 @@ public class OperationLogTests
 
         var path = temp.AuditPath(Day);
         var text = await File.ReadAllTextAsync(path);
-        await File.WriteAllTextAsync(path, text + "not-json\n");
+        await File.WriteAllTextAsync(path, text + "{\"Time\":\"20\n");
 
         var integrity = temp.Log.Verify(Day);
-        Assert.False(integrity.Intact);
-        Assert.Contains("被修改", integrity.Message, StringComparison.Ordinal);
+        Assert.True(integrity.Intact);
+        Assert.DoesNotContain("被修改", integrity.Message, StringComparison.Ordinal);
+        Assert.Equal("完整记录", Assert.Single(temp.Log.Query(new AuditQuery { Day = Day }).Entries).Detail);
     }
 
     [Fact]
@@ -225,7 +238,8 @@ public class OperationLogTests
         var bytes = await File.ReadAllBytesAsync(csv);
         Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
         var text = Encoding.UTF8.GetString(bytes);
-        Assert.Contains("Time,User,Category,Action,Detail,Success", text, StringComparison.Ordinal);
+        Assert.Contains("时间,用户,类别,操作,详情,结果", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Time,User,Category,Action,Detail,Success", text, StringComparison.Ordinal);
         Assert.Contains("登录失败", text, StringComparison.Ordinal);
         Assert.Contains("'=1+1", text, StringComparison.Ordinal);
         Assert.DoesNotContain("保存配置", text, StringComparison.Ordinal);
@@ -253,6 +267,110 @@ public class OperationLogTests
         Assert.Equal(1001, result.Entries.Count);
         Assert.Equal("1000", result.Entries[0].Detail);
         Assert.Equal("0", result.Entries[^1].Detail);
+    }
+
+    [Fact]
+    public async Task Original_chain_file_verifies_and_appended_lines_keep_that_format()
+    {
+        using var temp = TempAudit.Create();
+        var day = new DateOnly(2026, 12, 10);
+        var record = """{"Time":"2026-12-10T09:30:00+08:00","User":"admin","Category":"登录","Action":"登录失败","Detail":null,"Success":false}""";
+        var path = temp.AuditPath(day);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, OriginalLine(record, "") + "\n");
+
+        var read = temp.Log.Query(new AuditQuery { Day = day });
+        Assert.True(read.Integrity.Intact);
+        var entry = Assert.Single(read.Entries);
+        Assert.Equal("登录失败", entry.Action);
+        Assert.Null(entry.Detail);
+        Assert.Equal(OriginalChain("", record), entry.Chain);
+
+        temp.Log.Record(Entry(
+            "配置",
+            "保存配置",
+            "续写",
+            success: true,
+            "admin",
+            new DateTimeOffset(2026, 12, 10, 10, 0, 0, TimeSpan.FromHours(8))));
+        await temp.Log.FlushAsync();
+
+        var appended = File.ReadAllLines(path)[1];
+        var chain = ChainOf(appended);
+        Assert.Contains(",\"Prev\":\"" + entry.Chain + "\",\"Chain\":\"" + chain + "\"}", appended, StringComparison.Ordinal);
+        Assert.Equal(32, chain.Length);
+        Assert.Equal(chain, chain.ToUpperInvariant());
+        Assert.True(temp.Log.Verify(day).Intact);
+    }
+
+    [Fact]
+    public async Task Chain_continues_across_days_and_a_deleted_day_is_missing()
+    {
+        using var temp = TempAudit.Create();
+        var day1 = new DateOnly(2026, 12, 10);
+        var day2 = new DateOnly(2026, 12, 11);
+        var day3 = new DateOnly(2026, 12, 12);
+        temp.Log.Record(Entry("登录", "登录失败", "d1", success: false, "operator", new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("配置", "保存配置", "d2", success: true, "operator", new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.FromHours(8))));
+        await temp.Log.FlushAsync();
+
+        var chain1 = ChainOf(File.ReadAllLines(temp.AuditPath(day1)).Single());
+        var line2 = File.ReadAllLines(temp.AuditPath(day2)).Single();
+        Assert.Contains("\"Prev\":\"" + chain1 + "\"", line2, StringComparison.Ordinal);
+        Assert.True(temp.Log.Query(new AuditQuery()).Integrity.Intact);
+
+        var restarted = new OperationLog(temp.Directory);
+        restarted.Record(Entry("手动调试", "点动", "d3", success: false, "operator", new DateTimeOffset(2026, 12, 12, 8, 0, 0, TimeSpan.FromHours(8))));
+        await restarted.FlushAsync();
+        var chain2 = ChainOf(line2);
+        Assert.Contains("\"Prev\":\"" + chain2 + "\"", File.ReadAllLines(temp.AuditPath(day3)).Single(), StringComparison.Ordinal);
+        Assert.True(restarted.Verify(day3).Intact);
+
+        File.Delete(temp.AuditPath(day2));
+        var afterDelete = restarted.Query(new AuditQuery());
+        Assert.False(afterDelete.Integrity.Intact);
+        Assert.Contains("缺失", afterDelete.Integrity.Message, StringComparison.Ordinal);
+        Assert.Contains("缺失", restarted.Verify(day3).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Null_detail_is_written_as_null()
+    {
+        using var temp = TempAudit.Create();
+        temp.Log.Record(new OperationLogWrite
+        {
+            Category = "配置",
+            Action = "保存配置",
+            Detail = null,
+            Success = true,
+            UserName = "admin",
+            Time = Morning,
+        });
+        await temp.Log.FlushAsync();
+
+        var text = await File.ReadAllTextAsync(temp.AuditPath(Day));
+        Assert.Contains("\"Detail\":null", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"Detail\":\"\"", text, StringComparison.Ordinal);
+        Assert.True(temp.Log.Verify(Day).Intact);
+    }
+
+    private static string OriginalChain(string prev, string recordJson)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(prev + "|" + recordJson));
+        return Convert.ToHexString(hash.AsSpan(0, 16));
+    }
+
+    private static string OriginalLine(string recordJson, string prev) =>
+        recordJson[..^1] + ",\"Prev\":\"" + prev + "\",\"Chain\":\"" + OriginalChain(prev, recordJson) + "\"}";
+
+    private static string ChainOf(string line)
+    {
+        var match = Regex.Match(line, ",\"Prev\":\"([^\"]*)\",\"Chain\":\"([0-9A-F]{32})\"}$");
+        Assert.True(match.Success, line);
+        var recordJson = line[..match.Index] + "}";
+        var chain = match.Groups[2].Value;
+        Assert.Equal(OriginalChain(match.Groups[1].Value, recordJson), chain);
+        return chain;
     }
 
     private static OperationLogWrite Entry(

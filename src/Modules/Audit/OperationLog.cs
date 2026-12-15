@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Infrastructure;
@@ -78,7 +79,7 @@ public sealed class OperationLog : IOperationLog
 
         var result = Read(query);
         var builder = new StringBuilder();
-        AppendCsvRow(builder, "Time", "User", "Category", "Action", "Detail", "Success");
+            AppendCsvRow(builder, "时间", "用户", "类别", "操作", "详情", "结果");
         foreach (var entry in result.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -250,9 +251,10 @@ public sealed class OperationLog : IOperationLog
         var matched = new List<SequencedEntry>();
         var broken = new List<string>();
         var sequence = 0;
-        foreach (var day in Days(query))
+        var expectedPrev = query.Day is { } day ? ChainBefore(day) : "";
+        foreach (var current in Days(query))
         {
-            var read = ReadDay(day);
+            var read = ReadDay(current, ref expectedPrev);
             if (!read.Integrity.Intact)
             {
                 broken.Add(read.Integrity.Message);
@@ -292,6 +294,17 @@ public sealed class OperationLog : IOperationLog
             return [];
         }
 
+        return ListDays();
+    }
+
+    private List<DateOnly> ListDays()
+    {
+        var directory = AppPaths.Combine(_programDirectory, AppPaths.AuditDirectory);
+        if (!Directory.Exists(directory))
+        {
+            return [];
+        }
+
         var days = new List<DateOnly>();
         foreach (var file in Directory.EnumerateFiles(directory, "*.jsonl"))
         {
@@ -306,70 +319,79 @@ public sealed class OperationLog : IOperationLog
         return days;
     }
 
-    private DayRead ReadDay(DateOnly day)
+    private DayRead ReadDay(DateOnly day, ref string expectedPrev)
     {
         var lines = ReadPhysicalLines(DayPath(day));
         var entries = new List<OperationLogEntry>(lines.Count);
         var modified = false;
         var missing = false;
-        string? previousChain = null;
-        var seenChained = false;
         foreach (var line in lines)
         {
-            if (!TryParse(line, out var entry))
+            if (TryReadChained(line, out var chained, out var recordJson, out var prev, out var chain))
             {
-                if (!IsJsonObject(line))
+                entries.Add(chained);
+                if (!string.Equals(prev, expectedPrev, StringComparison.Ordinal))
+                {
+                    missing = true;
+                }
+
+                var expectedChain = AuditChain.Compute(prev, recordJson);
+                if (!string.Equals(chain, expectedChain, StringComparison.Ordinal))
                 {
                     modified = true;
                 }
 
+                expectedPrev = chain;
                 continue;
             }
 
-            entries.Add(entry);
-            if (string.IsNullOrEmpty(entry.Chain))
+            if (TryParse(line, out var legacy))
             {
-                continue;
+                entries.Add(legacy);
             }
-
-            var previous = entry.Prev ?? "";
-            if (!seenChained)
-            {
-                if (previous.Length > 0)
-                {
-                    missing = true;
-                }
-            }
-            else if (!string.Equals(previous, previousChain, StringComparison.Ordinal))
-            {
-                missing = true;
-            }
-
-            var expected = AuditChain.Compute(entry);
-            if (!string.Equals(expected, entry.Chain, StringComparison.OrdinalIgnoreCase))
-            {
-                modified = true;
-            }
-
-            previousChain = entry.Chain;
-            seenChained = true;
         }
 
         return new DayRead(entries, ToIntegrity(day, modified, missing));
     }
 
-    private string? ReadLastChain(DateOnly day)
+    /// <summary>Chain value the next record must use. Comes from the newest chained line before <paramref name="day"/>.</summary>
+    private string ChainBefore(DateOnly day)
     {
-        string? chain = null;
-        foreach (var line in ReadPhysicalLines(DayPath(day)))
+        var prev = "";
+        foreach (var existing in ListDays())
         {
-            if (TryParse(line, out var entry) && !string.IsNullOrEmpty(entry.Chain))
+            if (existing >= day)
             {
-                chain = entry.Chain;
+                break;
+            }
+
+            foreach (var line in ReadPhysicalLines(DayPath(existing)))
+            {
+                if (TryReadChained(line, out _, out _, out _, out var chain))
+                {
+                    prev = chain;
+                }
             }
         }
 
-        return chain;
+        return prev;
+    }
+
+    private string ReadGlobalTail()
+    {
+        var prev = "";
+        foreach (var day in ListDays())
+        {
+            foreach (var line in ReadPhysicalLines(DayPath(day)))
+            {
+                if (TryReadChained(line, out _, out _, out _, out var chain))
+                {
+                    prev = chain;
+                }
+            }
+        }
+
+        return prev;
     }
 
     private void WritePending()
@@ -420,24 +442,24 @@ public sealed class OperationLog : IOperationLog
 
     private void WriteBatch(IReadOnlyList<OperationLogWrite> batch)
     {
+        var prev = ReadGlobalTail();
         var order = new List<DateOnly>();
         var groups = new Dictionary<DateOnly, List<string>>();
-        var tails = new Dictionary<DateOnly, string?>();
         foreach (var write in batch)
         {
             var time = write.Time ?? DateTimeOffset.Now;
             var day = DateOnly.FromDateTime(time.DateTime);
-            if (!tails.TryGetValue(day, out var previous))
+            var recordJson = SerializeBody(write, time);
+            var chain = AuditChain.Compute(prev, recordJson);
+            if (!groups.TryGetValue(day, out var lines))
             {
-                previous = ReadLastChain(day);
-                tails.Add(day, previous);
+                lines = [];
+                groups.Add(day, lines);
                 order.Add(day);
-                groups.Add(day, []);
             }
 
-            var entry = CreateEntry(write, time, previous);
-            groups[day].Add(Serialize(entry));
-            tails[day] = entry.Chain;
+            lines.Add(AttachChain(recordJson, prev, chain));
+            prev = chain;
         }
 
         foreach (var day in order)
@@ -460,7 +482,6 @@ public sealed class OperationLog : IOperationLog
             Directory.CreateDirectory(directory);
         }
 
-        RepairTrailingPartial(path);
         var pending = NotYetOnDisk(path, lines);
         if (pending.Count == 0)
         {
@@ -486,28 +507,37 @@ public sealed class OperationLog : IOperationLog
 
     private string DayPath(DateOnly day) => AppPaths.Combine(_programDirectory, AppPaths.AuditFile(day));
 
-    private static OperationLogEntry CreateEntry(OperationLogWrite write, DateTimeOffset time, string? previousChain)
+    private static string SerializeBody(OperationLogWrite write, DateTimeOffset time)
     {
-        var entry = new OperationLogEntry
+        var body = new AuditRecordBody
         {
             Time = time,
             User = string.IsNullOrWhiteSpace(write.UserName) ? AuditUsers.System : write.UserName,
             Category = write.Category ?? "",
             Action = write.Action ?? "",
-            Detail = write.Detail ?? "",
+            Detail = write.Detail,
             Success = write.Success,
-            Prev = previousChain ?? "",
         };
-        entry.Chain = AuditChain.Compute(entry);
-        return entry;
+        return JsonSerializer.Serialize(body, LineOptions);
     }
 
-    private static string Serialize(OperationLogEntry entry) => JsonSerializer.Serialize(entry, LineOptions);
+    /// <summary>
+    /// The original line is the record JSON with <c>,"Prev":"…","Chain":"…"</c> inserted before the closing brace.
+    /// </summary>
+    private static string AttachChain(string recordJson, string prev, string chain)
+    {
+        if (recordJson.Length == 0 || recordJson[^1] != '}')
+        {
+            throw new InvalidOperationException("操作日志记录不是 JSON 对象。");
+        }
+
+        return recordJson[..^1] + ",\"Prev\":\"" + prev + "\",\"Chain\":\"" + chain + "\"}";
+    }
 
     private static bool Matches(OperationLogEntry entry, AuditQuery query)
     {
         if (!string.IsNullOrWhiteSpace(query.UserName) &&
-            !string.Equals(entry.User, query.UserName, StringComparison.OrdinalIgnoreCase))
+            !Contains(entry.User, query.UserName))
         {
             return false;
         }
@@ -588,7 +618,7 @@ public sealed class OperationLog : IOperationLog
         {
             limit--;
         }
-        else if (limit > 0 && !TryParse(parts[limit - 1].TrimEnd('\r'), out _))
+        else if (limit > 0 && string.IsNullOrWhiteSpace(parts[limit - 1].TrimEnd('\r')))
         {
             limit--;
         }
@@ -604,31 +634,6 @@ public sealed class OperationLog : IOperationLog
         }
 
         return lines;
-    }
-
-    private static void RepairTrailingPartial(string path)
-    {
-        if (!File.Exists(path))
-        {
-            return;
-        }
-
-        var bytes = File.ReadAllBytes(path);
-        if (bytes.Length == 0 || bytes[^1] == (byte)'\n')
-        {
-            return;
-        }
-
-        var lastNewline = Array.LastIndexOf(bytes, (byte)'\n');
-        var tailStart = lastNewline + 1;
-        var tail = Utf8.GetString(bytes, tailStart, bytes.Length - tailStart).TrimEnd('\r');
-        if (TryParse(tail, out _))
-        {
-            return;
-        }
-
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read);
-        stream.SetLength(tailStart);
     }
 
     private static IReadOnlyList<string> NotYetOnDisk(string path, IReadOnlyList<string> lines)
@@ -711,25 +716,40 @@ public sealed class OperationLog : IOperationLog
         }
     }
 
-    private static bool IsJsonObject(string line)
+    private static bool TryReadChained(
+        string line,
+        out OperationLogEntry entry,
+        out string recordJson,
+        out string prev,
+        out string chain)
     {
-        try
-        {
-            using var document = JsonDocument.Parse(line);
-            return document.RootElement.ValueKind == JsonValueKind.Object;
-        }
-        catch (JsonException)
+        entry = null!;
+        recordJson = "";
+        prev = "";
+        chain = "";
+        var match = ChainSuffix.Match(line);
+        if (!match.Success || !TryParse(line[..match.Index] + "}", out entry))
         {
             return false;
         }
+
+        recordJson = line[..match.Index] + "}";
+        prev = match.Groups[1].Value;
+        chain = match.Groups[2].Value;
+        entry.Prev = prev;
+        entry.Chain = chain;
+        return true;
     }
+
+    private static readonly Regex ChainSuffix = new(
+        ",\"Prev\":\"([^\"]*)\",\"Chain\":\"([0-9A-Fa-f]{32})\"}$",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static JsonSerializerOptions CreateLineOptions()
     {
         var options = new JsonSerializerOptions
         {
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             PropertyNameCaseInsensitive = true,
         };
         options.Converters.Add(new AuditTimeConverter());
@@ -742,25 +762,32 @@ public sealed class OperationLog : IOperationLog
     private readonly record struct DayRead(List<OperationLogEntry> Entries, AuditIntegrity Integrity);
 
     /// <summary>
-    /// Canonical line used by <see cref="AuditChain"/>. Field order is part of the chain.
+    /// Original chain: first 32 uppercase hex characters of SHA-256(<c>Prev + "|" + record JSON</c>).
     /// </summary>
     private static class AuditChain
     {
         public const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffffK";
 
-        public static string Compute(OperationLogEntry entry)
+        public static string Compute(string prev, string recordJson)
         {
-            var canonical = string.Join(
-                '\n',
-                entry.Time.ToString(TimeFormat, CultureInfo.InvariantCulture),
-                entry.User ?? "",
-                entry.Category ?? "",
-                entry.Action ?? "",
-                entry.Detail ?? "",
-                entry.Success ? "1" : "0",
-                entry.Prev ?? "");
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(prev + "|" + recordJson));
+            return Convert.ToHexString(hash.AsSpan(0, 16));
         }
+    }
+
+    private sealed class AuditRecordBody
+    {
+        public DateTimeOffset Time { get; set; }
+
+        public string User { get; set; } = "";
+
+        public string Category { get; set; } = "";
+
+        public string Action { get; set; } = "";
+
+        public string? Detail { get; set; }
+
+        public bool Success { get; set; }
     }
 
     private sealed class AuditTimeConverter : JsonConverter<DateTimeOffset>
