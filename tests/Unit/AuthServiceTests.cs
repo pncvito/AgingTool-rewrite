@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AgingTool.Modules.Auth;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Audit;
@@ -291,13 +292,7 @@ public class AuthServiceTests
         using var world = new Fixture();
         await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
         Assert.True((await world.Auth.AddAccountAsync("op", "op-pass", UserRole.Operator)).Success);
-        var stored = ReadAccounts(world.AccountsPath);
-        foreach (var account in stored)
-        {
-            account.Signature = "";
-        }
-
-        WriteAccounts(world.AccountsPath, stored);
+        RemoveSignatureProperties(world.AccountsPath);
 
         var restarted = world.Restart();
         var admin = await restarted.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
@@ -312,6 +307,61 @@ public class AuthServiceTests
             Assert.False(string.IsNullOrWhiteSpace(account.Signature));
             Assert.True(AccountSigner.Verify(account, key));
         });
+    }
+
+    [Fact]
+    public async Task Null_signatures_are_signed_in_place()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True((await world.Auth.AddAccountAsync("op", "op-pass", UserRole.Operator)).Success);
+        SetSignatureProperties(world.AccountsPath, jsonNull: true);
+
+        var restarted = world.Restart();
+        var op = await restarted.LoginAsync("op", "op-pass");
+
+        Assert.True(op.Success);
+        Assert.Contains("未签名", restarted.AccountFileNotice, StringComparison.Ordinal);
+        Assert.All(ReadAccounts(world.AccountsPath), account => Assert.False(string.IsNullOrEmpty(account.Signature)));
+    }
+
+    [Fact]
+    public async Task Empty_string_signatures_stay_empty_and_login_fails()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True((await world.Auth.AddAccountAsync("eng", "eng-pass", UserRole.Engineer)).Success);
+        SetSignatureProperties(world.AccountsPath, jsonNull: false);
+
+        var restarted = world.Restart();
+        var engineer = await restarted.LoginAsync("eng", "eng-pass");
+
+        Assert.False(engineer.Success);
+        Assert.Contains("签名校验未通过", engineer.Message, StringComparison.Ordinal);
+        Assert.Null(restarted.AccountFileNotice);
+        Assert.All(ReadAccounts(world.AccountsPath), account => Assert.Equal("", account.Signature));
+    }
+
+    [Fact]
+    public async Task Empty_string_signatures_do_not_accept_a_changed_role()
+    {
+        using var world = new Fixture();
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+        Assert.True((await world.Auth.AddAccountAsync("eng", "eng-pass", UserRole.Engineer)).Success);
+        var stored = ReadAccounts(world.AccountsPath);
+        stored.Single(account => account.UserName == "eng").Role = UserRole.Admin;
+        WriteAccounts(world.AccountsPath, stored);
+        SetSignatureProperties(world.AccountsPath, jsonNull: false);
+
+        var restarted = world.Restart();
+        var engineer = await restarted.LoginAsync("eng", "eng-pass");
+
+        Assert.False(engineer.Success);
+        Assert.Contains("签名校验未通过", engineer.Message, StringComparison.Ordinal);
+        Assert.Null(engineer.Account);
+        var reread = ReadAccounts(world.AccountsPath).Single(account => account.UserName == "eng");
+        Assert.Equal("", reread.Signature);
+        Assert.Equal(UserRole.Admin, reread.Role);
     }
 
     [Fact]
@@ -705,6 +755,30 @@ public class AuthServiceTests
         using var hmac = new HMACSHA256(key);
         var signature = Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(payload)));
         return uppercase ? signature : signature.ToLowerInvariant();
+    }
+
+    private static void RemoveSignatureProperties(string path) =>
+        RewriteSignatures(path, omit: true, jsonNull: false);
+
+    private static void SetSignatureProperties(string path, bool jsonNull) =>
+        RewriteSignatures(path, omit: false, jsonNull);
+
+    private static void RewriteSignatures(string path, bool omit, bool jsonNull)
+    {
+        var array = JsonNode.Parse(File.ReadAllText(path))!.AsArray();
+        foreach (var item in array)
+        {
+            var account = item!.AsObject();
+            account.Remove("Signature");
+            if (omit)
+            {
+                continue;
+            }
+
+            account["Signature"] = jsonNull ? JsonNode.Parse("null") : "";
+        }
+
+        File.WriteAllText(path, array.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static List<AccountRecord> ReadAccounts(string path) =>

@@ -94,28 +94,28 @@ internal sealed class AccountFileStore
     }
 
     /// <summary>
-    /// A rebuilt key re-signs every account. A file where no record has a signature is signed in place.
-    /// When any record is already signed, empty signatures are left unsigned.
+    /// A rebuilt key re-signs every account. A file re-signs in place only when every signature is
+    /// missing or JSON null. An empty string is a signature that is present, so it is left as-is.
     /// </summary>
     private static bool ResignAccounts(List<AccountRecord> accounts, byte[] key, bool keyRebuilt)
     {
-        var anySigned = accounts.Exists(static account => !string.IsNullOrWhiteSpace(account.Signature));
-        if (!keyRebuilt && anySigned)
+        var anyPresent = accounts.Exists(static account => account.Signature is not null);
+        if (!keyRebuilt && anyPresent)
         {
             return false;
         }
 
-        var changed = false;
-        foreach (var account in accounts)
+        if (accounts.Count == 0)
         {
-            if (keyRebuilt || string.IsNullOrWhiteSpace(account.Signature))
-            {
-                account.Signature = AccountSigner.Sign(account, key);
-                changed = true;
-            }
+            return false;
         }
 
-        return changed;
+        foreach (var account in accounts)
+        {
+            account.Signature = AccountSigner.Sign(account, key);
+        }
+
+        return true;
     }
 
     internal void Save(IReadOnlyList<AccountRecord> accounts)
@@ -150,16 +150,75 @@ internal sealed class AccountFileStore
 
                 account.UserName ??= "";
                 account.PasswordHash ??= "";
-                account.Signature ??= "";
                 accounts.Add(account);
             }
 
+            ApplySignaturePresence(json, accounts);
             return true;
         }
         catch (JsonException)
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// The model default for a missing <c>Signature</c> is an empty string. Restore null for a missing
+    /// or JSON null property so an empty string stays distinct.
+    /// </summary>
+    private static void ApplySignaturePresence(string json, List<AccountRecord> accounts)
+    {
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions
+        {
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        });
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        var index = 0;
+        foreach (var element in document.RootElement.EnumerateArray())
+        {
+            if (element.ValueKind is JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            if (index >= accounts.Count)
+            {
+                break;
+            }
+
+            accounts[index].Signature = ReadSignature(element)!;
+            index++;
+        }
+    }
+
+    private static string? ReadSignature(JsonElement account)
+    {
+        foreach (var property in account.EnumerateObject())
+        {
+            if (!property.Name.Equals("Signature", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (property.Value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (property.Value.ValueKind == JsonValueKind.String)
+            {
+                return property.Value.GetString() ?? "";
+            }
+
+            return property.Value.GetRawText();
+        }
+
+        return null;
     }
 
     private static AccountRecord CreateBuiltInAdmin(byte[] key)
