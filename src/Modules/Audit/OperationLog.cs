@@ -251,10 +251,11 @@ public sealed class OperationLog : IOperationLog
         var matched = new List<SequencedEntry>();
         var broken = new List<string>();
         var sequence = 0;
-        var expectedPrev = query.Day is { } day ? ChainBefore(day) : "";
-        foreach (var current in Days(query))
+        var days = Days(query).ToList();
+        var knownChains = KnownChains(days);
+        foreach (var current in days)
         {
-            var read = ReadDay(current, ref expectedPrev);
+            var read = ReadDay(current, knownChains);
             if (!read.Integrity.Intact)
             {
                 broken.Add(read.Integrity.Message);
@@ -319,7 +320,7 @@ public sealed class OperationLog : IOperationLog
         return days;
     }
 
-    private DayRead ReadDay(DateOnly day, ref string expectedPrev)
+    private DayRead ReadDay(DateOnly day, HashSet<string> knownChains)
     {
         var lines = ReadPhysicalLines(DayPath(day));
         var entries = new List<OperationLogEntry>(lines.Count);
@@ -330,7 +331,7 @@ public sealed class OperationLog : IOperationLog
             if (TryReadChained(line, out var chained, out var recordJson, out var prev, out var chain))
             {
                 entries.Add(chained);
-                if (!string.Equals(prev, expectedPrev, StringComparison.Ordinal))
+                if (prev.Length > 0 && !knownChains.Contains(prev))
                 {
                     missing = true;
                 }
@@ -341,7 +342,6 @@ public sealed class OperationLog : IOperationLog
                     modified = true;
                 }
 
-                expectedPrev = chain;
                 continue;
             }
 
@@ -354,44 +354,61 @@ public sealed class OperationLog : IOperationLog
         return new DayRead(entries, ToIntegrity(day, modified, missing));
     }
 
-    /// <summary>Chain value the next record must use. Comes from the newest chained line before <paramref name="day"/>.</summary>
-    private string ChainBefore(DateOnly day)
+    /// <summary>
+    /// A Prev is known when it equals any Chain in the audit files.
+    /// The checked days and the file before that range are included, and so is every other day file,
+    /// because a clock rollback can store the referenced chain on a later day.
+    /// Order does not matter. A chain that existed only in a deleted file is absent, so that gap is reported.
+    /// </summary>
+    private HashSet<string> KnownChains(IReadOnlyList<DateOnly> checkedDays)
     {
-        var prev = "";
-        foreach (var existing in ListDays())
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        if (checkedDays.Count == 0)
         {
-            if (existing >= day)
-            {
-                break;
-            }
-
-            foreach (var line in ReadPhysicalLines(DayPath(existing)))
-            {
-                if (TryReadChained(line, out _, out _, out _, out var chain))
-                {
-                    prev = chain;
-                }
-            }
+            return known;
         }
 
-        return prev;
-    }
-
-    private string ReadGlobalTail()
-    {
-        var prev = "";
         foreach (var day in ListDays())
         {
-            foreach (var line in ReadPhysicalLines(DayPath(day)))
+            AddChains(day, known);
+        }
+
+        return known;
+    }
+
+    private void AddChains(DateOnly day, HashSet<string> known)
+    {
+        foreach (var line in ReadPhysicalLines(DayPath(day)))
+        {
+            if (TryReadChained(line, out _, out _, out _, out var chain))
             {
-                if (TryReadChained(line, out _, out _, out _, out var chain))
-                {
-                    prev = chain;
-                }
+                known.Add(chain);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Next Prev is the last chained line in the newest file.
+    /// A newest file with only old lines starts a new chain.
+    /// </summary>
+    private string ReadTailForAppend()
+    {
+        var days = ListDays();
+        if (days.Count == 0)
+        {
+            return "";
+        }
+
+        string? last = null;
+        foreach (var line in ReadPhysicalLines(DayPath(days[^1])))
+        {
+            if (TryReadChained(line, out _, out _, out _, out var chain))
+            {
+                last = chain;
             }
         }
 
-        return prev;
+        return last ?? "";
     }
 
     private void WritePending()
@@ -442,7 +459,7 @@ public sealed class OperationLog : IOperationLog
 
     private void WriteBatch(IReadOnlyList<OperationLogWrite> batch)
     {
-        var prev = ReadGlobalTail();
+        var prev = ReadTailForAppend();
         var order = new List<DateOnly>();
         var groups = new Dictionary<DateOnly, List<string>>();
         foreach (var write in batch)
@@ -515,7 +532,7 @@ public sealed class OperationLog : IOperationLog
             User = string.IsNullOrWhiteSpace(write.UserName) ? AuditUsers.System : write.UserName,
             Category = write.Category ?? "",
             Action = write.Action ?? "",
-            Detail = write.Detail,
+            Detail = string.IsNullOrWhiteSpace(write.Detail) ? null : write.Detail,
             Success = write.Success,
         };
         return JsonSerializer.Serialize(body, LineOptions);
@@ -536,8 +553,8 @@ public sealed class OperationLog : IOperationLog
 
     private static bool Matches(OperationLogEntry entry, AuditQuery query)
     {
-        if (!string.IsNullOrWhiteSpace(query.UserName) &&
-            !Contains(entry.User, query.UserName))
+        var user = query.UserName?.Trim();
+        if (!string.IsNullOrEmpty(user) && !Contains(entry.User, user))
         {
             return false;
         }
@@ -742,7 +759,7 @@ public sealed class OperationLog : IOperationLog
     }
 
     private static readonly Regex ChainSuffix = new(
-        ",\"Prev\":\"([^\"]*)\",\"Chain\":\"([0-9A-Fa-f]{32})\"}$",
+        ",\"Prev\":\"([^\"]*)\",\"Chain\":\"([0-9A-F]{32})\"}$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static JsonSerializerOptions CreateLineOptions()

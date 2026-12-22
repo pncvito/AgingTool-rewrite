@@ -45,6 +45,7 @@ public class OperationLogTests
         Assert.Equal("手动调试", Assert.Single(temp.Log.Query(new AuditQuery { Day = Day, Keyword = "互锁" }).Entries).Category);
         Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day, UserName = "OPERATOR" }).Entries.Count);
         Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day, UserName = "era" }).Entries.Count);
+        Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day, UserName = "  era  " }).Entries.Count);
 
         var text = await File.ReadAllTextAsync(temp.AuditPath(Day));
         Assert.Contains("\"Action\":", text, StringComparison.Ordinal);
@@ -334,6 +335,70 @@ public class OperationLogTests
     }
 
     [Fact]
+    public async Task Clock_rollback_does_not_report_a_missing_chain()
+    {
+        using var temp = TempAudit.Create();
+        var day10 = new DateOnly(2026, 12, 10);
+        var day11 = new DateOnly(2026, 12, 11);
+        var day12 = new DateOnly(2026, 12, 12);
+        temp.Log.Record(Entry("登录", "登录失败", "d10", success: false, "operator", new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("配置", "保存配置", "d12", success: true, "operator", new DateTimeOffset(2026, 12, 12, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("手动调试", "点动", "d11", success: false, "operator", new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.FromHours(8))));
+        await temp.Log.FlushAsync();
+
+        var all = temp.Log.Query(new AuditQuery());
+        Assert.True(all.Integrity.Intact);
+        Assert.Equal("", all.Integrity.Message);
+        Assert.Equal(["保存配置", "点动", "登录失败"], all.Entries.Select(entry => entry.Action).ToArray());
+
+        Assert.True(temp.Log.Verify(day10).Intact);
+        Assert.True(temp.Log.Verify(day11).Intact);
+        Assert.True(temp.Log.Verify(day12).Intact);
+        Assert.True(temp.Log.Query(new AuditQuery { Day = day11 }).Integrity.Intact);
+        Assert.True(temp.Log.Query(new AuditQuery { Day = day12 }).Integrity.Intact);
+    }
+
+    [Fact]
+    public async Task Newest_file_of_only_old_lines_starts_a_new_chain()
+    {
+        using var temp = TempAudit.Create();
+        temp.Log.Record(Entry("登录", "登录失败", "d10", success: false, "operator", new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.FromHours(8))));
+        await temp.Log.FlushAsync();
+
+        var newest = temp.AuditPath(new DateOnly(2026, 12, 12));
+        Directory.CreateDirectory(Path.GetDirectoryName(newest)!);
+        await File.WriteAllTextAsync(
+            newest,
+            """{"Time":"2026-12-12T08:00:00+08:00","User":"admin","Category":"登录","Action":"登录失败","Detail":"旧记录","Success":false}""" + "\n");
+
+        var restarted = new OperationLog(temp.Directory);
+        restarted.Record(Entry("配置", "保存配置", "续写", success: true, "admin", new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.FromHours(8))));
+        await restarted.FlushAsync();
+
+        var added = File.ReadAllLines(newest)[1];
+        Assert.Contains(",\"Prev\":\"\",\"Chain\":\"", added, StringComparison.Ordinal);
+        Assert.True(restarted.Query(new AuditQuery()).Integrity.Intact);
+    }
+
+    [Fact]
+    public async Task Lowercase_chain_is_not_checked_as_a_hash_line()
+    {
+        using var temp = TempAudit.Create();
+        var record = """{"Time":"2026-12-15T08:00:00+08:00","User":"admin","Category":"登录","Action":"登录失败","Detail":"x","Success":false}""";
+        var chain = OriginalChain("", record).ToLowerInvariant();
+        var line = record[..^1] + ",\"Prev\":\"\",\"Chain\":\"" + chain + "\"}";
+        line = line.Replace("\"Detail\":\"x\"", "\"Detail\":\"y\"", StringComparison.Ordinal);
+        var path = temp.AuditPath(Day);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, line + "\n");
+
+        var integrity = temp.Log.Verify(Day);
+        Assert.True(integrity.Intact);
+        Assert.DoesNotContain("被修改", integrity.Message, StringComparison.Ordinal);
+        Assert.Equal("y", Assert.Single(temp.Log.Query(new AuditQuery { Day = Day }).Entries).Detail);
+    }
+
+    [Fact]
     public async Task Null_detail_is_written_as_null()
     {
         using var temp = TempAudit.Create();
@@ -351,6 +416,21 @@ public class OperationLogTests
         var text = await File.ReadAllTextAsync(temp.AuditPath(Day));
         Assert.Contains("\"Detail\":null", text, StringComparison.Ordinal);
         Assert.DoesNotContain("\"Detail\":\"\"", text, StringComparison.Ordinal);
+        Assert.True(temp.Log.Verify(Day).Intact);
+
+        temp.Log.Record(new OperationLogWrite
+        {
+            Category = "配置",
+            Action = "保存配置",
+            Detail = "   ",
+            Success = true,
+            UserName = "admin",
+            Time = Morning.AddMinutes(1),
+        });
+        await temp.Log.FlushAsync();
+        var spaced = await File.ReadAllTextAsync(temp.AuditPath(Day));
+        Assert.DoesNotContain("\"Detail\":\"   \"", spaced, StringComparison.Ordinal);
+        Assert.Equal(2, spaced.Split("\"Detail\":null").Length - 1);
         Assert.True(temp.Log.Verify(Day).Intact);
     }
 
