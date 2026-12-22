@@ -160,13 +160,13 @@ public class AuthServiceTests
         Assert.Contains("签名", login.Message, StringComparison.Ordinal);
         Assert.True(shortcut.Success);
         Assert.Equal(AuthConstants.BuiltInAdmin, shortcut.Account!.UserName);
-        Assert.Contains(world.Log.Entries, entry => entry.Detail.Contains("警告", StringComparison.Ordinal)
-            && entry.Detail.Contains("签名", StringComparison.Ordinal));
+        Assert.Contains(world.Log.Entries, entry => (entry.Detail ?? "").Contains("警告", StringComparison.Ordinal)
+            && (entry.Detail ?? "").Contains("签名", StringComparison.Ordinal));
         Assert.False(change.Success);
         Assert.Contains("签名", change.Message, StringComparison.Ordinal);
         Assert.False(reset.Success);
         Assert.Contains("签名", reset.Message, StringComparison.Ordinal);
-        Assert.Contains(world.Log.Entries, entry => entry.Detail.Contains("签名", StringComparison.Ordinal));
+        Assert.Contains(world.Log.Entries, entry => (entry.Detail ?? "").Contains("签名", StringComparison.Ordinal));
         Assert.Contains("\"Role\": \"Engineer\"", File.ReadAllText(world.AccountsPath), StringComparison.Ordinal);
 
         var hashJson = File.ReadAllText(world.AccountsPath);
@@ -608,7 +608,7 @@ public class AuthServiceTests
         Assert.False(File.Exists(Path.Combine(world.Root, "Data", "Auth", "settings.json")));
         var entry = Assert.Single(world.Log.Entries, item => item.Action.Contains("免密", StringComparison.Ordinal));
         Assert.True(entry.Success);
-        Assert.Contains("快捷键", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("快捷键", entry.Detail ?? "", StringComparison.Ordinal);
         Assert.Equal(1, raised);
 
         await world.Auth.LogoutAsync();

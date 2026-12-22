@@ -17,7 +17,7 @@ public sealed record OperationLogWrite
 
     public string Action { get; init; } = "";
 
-    public string Detail { get; init; } = "";
+    public string? Detail { get; init; }
 
     public bool Success { get; init; } = true;
 
@@ -42,7 +42,7 @@ public sealed class OperationLogEntry
     public string Action { get; set; } = "";
 
     [JsonPropertyName("Detail")]
-    public string Detail { get; set; } = "";
+    public string? Detail { get; set; }
 
     [JsonPropertyName("Success")]
     public bool Success { get; set; }
