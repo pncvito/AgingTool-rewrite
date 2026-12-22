@@ -352,10 +352,74 @@ public class OperationLogTests
         Assert.Equal(["保存配置", "点动", "登录失败"], all.Entries.Select(entry => entry.Action).ToArray());
 
         Assert.True(temp.Log.Verify(day10).Intact);
+        Assert.False(temp.Log.Verify(day11).Intact);
+        Assert.Equal("2026-12-11 第 1 行之前的记录缺失（被删除过）", temp.Log.Verify(day11).Message);
+        Assert.False(temp.Log.Verify(day12).Intact);
+        Assert.Equal("2026-12-12 第 1 行之前的记录缺失（被删除过）", temp.Log.Verify(day12).Message);
+        Assert.Equal("2026-12-11 第 1 行之前的记录缺失（被删除过）", temp.Log.Query(new AuditQuery { Day = day11 }).Integrity.Message);
+        Assert.Equal("2026-12-12 第 1 行之前的记录缺失（被删除过）", temp.Log.Query(new AuditQuery { Day = day12 }).Integrity.Message);
+    }
+
+    [Fact]
+    public async Task Clock_rollback_appended_to_an_earlier_day_is_missing_only_on_that_day()
+    {
+        using var temp = TempAudit.Create();
+        var day10 = new DateOnly(2026, 12, 10);
+        var day11 = new DateOnly(2026, 12, 11);
+        temp.Log.Record(Entry("登录", "登录失败", "first", success: false, "operator", new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("配置", "保存配置", "middle", success: true, "operator", new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("手动调试", "点动", "rolled-back", success: false, "operator", new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.FromHours(8))));
+        await temp.Log.FlushAsync();
+
+        Assert.True(temp.Log.Query(new AuditQuery()).Integrity.Intact);
         Assert.True(temp.Log.Verify(day11).Intact);
-        Assert.True(temp.Log.Verify(day12).Intact);
-        Assert.True(temp.Log.Query(new AuditQuery { Day = day11 }).Integrity.Intact);
-        Assert.True(temp.Log.Query(new AuditQuery { Day = day12 }).Integrity.Intact);
+        Assert.False(temp.Log.Verify(day10).Intact);
+        Assert.Equal("2026-12-10 第 2 行之前的记录缺失（被删除过）", temp.Log.Verify(day10).Message);
+        Assert.Equal("2026-12-10 第 2 行之前的记录缺失（被删除过）", temp.Log.Query(new AuditQuery { Day = day10 }).Integrity.Message);
+    }
+
+    [Fact]
+    public async Task A_deleted_line_after_a_clock_rollback_is_missing()
+    {
+        using var temp = TempAudit.Create();
+        var day10 = new DateOnly(2026, 12, 10);
+        var day11 = new DateOnly(2026, 12, 11);
+        var day12 = new DateOnly(2026, 12, 12);
+        temp.Log.Record(Entry("登录", "登录失败", "d10", success: false, "operator", new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("配置", "保存配置", "d12", success: true, "operator", new DateTimeOffset(2026, 12, 12, 8, 0, 0, TimeSpan.FromHours(8))));
+        temp.Log.Record(Entry("手动调试", "点动", "d11", success: false, "operator", new DateTimeOffset(2026, 12, 11, 8, 0, 0, TimeSpan.FromHours(8))));
+        await temp.Log.FlushAsync();
+
+        File.Delete(temp.AuditPath(day12));
+
+        var all = temp.Log.Query(new AuditQuery());
+        Assert.False(all.Integrity.Intact);
+        Assert.Contains("缺失", all.Integrity.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("被修改", all.Integrity.Message, StringComparison.Ordinal);
+        Assert.False(temp.Log.Verify(day11).Intact);
+        Assert.Contains("缺失", temp.Log.Verify(day11).Message, StringComparison.Ordinal);
+        Assert.True(temp.Log.Verify(day10).Intact);
+    }
+
+    [Fact]
+    public async Task Lowercase_prev_is_read_as_an_old_format_line()
+    {
+        using var temp = TempAudit.Create();
+        var first = """{"Time":"2026-12-15T08:00:00+08:00","User":"admin","Category":"登录","Action":"登录失败","Detail":"one","Success":false}""";
+        var firstLine = OriginalLine(first, "");
+        var chain = ChainOf(firstLine);
+        var second = """{"Time":"2026-12-15T08:00:01+08:00","User":"admin","Category":"配置","Action":"保存配置","Detail":"two","Success":true}""";
+        var lowerPrev = chain.ToLowerInvariant();
+        var secondLine = second[..^1] + ",\"Prev\":\"" + lowerPrev + "\",\"Chain\":\"" + OriginalChain(lowerPrev, second) + "\"}";
+        var path = temp.AuditPath(Day);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, firstLine + "\n" + secondLine + "\n");
+
+        var integrity = temp.Log.Verify(Day);
+        Assert.True(integrity.Intact);
+        Assert.DoesNotContain("缺失", integrity.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("被修改", integrity.Message, StringComparison.Ordinal);
+        Assert.Equal(2, temp.Log.Query(new AuditQuery { Day = Day }).Entries.Count);
     }
 
     [Fact]

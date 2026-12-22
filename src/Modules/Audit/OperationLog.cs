@@ -19,7 +19,6 @@ namespace AgingTool.Modules.Audit;
 public sealed class OperationLog : IOperationLog
 {
     private const string ModifiedReason = "已被修改";
-    private const string MissingReason = "存在缺失";
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly JsonSerializerOptions LineOptions = CreateLineOptions();
 
@@ -326,14 +325,21 @@ public sealed class OperationLog : IOperationLog
         var entries = new List<OperationLogEntry>(lines.Count);
         var modified = false;
         var missing = false;
+        var missingLine = 0;
+        var lineNumber = 0;
         foreach (var line in lines)
         {
+            lineNumber++;
             if (TryReadChained(line, out var chained, out var recordJson, out var prev, out var chain))
             {
                 entries.Add(chained);
                 if (prev.Length > 0 && !knownChains.Contains(prev))
                 {
                     missing = true;
+                    if (missingLine == 0)
+                    {
+                        missingLine = lineNumber;
+                    }
                 }
 
                 var expectedChain = AuditChain.Compute(prev, recordJson);
@@ -351,14 +357,13 @@ public sealed class OperationLog : IOperationLog
             }
         }
 
-        return new DayRead(entries, ToIntegrity(day, modified, missing));
+        return new DayRead(entries, ToIntegrity(day, modified, missing, missingLine));
     }
 
     /// <summary>
-    /// A Prev is known when it equals any Chain in the audit files.
-    /// The checked days and the file before that range are included, and so is every other day file,
-    /// because a clock rollback can store the referenced chain on a later day.
-    /// Order does not matter. A chain that existed only in a deleted file is absent, so that gap is reported.
+    /// Known chains come from the checked days and, when the range has a start, the nearest earlier day file.
+    /// A Prev is known when it equals one of those chains. Order inside that set does not matter.
+    /// A later day outside the range is not included, so a single-day check after a clock rollback can report a gap.
     /// </summary>
     private HashSet<string> KnownChains(IReadOnlyList<DateOnly> checkedDays)
     {
@@ -368,7 +373,24 @@ public sealed class OperationLog : IOperationLog
             return known;
         }
 
+        var start = checkedDays[0];
+        DateOnly? preceding = null;
         foreach (var day in ListDays())
+        {
+            if (day >= start)
+            {
+                break;
+            }
+
+            preceding = day;
+        }
+
+        if (preceding is { } previousDay)
+        {
+            AddChains(previousDay, known);
+        }
+
+        foreach (var day in checkedDays)
         {
             AddChains(day, known);
         }
@@ -594,20 +616,25 @@ public sealed class OperationLog : IOperationLog
         builder.Append("\r\n");
     }
 
-    private static AuditIntegrity ToIntegrity(DateOnly day, bool modified, bool missing)
+    private static AuditIntegrity ToIntegrity(DateOnly day, bool modified, bool missing, int missingLine)
     {
         if (!modified && !missing)
         {
             return AuditIntegrity.Ok;
         }
 
-        var reason = (modified, missing) switch
+        var missingText = $"{day:yyyy-MM-dd} 第 {missingLine} 行之前的记录缺失（被删除过）";
+        if (modified && missing)
         {
-            (true, true) => ModifiedReason + "，且" + MissingReason,
-            (true, false) => ModifiedReason,
-            _ => MissingReason,
-        };
-        return AuditIntegrity.Broken($"{day:yyyy-MM-dd} 的操作日志{reason}。");
+            return AuditIntegrity.Broken($"{day:yyyy-MM-dd} 的操作日志已被修改，且第 {missingLine} 行之前的记录缺失（被删除过）。");
+        }
+
+        if (modified)
+        {
+            return AuditIntegrity.Broken($"{day:yyyy-MM-dd} 的操作日志已被修改。");
+        }
+
+        return AuditIntegrity.Broken(missingText);
     }
 
     private static List<string> ReadPhysicalLines(string path)
@@ -759,7 +786,7 @@ public sealed class OperationLog : IOperationLog
     }
 
     private static readonly Regex ChainSuffix = new(
-        ",\"Prev\":\"([^\"]*)\",\"Chain\":\"([0-9A-F]{32})\"}$",
+        ",\"Prev\":\"([0-9A-F]{32})?\",\"Chain\":\"([0-9A-F]{32})\"}$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static JsonSerializerOptions CreateLineOptions()
