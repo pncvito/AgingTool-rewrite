@@ -33,7 +33,7 @@ public static class AppShellRegistration
         containerRegistry.Register<MainWindow>();
         containerRegistry.Register<LoginWindow>();
 
-        containerRegistry.RegisterForNavigation<MonitorView, MonitorViewModel>(ViewNames.Monitor);
+        containerRegistry.RegisterForNavigation<RunMonitorView, RunMonitorViewModel>(ViewNames.Monitor);
         containerRegistry.RegisterForNavigation<DebugView, DebugViewModel>(ViewNames.Debug);
         containerRegistry.RegisterForNavigation<RecipeView, RecipeViewModel>(ViewNames.Recipe);
         containerRegistry.RegisterForNavigation<HistoryView, HistoryViewModel>(ViewNames.History);

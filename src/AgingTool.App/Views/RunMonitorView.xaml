@@ -1,0 +1,275 @@
+<UserControl x:Class="AgingTool.App.Views.RunMonitorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mah="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
+             xmlns:prism="http://prismlibrary.com/"
+             prism:ViewModelLocator.AutoWireViewModel="True"
+             Background="{DynamicResource Brush.ContentBackground}">
+    <UserControl.Resources>
+        <Style x:Key="MonitorCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Brush.NavBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Margin" Value="0,0,12,12" />
+        </Style>
+        <Style x:Key="KpiLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style x:Key="KpiValueStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+        </Style>
+    </UserControl.Resources>
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top">
+            <DockPanel Margin="0,0,0,12">
+                <TextBlock Text="{Binding Title}"
+                           FontSize="22"
+                           Foreground="{DynamicResource Brush.TextPrimary}"
+                           VerticalAlignment="Center" />
+                <Border DockPanel.Dock="Right"
+                        Padding="10,4"
+                        Background="{DynamicResource Brush.IntegrityBannerBackground}"
+                        BorderBrush="{DynamicResource Brush.ToastWarning}"
+                        BorderThickness="1"
+                        Visibility="{Binding IsDryRun, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock Text="试运行 DryRun"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.ToastWarning}" />
+                </Border>
+            </DockPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <Button Content="老化轴回零"
+                        Command="{Binding HomeCommand}"
+                        MinWidth="108"
+                        Margin="0,0,8,0" />
+                <Button Content="开始老化"
+                        Command="{Binding StartCommand}"
+                        MinWidth="96"
+                        Margin="0,0,8,0" />
+                <Button Content="停止老化"
+                        Command="{Binding StopCommand}"
+                        MinWidth="96" />
+            </StackPanel>
+        </StackPanel>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource MonitorCardStyle}">
+                    <StackPanel>
+                        <WrapPanel>
+                            <StackPanel Width="140" Margin="0,0,16,12">
+                                <TextBlock Text="老化状态" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding StateText}" Style="{StaticResource KpiValueStyle}" />
+                            </StackPanel>
+                            <StackPanel Width="160" Margin="0,0,16,12">
+                                <TextBlock Text="循环 / 时长" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding CycleText}" Style="{StaticResource KpiValueStyle}" />
+                            </StackPanel>
+                            <StackPanel Width="120" Margin="0,0,16,12">
+                                <TextBlock Text="已用时间" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding ElapsedText}" Style="{StaticResource KpiValueStyle}" />
+                            </StackPanel>
+                            <StackPanel Width="120" Margin="0,0,16,12">
+                                <TextBlock Text="预计剩余" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding RemainingText}" Style="{StaticResource KpiValueStyle}" />
+                            </StackPanel>
+                            <StackPanel Width="80" Margin="0,0,16,12">
+                                <TextBlock Text="通过" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding PassCount}" Style="{StaticResource KpiValueStyle}" />
+                            </StackPanel>
+                            <StackPanel Width="80" Margin="0,0,16,12">
+                                <TextBlock Text="失败" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding FailCount}"
+                                           Style="{StaticResource KpiValueStyle}"
+                                           Foreground="{DynamicResource Brush.Failure}" />
+                            </StackPanel>
+                            <StackPanel Width="80" Margin="0,0,16,12">
+                                <TextBlock Text="报警" Style="{StaticResource KpiLabelStyle}" />
+                                <TextBlock Text="{Binding AlarmCount}"
+                                           Style="{StaticResource KpiValueStyle}"
+                                           Foreground="{DynamicResource Brush.Failure}" />
+                            </StackPanel>
+                        </WrapPanel>
+
+                        <ProgressBar Height="16"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding ProgressPercent}"
+                                     Margin="0,0,0,8">
+                            <ProgressBar.Style>
+                                <Style TargetType="ProgressBar">
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ProgressKind}" Value="Running">
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Success}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ProgressKind}" Value="Faulted">
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Failure}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ProgressBar.Style>
+                        </ProgressBar>
+
+                        <TextBlock Text="{Binding MessageText}"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource Brush.TextSecondary}" />
+
+                        <WrapPanel Margin="0,8,0,0">
+                            <TextBlock Margin="0,0,16,4" Foreground="{DynamicResource Brush.TextSecondary}">
+                                <Run Text="轴循环 " /><Run Text="{Binding AxisCycles, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Margin="0,0,16,4" Foreground="{DynamicResource Brush.TextSecondary}">
+                                <Run Text="气缸 " /><Run Text="{Binding CylinderActions, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Margin="0,0,16,4" Foreground="{DynamicResource Brush.TextSecondary}">
+                                <Run Text="DO " /><Run Text="{Binding DoToggles, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Margin="0,0,16,4" Foreground="{DynamicResource Brush.TextSecondary}">
+                                <Run Text="DI " /><Run Text="{Binding DiEvents, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Margin="0,0,16,4" Foreground="{DynamicResource Brush.TextSecondary}">
+                                <Run Text="定位超差 " /><Run Text="{Binding AccuracyFails, Mode=OneWay}" />
+                            </TextBlock>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="1" Style="{StaticResource MonitorCardStyle}" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock Text="机台信息"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,8" />
+                        <TextBlock Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,0,0,4">
+                            <Run Text="编号 " /><Run Text="{Binding MachineId, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,0,0,4">
+                            <Run Text="型号 " /><Run Text="{Binding MachineModel, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,0,0,4">
+                            <Run Text="控制卡 " /><Run Text="{Binding ControllerType, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,0,0,12">
+                            <Run Text="板卡 " /><Run Text="{Binding ConnectionText, Mode=OneWay}" />
+                        </TextBlock>
+                        <TextBlock Text="线体 / 工站"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,4" />
+                        <TextBox Text="{Binding LineStation, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                 IsReadOnly="{Binding IsLineStationReadOnly}"
+                                 mah:TextBoxHelper.Watermark="线体工站"
+                                 LostFocus="OnLineStationLostFocus" />
+                        <Button Content="保存线体工站"
+                                Command="{Binding SaveLineStationCommand}"
+                                Margin="0,8,0,0"
+                                HorizontalAlignment="Left"
+                                MinWidth="120" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Grid.Row="1" Style="{StaticResource MonitorCardStyle}" Margin="0,0,0,12">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="运行日志（最近 1000 行）"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextPrimary}"
+                               Margin="0,0,0,8" />
+                    <Grid>
+                        <DataGrid ItemsSource="{Binding Logs}"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  CanUserAddRows="False"
+                                  HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal"
+                                  BorderBrush="{DynamicResource Brush.Border}"
+                                  Background="{DynamicResource Brush.NavBackground}"
+                                  RowBackground="{DynamicResource Brush.NavBackground}"
+                                  AlternatingRowBackground="{DynamicResource Brush.ContentBackground}">
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow"
+                                       BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsError}" Value="True" />
+                                                <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}"
+                                                           Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Failure}" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="110" />
+                                <DataGridTextColumn Header="级别" Binding="{Binding Level}" Width="90" />
+                                <DataGridTextColumn Header="消息" Binding="{Binding Message}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock Text="暂无运行日志。"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   Visibility="{Binding HasLogs, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+                    </Grid>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Row="2" Style="{StaticResource MonitorCardStyle}" Margin="0">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="老化轴坐标"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextPrimary}"
+                               Margin="0,0,0,8" />
+                    <DataGrid ItemsSource="{Binding Axes}"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserAddRows="False"
+                              HeadersVisibility="Column"
+                              GridLinesVisibility="Horizontal"
+                              BorderBrush="{DynamicResource Brush.Border}"
+                              Background="{DynamicResource Brush.NavBackground}"
+                              RowBackground="{DynamicResource Brush.NavBackground}"
+                              AlternatingRowBackground="{DynamicResource Brush.ContentBackground}">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow"
+                                   BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="轴" Binding="{Binding Name}" Width="120" />
+                            <DataGridTextColumn Header="指令位置" Binding="{Binding CommandPosition, StringFormat=F3}" Width="100" />
+                            <DataGridTextColumn Header="编码器" Binding="{Binding EncoderPosition, StringFormat=F3}" Width="100" />
+                            <DataGridTextColumn Header="回零" Binding="{Binding HomedText}" Width="80" />
+                            <DataGridTextColumn Header="报警" Binding="{Binding AlarmText}" Width="80" />
+                            <DataGridTextColumn Header="运动" Binding="{Binding MovingText}" Width="80" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</UserControl>

@@ -14,12 +14,22 @@ internal sealed class FakeBurnInReportService : IBurnInReportService
 
     public int GenerateCalls { get; private set; }
 
+    public List<string> SavedValues { get; } = [];
+
+    public OperationResult SaveResult { get; set; } = OperationResult.Ok();
+
     public Task<OperationResult> SaveLineStationAsync(
         string lineStation,
         CancellationToken cancellationToken = default)
     {
+        SavedValues.Add(lineStation ?? "");
+        if (!SaveResult.Success)
+        {
+            return Task.FromResult(SaveResult);
+        }
+
         LineStation = lineStation ?? "";
-        return Task.FromResult(OperationResult.Ok());
+        return Task.FromResult(SaveResult);
     }
 
     public Task GenerateAsync(DateOnly day, CancellationToken cancellationToken = default)

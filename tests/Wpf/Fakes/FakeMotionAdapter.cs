@@ -1,0 +1,178 @@
+using AgingTool.Shared.Contracts;
+using AgingTool.Shared.Contracts.Motion;
+
+namespace AgingTool.Tests.Wpf.Fakes;
+
+internal sealed class FakeMotionAdapter : IMotionAdapter
+{
+    private readonly List<AxisStatus> _statuses = [];
+
+    public MotionConnectionState ConnectionState { get; set; } = MotionConnectionState.Disconnected;
+
+    public bool IsConnected => ConnectionState == MotionConnectionState.Connected;
+
+    public string? LastError { get; set; }
+
+    public string? SafetyConfigWarning { get; set; }
+
+    public MotionConfigProjection Config { get; set; } = new();
+
+    public int ReadAxisStatusCalls { get; private set; }
+
+    public event Action<MotionConnectionState>? ConnectionStateChanged;
+
+    public void Connect()
+    {
+        ConnectionState = MotionConnectionState.Connected;
+        ConnectionStateChanged?.Invoke(ConnectionState);
+    }
+
+    public void SetAxes(params AxisStatus[] statuses)
+    {
+        _statuses.Clear();
+        _statuses.AddRange(statuses);
+    }
+
+    public Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default)
+    {
+        Connect();
+        return Task.FromResult(OperationResult.Ok());
+    }
+
+    public Task<OperationResult> DisconnectAsync(CancellationToken cancellationToken = default)
+    {
+        ConnectionState = MotionConnectionState.Disconnected;
+        ConnectionStateChanged?.Invoke(ConnectionState);
+        return Task.FromResult(OperationResult.Ok());
+    }
+
+    public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public void PulseHeartbeat()
+    {
+    }
+
+    public AxisStatus? GetAxisStatus(string axisName) =>
+        _statuses.FirstOrDefault(status => string.Equals(status.Name, axisName, StringComparison.Ordinal));
+
+    public IReadOnlyList<AxisStatus> ReadAxisStatuses()
+    {
+        ReadAxisStatusCalls++;
+        return [.. _statuses];
+    }
+
+    public string? GetAxisError(string axisName) => GetAxisStatus(axisName)?.Error;
+
+    public Task<OperationResult> ClearAxisAlarmAsync(string axisName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> EnableAxisAsync(string axisName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> HomeAxisAsync(string axisName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> HomeAxesAsync(
+        IReadOnlyList<string> axisNames,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> HomeGroupAsync(string axisGroup, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public bool IsAxisHomed(string axisName) => GetAxisStatus(axisName)?.IsHomed == true;
+
+    public Task<OperationResult> ClearAxisPosition(string axisName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> SetAxisZeroAsync(
+        string axisName,
+        bool persistAxisJson,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> MoveAbsoluteAsync(
+        string axisName,
+        double position,
+        string speedName,
+        bool waitForInPosition,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> MoveAbsoluteAtVelocityAsync(
+        string axisName,
+        double position,
+        double velocity,
+        bool waitForInPosition,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> MoveRelativeAtVelocityAsync(
+        string axisName,
+        double distance,
+        double velocity,
+        bool waitForInPosition,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> JogAsync(
+        string axisName,
+        JogDirection direction,
+        double velocity,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> StopAxisAsync(string axisName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public CylinderStatus? GetCylinderStatus(string cylinderName) => null;
+
+    public IReadOnlyList<CylinderStatus> ReadCylinderStatuses() => [];
+
+    public string? GetCylinderError(string cylinderName) => null;
+
+    public Task<OperationResult> CylinderExtendAsync(
+        string cylinderName,
+        bool waitForSensor,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> CylinderRetractAsync(
+        string cylinderName,
+        bool waitForSensor,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> CylinderActAsync(string cylinderName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> CylindersOff(CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public Task<OperationResult> SearchLimitAsync(
+        string axisName,
+        double safetyDistance,
+        double maxTravel,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+
+    public SafetySample ReadSafetySample() => new() { InputsComplete = true };
+
+    public bool? ReadDi(string name) => false;
+
+    public bool? ReadDo(string name) => false;
+
+    public IReadOnlyList<IoSample> ReadDigitalInputs() => [];
+
+    public IReadOnlyList<IoSample> ReadDigitalOutputs() => [];
+
+    public Task<OperationResult> WriteDoAsync(string name, bool value, CancellationToken cancellationToken = default) =>
+        Task.FromResult(OperationResult.Ok());
+}
