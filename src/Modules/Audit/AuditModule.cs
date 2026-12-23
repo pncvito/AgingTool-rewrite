@@ -1,5 +1,7 @@
 using AgingTool.Shared.Contracts.Audit;
+using AgingTool.Shared.Contracts.Auth;
 using AgingTool.Shared.Kernel;
+using Prism.Events;
 using Prism.Ioc;
 using Prism.Modularity;
 
@@ -11,11 +13,17 @@ public sealed class AuditModule : IModule
     {
         containerRegistry.RegisterSingleton<IOperationLog, OperationLog>();
         containerRegistry.RegisterSingleton<AuditWriteQueue>();
+        containerRegistry.RegisterSingleton<AuditGlue>(provider =>
+            new AuditGlue(
+                provider.Resolve<IEventAggregator>(),
+                provider.Resolve<IOperationLog>(),
+                provider.Resolve<IAuthService>()));
     }
 
     public void OnInitialized(IContainerProvider containerProvider)
     {
-        containerProvider.Resolve<IBackgroundServiceRegistry>()
-            .Register(containerProvider.Resolve<AuditWriteQueue>());
+        var registry = containerProvider.Resolve<IBackgroundServiceRegistry>();
+        registry.Register(containerProvider.Resolve<AuditWriteQueue>());
+        registry.Register(containerProvider.Resolve<AuditGlue>());
     }
 }

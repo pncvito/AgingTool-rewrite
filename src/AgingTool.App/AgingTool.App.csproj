@@ -26,9 +26,15 @@
 
   <ItemGroup>
     <PackageReference Include="Prism.DryIoc" />
+    <PackageReference Include="MahApps.Metro" />
+    <PackageReference Include="MahApps.Metro.IconPacks.Material" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.svg" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Wpf" />
   </ItemGroup>
 </Project>

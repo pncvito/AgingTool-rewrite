@@ -115,7 +115,7 @@ public class ModuleCompositionTests
         }
 
         Assert.Equal(
-            [typeof(AuditWriteQueue), typeof(HistoryRecorder), typeof(SafetyMonitor)],
+            [typeof(AuditWriteQueue), typeof(AuditGlue), typeof(HistoryRecorder), typeof(SafetyMonitor)],
             orchestrator.Services.Select(service => service.GetType()));
 
         await orchestrator.StartAsync();

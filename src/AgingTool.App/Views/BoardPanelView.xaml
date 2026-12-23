@@ -1,0 +1,31 @@
+<UserControl x:Class="AgingTool.App.Views.BoardPanelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:prism="http://prismlibrary.com/"
+             prism:ViewModelLocator.AutoWireViewModel="True"
+             Background="{DynamicResource Brush.SidebarBackground}">
+    <StackPanel Margin="12">
+        <TextBlock Text="{Binding Title}"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource Brush.TextPrimary}" />
+        <TextBlock Text="{Binding ConnectionStatus, StringFormat=状态：{0}}"
+                   Margin="0,8,0,8"
+                   Foreground="{DynamicResource Brush.TextSecondary}" />
+        <TextBlock Text="{Binding ConfigDirectory, StringFormat=配置目录：{0}}"
+                   Foreground="{DynamicResource Brush.TextSecondary}" />
+        <TextBlock Text="{Binding Machine, StringFormat=机台：{0}}"
+                   Foreground="{DynamicResource Brush.TextSecondary}" />
+        <TextBlock Text="{Binding Board, StringFormat=板卡：{0}}"
+                   Foreground="{DynamicResource Brush.TextSecondary}" />
+        <TextBlock Text="{Binding AxisCount, StringFormat=轴数：{0}}"
+                   Foreground="{DynamicResource Brush.TextSecondary}" />
+        <TextBlock Text="{Binding SafetyOptions, StringFormat=安全选项：{0}}"
+                   Margin="0,0,0,12"
+                   Foreground="{DynamicResource Brush.TextSecondary}" />
+        <Button Content="重新连接"
+                IsEnabled="False"
+                Margin="0,0,0,8" />
+        <Button Content="复位板卡"
+                IsEnabled="False" />
+    </StackPanel>
+</UserControl>

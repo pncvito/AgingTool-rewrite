@@ -14,3 +14,15 @@ public sealed record AlarmChangedEvent(
     IReadOnlyList<AlarmInfo> Active,
     AlarmSeverity? HighestSeverity,
     bool IsMuted);
+
+/// <summary>
+/// Auth 操作的审计载荷。由 <c>IAuthService</c> 发布，审计粘合订阅后写入操作日志。
+/// </summary>
+public sealed record AuthAuditEvent(
+    string UserName,
+    string Category,
+    string Action,
+    string? Detail,
+    bool Success,
+    bool SignatureTampered = false,
+    bool AccountFileNotice = false);
