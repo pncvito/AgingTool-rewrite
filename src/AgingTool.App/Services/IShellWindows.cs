@@ -7,6 +7,9 @@ public interface IShellWindows
 
     bool IsLoginVisible { get; }
 
+    /// <summary>Raised when the user closes MainWindow. Hide() for switch-user does not raise this.</summary>
+    event Action? MainWindowClosed;
+
     void ShowLogin();
 
     void HideLogin();
@@ -14,6 +17,8 @@ public interface IShellWindows
     void ShowMain();
 
     void HideMain();
+
+    void CloseLogin();
 
     void Shutdown();
 }

@@ -14,6 +14,11 @@ public sealed class WpfVisibleDialogProbe : IVisibleDialogProbe
             return false;
         }
 
+        if (!app.Dispatcher.CheckAccess())
+        {
+            return app.Dispatcher.Invoke(HasVisibleDialog);
+        }
+
         foreach (Window window in app.Windows)
         {
             if (!window.IsVisible)

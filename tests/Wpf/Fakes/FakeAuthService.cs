@@ -29,11 +29,19 @@ internal sealed class FakeAuthService : IAuthService
     public void AddUser(string userName, string password, UserRole role) =>
         _accounts[userName] = (password, role);
 
-    public Task<LoginResult> LoginAsync(string userName, string password, CancellationToken cancellationToken = default)
+    public TaskCompletionSource? LoginGate { get; set; }
+
+    public async Task<LoginResult> LoginAsync(string userName, string password, CancellationToken cancellationToken = default)
     {
+        if (LoginGate is not null)
+        {
+            await LoginGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         if (!_accounts.TryGetValue(userName ?? "", out var account) || account.Password != password)
         {
-            return Task.FromResult(LoginResult.Failed("用户名或密码错误。"));
+            return LoginResult.Failed("用户名或密码错误。");
         }
 
         var usesDefault = string.Equals(userName, AuthConstants.BuiltInAdmin, StringComparison.OrdinalIgnoreCase)
@@ -41,7 +49,7 @@ internal sealed class FakeAuthService : IAuthService
         Current = new AccountInfo { UserName = userName!, Role = account.Role };
         CurrentChanged?.Invoke();
         var message = usesDefault ? "当前仍是初始密码，请尽快修改。" : "";
-        return Task.FromResult(LoginResult.Succeeded(Current, usesDefault, message));
+        return LoginResult.Succeeded(Current, usesDefault, message);
     }
 
     public Task<LoginResult> LoginWithoutPasswordAsync(CancellationToken cancellationToken = default)

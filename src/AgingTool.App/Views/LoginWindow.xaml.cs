@@ -85,6 +85,11 @@ public partial class LoginWindow : MetroWindow
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.IsRepeat)
+        {
+            return;
+        }
+
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (key != Key.F8)
         {
@@ -92,7 +97,7 @@ public partial class LoginWindow : MetroWindow
         }
 
         const ModifierKeys required = ModifierKeys.Control | ModifierKeys.Shift | ModifierKeys.Alt;
-        if ((Keyboard.Modifiers & required) != required)
+        if (Keyboard.Modifiers != required)
         {
             return;
         }

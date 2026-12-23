@@ -35,6 +35,7 @@ public sealed class SessionCoordinator : ISessionCoordinator
         _regions = regions ?? throw new ArgumentNullException(nameof(regions));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _windows = windows ?? throw new ArgumentNullException(nameof(windows));
+        _windows.MainWindowClosed += OnMainWindowClosed;
         _idleLock = new IdleLock(
             auth,
             dialogs,
@@ -105,16 +106,27 @@ public sealed class SessionCoordinator : ISessionCoordinator
 
     public void CancelLogin()
     {
+        _idleLock.Stop();
         if (_auth.Current is not null)
         {
-            return;
+            _ = _auth.LogoutAsync();
         }
 
-        _idleLock.Stop();
+        _windows.CloseLogin();
         _windows.Shutdown();
     }
 
     public void StopIdleLock() => _idleLock.Stop();
+
+    public void NotifyMainWindowClosed() => OnMainWindowClosed();
+
+    private void OnMainWindowClosed()
+    {
+        // Switch-user hides MainWindow; only an actual close should end the process.
+        _idleLock.Stop();
+        _windows.CloseLogin();
+        _windows.Shutdown();
+    }
 
     private async Task ReturnToLoginAsync()
     {

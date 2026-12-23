@@ -102,6 +102,8 @@ public class LoginAndIdleLockTests
         Assert.Contains("ModifierKeys.Control", code, StringComparison.Ordinal);
         Assert.Contains("ModifierKeys.Shift", code, StringComparison.Ordinal);
         Assert.Contains("ModifierKeys.Alt", code, StringComparison.Ordinal);
+        Assert.Contains("Keyboard.Modifiers != required", code, StringComparison.Ordinal);
+        Assert.Contains("e.IsRepeat", code, StringComparison.Ordinal);
         Assert.Contains("MaintenanceLoginCommand", code, StringComparison.Ordinal);
         world.Session.StopIdleLock();
     }
@@ -273,6 +275,101 @@ public class LoginAndIdleLockTests
         Assert.Equal(TimeSpan.FromSeconds(30), AuthConstants.IdleLockCheckInterval);
     }
 
+    [Fact]
+    public async Task Idle_lock_evaluates_the_dialog_probe_on_the_configured_dispatcher()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("eng", UserRole.Engineer);
+        var probe = new ThreadRecordingVisibleDialogProbe();
+        var dispatcherThread = 0;
+        var idle = new IdleLock(
+            auth,
+            new RecordingDialogs(),
+            new FakeIdleTimeSource(),
+            probe,
+            () => Task.CompletedTask,
+            dispatch: action =>
+            {
+                dispatcherThread = Environment.CurrentManagedThreadId;
+                action();
+            });
+
+        idle.Start();
+        await Task.Run(idle.CheckAsync);
+        idle.Stop();
+
+        Assert.True(probe.Called);
+        Assert.Equal(dispatcherThread, probe.ThreadId);
+        Assert.NotEqual(0, dispatcherThread);
+    }
+
+    [Fact]
+    public async Task Idle_lock_loop_survives_a_probe_exception_and_checks_again()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("eng", UserRole.Engineer);
+        var probe = new FlakyVisibleDialogProbe();
+        var errors = new List<Exception>();
+        var idle = new IdleLock(
+            auth,
+            new RecordingDialogs(),
+            new FakeIdleTimeSource { Idle = TimeSpan.Zero },
+            probe,
+            () => Task.CompletedTask,
+            onError: errors.Add,
+            checkInterval: TimeSpan.FromMilliseconds(40));
+
+        idle.Start();
+        await WaitUntilAsync(() => probe.Calls >= 2 && idle.IsRunning);
+        Assert.True(idle.IsRunning);
+        idle.Stop();
+
+        Assert.True(probe.Calls >= 2);
+        Assert.NotEmpty(errors);
+        Assert.False(idle.IsRunning);
+    }
+
+    [Fact]
+    public async Task Main_window_close_shuts_down_but_switch_user_does_not()
+    {
+        using var world = SessionWorld.Create();
+        world.Auth.SignIn("admin", UserRole.Admin);
+        world.Windows.ShowMain();
+        world.Dialogs.NextConfirmResult = true;
+
+        await world.Session.SwitchUserAsync();
+        Assert.False(world.Windows.ShutdownCalled);
+        Assert.True(world.Windows.IsLoginVisible);
+        Assert.False(world.Windows.IsMainVisible);
+
+        world.Auth.SignIn("admin", UserRole.Admin);
+        world.Windows.ShowMain();
+        world.Windows.CloseMain();
+
+        Assert.True(world.Windows.ShutdownCalled);
+        Assert.True(world.Windows.LoginClosed);
+        Assert.False(world.Windows.IsMainVisible);
+    }
+
+    [Fact]
+    public async Task Closing_login_cancels_an_in_flight_login_without_entering_main()
+    {
+        var auth = new FakeAuthService { LoginGate = new TaskCompletionSource() };
+        var login = new LoginWindowViewModel(auth);
+        var succeeded = 0;
+        login.LoginSucceeded += _ => succeeded++;
+        login.UserName = AuthConstants.BuiltInAdmin;
+        login.Password = AuthConstants.DefaultAdminPassword;
+
+        var pending = login.LoginAsync();
+        login.CancelPendingLogin();
+        auth.LoginGate.TrySetResult();
+        await pending;
+
+        Assert.Equal(0, succeeded);
+        Assert.False(login.IsBusy);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 50; i++)
@@ -321,6 +418,36 @@ public class LoginAndIdleLockTests
         {
             OnShow?.Invoke();
             SawOpen = true;
+        }
+    }
+
+    private sealed class ThreadRecordingVisibleDialogProbe : IVisibleDialogProbe
+    {
+        public bool Called { get; private set; }
+
+        public int ThreadId { get; private set; }
+
+        public bool HasVisibleDialog()
+        {
+            Called = true;
+            ThreadId = Environment.CurrentManagedThreadId;
+            return false;
+        }
+    }
+
+    private sealed class FlakyVisibleDialogProbe : IVisibleDialogProbe
+    {
+        public int Calls { get; private set; }
+
+        public bool HasVisibleDialog()
+        {
+            Calls++;
+            if (Calls == 1)
+            {
+                throw new InvalidOperationException("模拟跨线程读取窗口状态失败。");
+            }
+
+            return false;
         }
     }
 

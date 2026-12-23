@@ -11,7 +11,11 @@ public sealed class WpfShellWindows : IShellWindows
 {
     private readonly IContainerProvider _container;
     private LoginWindow? _login;
+    private LoginWindowViewModel? _loginViewModel;
     private bool _loginAccepted;
+    private bool _hidingMain;
+    private bool _mainCloseHooked;
+    private bool _loginClosed;
 
     public WpfShellWindows(IContainerProvider container)
     {
@@ -22,9 +26,12 @@ public sealed class WpfShellWindows : IShellWindows
 
     public bool IsLoginVisible => _login is { IsVisible: true };
 
+    public event Action? MainWindowClosed;
+
     public void ShowLogin()
     {
         _loginAccepted = false;
+        _loginClosed = false;
         var login = EnsureLogin();
         login.ResetInputs();
         login.Show();
@@ -41,9 +48,25 @@ public sealed class WpfShellWindows : IShellWindows
         _login?.Hide();
     }
 
+    public void CloseLogin()
+    {
+        _loginAccepted = true;
+        if (_login is null)
+        {
+            return;
+        }
+
+        var login = _login;
+        _login = null;
+        _loginViewModel = null;
+        login.Closed -= OnLoginClosed;
+        login.Close();
+    }
+
     public void ShowMain()
     {
         var main = Main ?? throw new InvalidOperationException("主窗口尚未创建。");
+        HookMainClosed(main);
         main.ShowInTaskbar = true;
         main.Visibility = Visibility.Visible;
         main.Show();
@@ -62,14 +85,23 @@ public sealed class WpfShellWindows : IShellWindows
             return;
         }
 
-        main.ShowInTaskbar = false;
-        if (main.IsVisible)
+        HookMainClosed(main);
+        _hidingMain = true;
+        try
         {
-            main.Hide();
+            main.ShowInTaskbar = false;
+            if (main.IsVisible)
+            {
+                main.Hide();
+            }
+            else
+            {
+                main.Visibility = Visibility.Hidden;
+            }
         }
-        else
+        finally
         {
-            main.Visibility = Visibility.Hidden;
+            _hidingMain = false;
         }
     }
 
@@ -87,12 +119,18 @@ public sealed class WpfShellWindows : IShellWindows
         var login = new LoginWindow();
         login.AttachViewModel(viewModel);
         login.Closed += OnLoginClosed;
+        _loginViewModel = viewModel;
         _login = login;
         return login;
     }
 
     private async Task OnLoginSucceededAsync(LoginResult result)
     {
+        if (_loginClosed)
+        {
+            return;
+        }
+
         try
         {
             await _container.Resolve<ISessionCoordinator>().CompleteLoginAsync(result).ConfigureAwait(true);
@@ -105,12 +143,36 @@ public sealed class WpfShellWindows : IShellWindows
 
     private void OnLoginClosed(object? sender, EventArgs e)
     {
+        _loginClosed = true;
+        _loginViewModel?.CancelPendingLogin();
         if (_loginAccepted)
         {
             return;
         }
 
         _container.Resolve<ISessionCoordinator>().CancelLogin();
+    }
+
+    private void HookMainClosed(MainWindow main)
+    {
+        if (_mainCloseHooked)
+        {
+            return;
+        }
+
+        main.Closed += OnMainClosed;
+        _mainCloseHooked = true;
+    }
+
+    private void OnMainClosed(object? sender, EventArgs e)
+    {
+        if (_hidingMain)
+        {
+            return;
+        }
+
+        CloseLogin();
+        MainWindowClosed?.Invoke();
     }
 
     private static MainWindow? Main =>

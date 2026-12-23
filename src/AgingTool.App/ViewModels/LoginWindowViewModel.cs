@@ -14,6 +14,8 @@ public sealed class LoginWindowViewModel : BindableBase
     private string _errorText = "";
     private bool _busy;
     private DateTimeOffset? _lockoutUntil;
+    private CancellationTokenSource? _loginCts;
+    private bool _cancelled;
 
     public LoginWindowViewModel(IAuthService auth, TimeProvider? clock = null)
     {
@@ -74,11 +76,27 @@ public sealed class LoginWindowViewModel : BindableBase
 
     public void Reset()
     {
+        CancelPendingLogin();
+        _cancelled = false;
         UserName = "";
         Password = "";
         ErrorText = "";
         _lockoutUntil = null;
         IsBusy = false;
+    }
+
+    /// <summary>Stops an in-flight login when the login window is closed.</summary>
+    public void CancelPendingLogin()
+    {
+        _cancelled = true;
+        try
+        {
+            _loginCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The login call already finished and disposed the token source.
+        }
     }
 
     /// <summary>Updates the lockout countdown. The login window calls this once a second.</summary>
@@ -119,14 +137,27 @@ public sealed class LoginWindowViewModel : BindableBase
         }
 
         IsBusy = true;
+        var cts = ReplaceLoginCts();
         try
         {
-            var result = await _auth.LoginAsync(UserName.Trim(), Password).ConfigureAwait(true);
+            var result = await _auth.LoginAsync(UserName.Trim(), Password, cts.Token).ConfigureAwait(true);
+            if (_cancelled || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
             ApplyResult(result);
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed while the login call was in flight.
         }
         catch (Exception ex)
         {
-            ErrorText = LoginCopy.LoginFailedPrefix + ex.Message;
+            if (!_cancelled)
+            {
+                ErrorText = LoginCopy.LoginFailedPrefix + ex.Message;
+            }
         }
         finally
         {
@@ -143,19 +174,40 @@ public sealed class LoginWindowViewModel : BindableBase
         }
 
         IsBusy = true;
+        var cts = ReplaceLoginCts();
         try
         {
-            var result = await _auth.LoginWithoutPasswordAsync().ConfigureAwait(true);
+            var result = await _auth.LoginWithoutPasswordAsync(cts.Token).ConfigureAwait(true);
+            if (_cancelled || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
             ApplyResult(result);
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed while the maintenance login was in flight.
         }
         catch (Exception ex)
         {
-            ErrorText = LoginCopy.LoginFailedPrefix + ex.Message;
+            if (!_cancelled)
+            {
+                ErrorText = LoginCopy.LoginFailedPrefix + ex.Message;
+            }
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    private CancellationTokenSource ReplaceLoginCts()
+    {
+        _cancelled = false;
+        _loginCts?.Dispose();
+        _loginCts = new CancellationTokenSource();
+        return _loginCts;
     }
 
     private void ApplyResult(LoginResult result)

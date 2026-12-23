@@ -16,6 +16,8 @@ public sealed class IdleLock
     private readonly TimeProvider _clock;
     private readonly Func<Task> _onLock;
     private readonly Action<Action> _dispatch;
+    private readonly Action<Exception> _onError;
+    private readonly TimeSpan _checkInterval;
     private DateTimeOffset _countFrom;
     private bool _dialogWasOpen;
     private bool _running;
@@ -29,7 +31,9 @@ public sealed class IdleLock
         IVisibleDialogProbe visibleDialogs,
         Func<Task> onLock,
         TimeProvider? clock = null,
-        Action<Action>? dispatch = null)
+        Action<Action>? dispatch = null,
+        Action<Exception>? onError = null,
+        TimeSpan? checkInterval = null)
     {
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
@@ -38,6 +42,13 @@ public sealed class IdleLock
         _onLock = onLock ?? throw new ArgumentNullException(nameof(onLock));
         _clock = clock ?? TimeProvider.System;
         _dispatch = dispatch ?? (action => action());
+        _onError = onError ?? (ex => System.Diagnostics.Trace.TraceError("IdleLock: " + ex));
+        _checkInterval = checkInterval ?? AuthConstants.IdleLockCheckInterval;
+        if (_checkInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(checkInterval), "空闲检查间隔必须为正。");
+        }
+
         _countFrom = _clock.GetUtcNow();
     }
 
@@ -94,7 +105,14 @@ public sealed class IdleLock
 
     public async Task CheckAsync()
     {
-        if (_locking || !ShouldLock())
+        if (_locking)
+        {
+            return;
+        }
+
+        var shouldLock = false;
+        await DispatchAsync(() => shouldLock = ShouldLock()).ConfigureAwait(false);
+        if (!shouldLock)
         {
             return;
         }
@@ -113,6 +131,32 @@ public sealed class IdleLock
         {
             _locking = false;
         }
+    }
+
+    private Task DispatchAsync(Action action)
+    {
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _dispatch(() =>
+            {
+                try
+                {
+                    action();
+                    completed.TrySetResult();
+                }
+                catch (Exception ex)
+                {
+                    completed.TrySetException(ex);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            completed.TrySetException(ex);
+        }
+
+        return completed.Task;
     }
 
     private async Task InvokeLockAsync(TaskCompletionSource completed)
@@ -141,15 +185,31 @@ public sealed class IdleLock
     {
         try
         {
-            using var timer = new PeriodicTimer(AuthConstants.IdleLockCheckInterval);
+            using var timer = new PeriodicTimer(_checkInterval);
             while (_running && await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
-                await CheckAsync().ConfigureAwait(false);
+                try
+                {
+                    await CheckAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // A probe or dispatcher fault must not permanently disable idle locking.
+                    _onError(ex);
+                }
             }
         }
         catch (OperationCanceledException)
         {
             // Stop() cancels the loop.
+        }
+        catch (Exception ex)
+        {
+            _onError(ex);
         }
     }
 }
