@@ -3,7 +3,7 @@ namespace AgingTool.App.Navigation;
 /// <summary>Navigation target names registered with Prism <c>RegisterForNavigation</c>.</summary>
 public static class ViewNames
 {
-    public const string Monitor = "MonitorView";
+    public const string Monitor = "RunMonitorView";
 
     public const string Debug = "DebugView";
 

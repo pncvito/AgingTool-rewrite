@@ -151,7 +151,7 @@ public class SingleInstanceAndShellRegistrationTests
     [Fact]
     public void Shell_registration_type_lists_navigation_views()
     {
-        Assert.Equal("MonitorView", ViewNames.Monitor);
+        Assert.Equal("RunMonitorView", ViewNames.Monitor);
         Assert.Equal("DebugView", ViewNames.Debug);
         Assert.Equal("RecipeView", ViewNames.Recipe);
         Assert.Equal("HistoryView", ViewNames.History);
@@ -164,7 +164,7 @@ public class SingleInstanceAndShellRegistrationTests
 
         var registration = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"))
             + File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppServiceRegistration.cs"));
-        Assert.Contains("RegisterForNavigation<MonitorView, MonitorViewModel>", registration, StringComparison.Ordinal);
+        Assert.Contains("RegisterForNavigation<RunMonitorView, RunMonitorViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<OperationLogView, OperationLogViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<AccountManagementView, AccountManagementViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<BoardPanelView, BoardPanelViewModel>", registration, StringComparison.Ordinal);

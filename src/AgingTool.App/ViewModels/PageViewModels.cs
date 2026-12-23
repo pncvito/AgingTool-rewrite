@@ -1,13 +1,5 @@
 namespace AgingTool.App.ViewModels;
 
-public sealed class MonitorViewModel : PlaceholderPageViewModel
-{
-    public MonitorViewModel()
-        : base("运行监控", "运行监控页将在后续任务实现。")
-    {
-    }
-}
-
 public sealed class DebugViewModel : PlaceholderPageViewModel
 {
     public DebugViewModel()
