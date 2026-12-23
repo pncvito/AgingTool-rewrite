@@ -4,14 +4,26 @@
     <RootNamespace>AgingTool.Modules.Motion</RootNamespace>
     <AssemblyName>AgingTool.Modules.Motion</AssemblyName>
     <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\Shared\Contracts\AgingTool.Shared.Contracts.csproj" />
     <ProjectReference Include="..\..\Shared\Kernel\AgingTool.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\Shared\Infrastructure\AgingTool.Shared.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Prism.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
+    <InternalsVisibleTo Include="AgingTool.Tests.Integration" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\lib\LTSMC.dll" Link="LTSMC.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\lib\LTDMC.dll" Link="LTDMC.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

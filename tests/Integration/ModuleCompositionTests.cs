@@ -31,7 +31,6 @@ public class ModuleCompositionTests
 {
     private static readonly (Type Service, Type Implementation)[] KeyServices =
     [
-        (typeof(IMotionAdapter), typeof(MotionAdapter)),
         (typeof(IAxisTravelStore), typeof(AxisTravelStore)),
         (typeof(IBurnInConfigStore), typeof(BurnInConfigStore)),
         (typeof(IBurnInConfigValidator), typeof(BurnInConfigValidator)),
@@ -103,6 +102,16 @@ public class ModuleCompositionTests
             var second = container.Resolve(service);
             Assert.IsType(implementation, first);
             Assert.Same(first, second);
+        }
+
+        var motion = container.Resolve<IMotionAdapter>();
+        Assert.Same(motion, container.Resolve<IMotionAdapter>());
+        Assert.True(
+            motion is LeadshineMotionAdapter or UnavailableMotionAdapter,
+            motion.GetType().FullName);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.IsType<UnavailableMotionAdapter>(motion);
         }
 
         Assert.Equal(
