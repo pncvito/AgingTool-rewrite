@@ -24,6 +24,8 @@ public enum AlarmCode
     HistoryWriteFailed = 3001,
     RecipeLoadFailed = 4000,
     PrecheckFailed = 5000,
+    /// <summary>账号签名校验失败，或账号文件校验后给出 <c>AccountFileNotice</c>。</summary>
+    AccountIntegrity = 6000,
 }
 
 public sealed record AlarmInfo

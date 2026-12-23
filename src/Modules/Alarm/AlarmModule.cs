@@ -1,4 +1,5 @@
 using AgingTool.Shared.Contracts.Alarm;
+using Prism.Events;
 using Prism.Ioc;
 using Prism.Modularity;
 
@@ -8,7 +9,8 @@ public sealed class AlarmModule : IModule
 {
     public void RegisterTypes(IContainerRegistry containerRegistry)
     {
-        containerRegistry.RegisterSingleton<IAlarmService, AlarmService>();
+        containerRegistry.RegisterSingleton<IAlarmService>(provider =>
+            new AlarmService(provider.Resolve<IEventAggregator>()));
     }
 
     public void OnInitialized(IContainerProvider containerProvider)
