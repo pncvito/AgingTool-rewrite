@@ -4,6 +4,8 @@
              xmlns:mah="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
              xmlns:prism="http://prismlibrary.com/"
              prism:ViewModelLocator.AutoWireViewModel="True"
+             Loaded="OnLoaded"
+             Unloaded="OnUnloaded"
              Background="{DynamicResource Brush.ContentBackground}">
     <UserControl.Resources>
         <Style x:Key="MonitorCardStyle" TargetType="Border">
@@ -174,7 +176,8 @@
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource Brush.TextPrimary}"
                                    Margin="0,0,0,4" />
-                        <TextBox Text="{Binding LineStation, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                        <TextBox x:Name="LineStationBox"
+                                 Text="{Binding LineStation, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                  IsReadOnly="{Binding IsLineStationReadOnly}"
                                  mah:TextBoxHelper.Watermark="线体工站"
                                  LostFocus="OnLineStationLostFocus" />

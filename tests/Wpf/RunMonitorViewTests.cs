@@ -19,6 +19,9 @@ public class RunMonitorViewTests
         Assert.Contains("线体 / 工站", xaml, StringComparison.Ordinal);
         Assert.Contains("试运行 DryRun", xaml, StringComparison.Ordinal);
         Assert.Contains("BasedOn=\"{StaticResource MahApps.Styles.DataGridRow}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Loaded=\"OnLoaded\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Unloaded=\"OnUnloaded\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("LineStationBox", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("暂停", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("急停", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Pause", xaml, StringComparison.OrdinalIgnoreCase);
@@ -41,6 +44,8 @@ public class RunMonitorViewTests
         Assert.Contains("OnNavigatedTo", source, StringComparison.Ordinal);
         Assert.Contains("OnNavigatedFrom", source, StringComparison.Ordinal);
         Assert.Contains("LogLimit = AgingLimits.RunLogUiLimit", source, StringComparison.Ordinal);
+        Assert.Contains("BeginInvoke", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("dispatcher.Invoke(action)", source, StringComparison.Ordinal);
         Assert.DoesNotContain("new AsyncDelegateCommand", source, StringComparison.Ordinal);
         Assert.DoesNotContain("PauseAsync", source, StringComparison.Ordinal);
         Assert.DoesNotContain("AbortAsync", source, StringComparison.Ordinal);
@@ -64,6 +69,17 @@ public class RunMonitorViewTests
         var services = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppServiceRegistration.cs"));
         Assert.Contains("IBurnInConfigDirtyState", services, StringComparison.Ordinal);
         Assert.Contains("ICoordinateRefreshTimer", services, StringComparison.Ordinal);
+
+        var navigator = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Navigation", "PrismRegionNavigator.cs"));
+        Assert.Contains("OnNavigatedFrom", navigator, StringComparison.Ordinal);
+        Assert.Contains("Dispose()", navigator, StringComparison.Ordinal);
+        Assert.Contains("DataContext", navigator, StringComparison.Ordinal);
+        Assert.Contains("RemoveAll()", navigator, StringComparison.Ordinal);
+
+        var viewCode = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Views", "RunMonitorView.xaml.cs"));
+        Assert.Contains("UpdateSource()", viewCode, StringComparison.Ordinal);
+        Assert.Contains("OnViewUnloaded", viewCode, StringComparison.Ordinal);
+        Assert.Contains("OnViewLoaded", viewCode, StringComparison.Ordinal);
     }
 
     private static string RepoRoot()

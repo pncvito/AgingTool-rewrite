@@ -117,6 +117,29 @@ public class RunMonitorViewModelTests
         Assert.False(harness.ViewModel.IsCoordinatePolling);
     }
 
+    [Fact]
+    public void View_unload_pauses_polling_and_load_resumes_only_while_active()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.Motion.Connect();
+        harness.ViewModel.OnNavigatedTo(null!);
+        Assert.True(harness.Timer.IsRunning);
+
+        harness.ViewModel.OnViewUnloaded();
+        Assert.False(harness.Timer.IsRunning);
+        Assert.False(harness.ViewModel.IsCoordinatePolling);
+        Assert.True(harness.ViewModel.IsActive);
+
+        harness.ViewModel.OnViewLoaded();
+        Assert.True(harness.Timer.IsRunning);
+        Assert.True(harness.ViewModel.IsCoordinatePolling);
+
+        harness.ViewModel.OnNavigatedFrom(null!);
+        harness.ViewModel.OnViewLoaded();
+        Assert.False(harness.Timer.IsRunning);
+        Assert.False(harness.ViewModel.IsActive);
+    }
+
     [Theory]
     [InlineData(UserRole.Operator, AgingEngineState.Idle, true)]
     [InlineData(UserRole.Engineer, AgingEngineState.Idle, false)]
@@ -150,6 +173,10 @@ public class RunMonitorViewModelTests
         await harness.ViewModel.SaveLineStationAsync();
         Assert.Equal("L2-S3", harness.Reports.LineStation);
         Assert.Equal("L2-S3", harness.ViewModel.LineStation);
+
+        harness.ViewModel.LineStation = "  L2-S3  ";
+        await harness.ViewModel.SaveLineStationAsync();
+        Assert.Equal(["L2-S3"], harness.Reports.SavedValues);
 
         harness.Reports.SaveResult = AgingTool.Shared.Contracts.OperationResult.Fail("磁盘写入失败。");
         harness.ViewModel.LineStation = "L9";
@@ -312,6 +339,7 @@ public class RunMonitorViewModelTests
             var dirty = new BurnInConfigDirtyState();
             var dialogs = new RecordingDialogs();
             var timer = new ManualCoordinateRefreshTimer();
+            SynchronizationContext.SetSynchronizationContext(new ImmediateSynchronizationContext());
             var events = new EventAggregator();
             var auth = new FakeAuthService();
             auth.SignIn(role.ToString().ToLowerInvariant(), role);

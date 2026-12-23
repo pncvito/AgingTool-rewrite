@@ -315,6 +315,28 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
 
     public void OnNavigatedFrom(NavigationContext navigationContext) => StopCoordinatePolling();
 
+    /// <summary>Resume coordinate polling after the view reloads if the page is still active.</summary>
+    public void OnViewLoaded()
+    {
+        if (_disposed || !IsActive)
+        {
+            return;
+        }
+
+        StartCoordinatePolling();
+    }
+
+    /// <summary>Stop coordinate polling when the view leaves the visual tree, including window close.</summary>
+    public void OnViewUnloaded()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        PauseCoordinatePolling();
+    }
+
     /// <summary>
     /// Prism 8 has no AsyncDelegateCommand. Exceptions stay inside this method (ARCH §1.2).
     /// </summary>
@@ -460,6 +482,11 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
         }
 
         var value = LineStation ?? "";
+        if (string.Equals(value.Trim(), _savedLineStation.Trim(), StringComparison.Ordinal))
+        {
+            return;
+        }
+
         try
         {
             var saved = await _reports.SaveLineStationAsync(value).ConfigureAwait(true);
@@ -811,12 +838,17 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
         _coordinateTimer.Start();
     }
 
-    private void StopCoordinatePolling()
+    private void PauseCoordinatePolling()
     {
         _coordinateTimer.Stop();
         IsCoordinatePolling = false;
-        IsActive = false;
         RaisePropertyChanged(nameof(IsCoordinatePolling));
+    }
+
+    private void StopCoordinatePolling()
+    {
+        PauseCoordinatePolling();
+        IsActive = false;
         RaisePropertyChanged(nameof(IsActive));
     }
 
@@ -923,6 +955,13 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
             return;
         }
 
-        dispatcher.Invoke(action);
+        try
+        {
+            dispatcher.BeginInvoke(action);
+        }
+        catch (Exception)
+        {
+            // Dispatcher may already be shutting down.
+        }
     }
 }
