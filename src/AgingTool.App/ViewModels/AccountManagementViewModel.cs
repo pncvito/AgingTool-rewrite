@@ -11,7 +11,7 @@ namespace AgingTool.App.ViewModels;
 /// 账号管理页。所有登录用户可改自己的密码；管理员可查看列表并添加、删除、重置他人密码
 /// （SPEC FR-08、§5.8、AC-08.1）。
 /// </summary>
-public sealed class AccountManagementViewModel : BindableBase, INavigationAware
+public sealed class AccountManagementViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const string PasswordMismatchMessage = "两次输入的新密码不一致。";
 
@@ -34,7 +34,10 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
     private readonly IAuthService _auth;
     private readonly IDialogs _dialogs;
     private readonly IToastService _toasts;
+    private readonly Action<Action> _dispatch;
     private readonly Action _currentChangedHandler;
+    private bool _listening;
+    private bool _disposed;
     private string _currentPassword = "";
     private string _newPassword = "";
     private string _confirmNewPassword = "";
@@ -49,10 +52,20 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
     private bool _busy;
 
     public AccountManagementViewModel(IAuthService auth, IDialogs dialogs, IToastService toasts)
+        : this(auth, dialogs, toasts, dispatch: null)
+    {
+    }
+
+    internal AccountManagementViewModel(
+        IAuthService auth,
+        IDialogs dialogs,
+        IToastService toasts,
+        Action<Action>? dispatch)
     {
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _toasts = toasts ?? throw new ArgumentNullException(nameof(toasts));
+        _dispatch = dispatch ?? (action => action());
 
         RoleOptions =
         [
@@ -68,8 +81,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
         ResetPasswordCommand = new DelegateCommand(ExecuteResetPassword, CanManageSelected);
         RefreshCommand = new DelegateCommand(RefreshAccounts, CanManage);
 
-        _currentChangedHandler = RefreshFromAuth;
-        _auth.CurrentChanged += _currentChangedHandler;
+        _currentChangedHandler = OnCurrentChanged;
         RefreshFromAuth();
     }
 
@@ -173,8 +185,11 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
 
     public void OnNavigatedTo(NavigationContext navigationContext)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        StartListening();
         IsActive = true;
         RaisePropertyChanged(nameof(IsActive));
+        ClearSensitiveInputs();
         RefreshFromAuth();
     }
 
@@ -182,8 +197,21 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {
+        StopListening();
         IsActive = false;
         RaisePropertyChanged(nameof(IsActive));
+        ClearSensitiveInputs();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        StopListening();
+        _disposed = true;
     }
 
     /// <summary>Prism 8 has no AsyncDelegateCommand. Exceptions stay inside this method (ARCH §1.2).</summary>
@@ -463,6 +491,30 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
 
     private void ExecuteResetPassword() => _ = ResetPasswordAsync();
 
+    private void OnCurrentChanged() => _dispatch(RefreshFromAuth);
+
+    private void StartListening()
+    {
+        if (_listening)
+        {
+            return;
+        }
+
+        _auth.CurrentChanged += _currentChangedHandler;
+        _listening = true;
+    }
+
+    private void StopListening()
+    {
+        if (!_listening)
+        {
+            return;
+        }
+
+        _auth.CurrentChanged -= _currentChangedHandler;
+        _listening = false;
+    }
+
     private void RefreshFromAuth()
     {
         CanManageAccounts = _auth.Current?.Role == UserRole.Admin
@@ -533,6 +585,30 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware
         NewPassword = "";
         ConfirmNewPassword = "";
         PasswordErrorText = "";
+    }
+
+    private void ClearSensitiveInputs()
+    {
+        ClearOwnPasswordInputs();
+        NewUserPassword = "";
+        ResetPassword = "";
+    }
+
+    /// <summary>
+    /// AuthService raises <see cref="IAuthService.CurrentChanged"/> after
+    /// <c>ConfigureAwait(false)</c>, so bound collections must be updated on the UI thread.
+    /// </summary>
+    internal static void DispatchToUi(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.Invoke(action);
     }
 
     private void ShowPasswordError(string message)

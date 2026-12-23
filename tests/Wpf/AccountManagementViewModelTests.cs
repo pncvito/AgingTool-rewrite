@@ -234,6 +234,89 @@ public class AccountManagementViewModelTests
         Assert.False((await harness.Auth.LoginAsync("op", "old-pass")).Success);
     }
 
+    [Fact]
+    public void CurrentChanged_from_a_background_thread_marshals_through_the_dispatcher()
+    {
+        var uiThreadId = Environment.CurrentManagedThreadId;
+        var marshalCalls = 0;
+        var marshaledFromBackground = false;
+        Exception? backgroundError = null;
+        var auth = new FakeAuthService();
+        auth.SignIn("admin", UserRole.Admin);
+        var vm = new AccountManagementViewModel(
+            auth,
+            new RecordingDialogs(),
+            new ToastService(),
+            action =>
+            {
+                Interlocked.Increment(ref marshalCalls);
+                if (Environment.CurrentManagedThreadId != uiThreadId)
+                {
+                    marshaledFromBackground = true;
+                }
+
+                action();
+            });
+        vm.OnNavigatedTo(Navigate());
+
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                auth.AddUser("op", "op-pass", UserRole.Operator);
+                auth.SignIn("op", UserRole.Operator);
+            }
+            catch (Exception ex)
+            {
+                backgroundError = ex;
+            }
+        });
+        worker.Start();
+        worker.Join();
+
+        Assert.Null(backgroundError);
+        Assert.True(marshalCalls > 0);
+        Assert.True(marshaledFromBackground);
+        Assert.False(vm.CanManageAccounts);
+        Assert.Empty(vm.Accounts);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public void Navigating_away_unsubscribes_CurrentChanged_so_later_events_are_ignored()
+    {
+        var harness = Harness.Create(UserRole.Admin, "admin");
+        harness.ViewModel.OnNavigatedTo(Navigate());
+        Assert.True(harness.ViewModel.CanManageAccounts);
+        Assert.NotEmpty(harness.ViewModel.Accounts);
+
+        harness.ViewModel.OnNavigatedFrom(Navigate());
+        harness.Auth.AddUser("op", "op-pass", UserRole.Operator);
+        harness.Auth.SignIn("op", UserRole.Operator);
+
+        Assert.True(harness.ViewModel.CanManageAccounts);
+        Assert.NotEmpty(harness.ViewModel.Accounts);
+        Assert.False(harness.ViewModel.IsActive);
+
+        harness.ViewModel.OnNavigatedTo(Navigate());
+        Assert.False(harness.ViewModel.CanManageAccounts);
+        Assert.Empty(harness.ViewModel.Accounts);
+        harness.ViewModel.Dispose();
+    }
+
+    [Fact]
+    public void Dispose_unsubscribes_CurrentChanged()
+    {
+        var harness = Harness.Create(UserRole.Admin, "admin");
+        harness.ViewModel.OnNavigatedTo(Navigate());
+        harness.ViewModel.Dispose();
+
+        harness.Auth.SignIn("op", UserRole.Operator);
+
+        Assert.True(harness.ViewModel.CanManageAccounts);
+        Assert.NotEmpty(harness.ViewModel.Accounts);
+    }
+
     private static NavigationContext Navigate() =>
         new(null!, new Uri(ViewNames.Accounts, UriKind.Relative));
 

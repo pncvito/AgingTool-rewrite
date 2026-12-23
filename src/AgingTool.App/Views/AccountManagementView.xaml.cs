@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using AgingTool.App.ViewModels;
@@ -7,83 +6,47 @@ namespace AgingTool.App.Views;
 
 public partial class AccountManagementView : UserControl
 {
-    private AccountManagementViewModel? _viewModel;
+    private readonly AccountPasswordInputBinder _binder;
     private bool _syncingPassword;
 
     public AccountManagementView()
     {
         InitializeComponent();
+        _binder = new AccountPasswordInputBinder(SyncPasswordBoxes);
         DataContextChanged += OnDataContextChanged;
-        Unloaded += (_, _) => DetachViewModel();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
-    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        DetachViewModel();
-        _viewModel = e.NewValue as AccountManagementViewModel;
-        if (_viewModel is not null)
-        {
-            _viewModel.PropertyChanged += OnViewModelPropertyChanged;
-        }
-
+        AttachFromDataContext();
+        ClearPasswordBoxes();
         SyncPasswordBoxes();
     }
 
-    private void DetachViewModel()
-    {
-        if (_viewModel is null)
-        {
-            return;
-        }
+    private void OnUnloaded(object sender, RoutedEventArgs e) => _binder.Detach();
 
-        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
-        _viewModel = null;
-    }
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        AttachFromDataContext();
+
+    private void AttachFromDataContext() =>
+        _binder.Attach(DataContext as AccountManagementViewModel);
 
     private void OnCurrentPasswordChanged(object sender, RoutedEventArgs e) =>
-        PushPassword(CurrentPasswordInput, value =>
-        {
-            if (_viewModel is not null)
-            {
-                _viewModel.CurrentPassword = value;
-            }
-        });
+        PushPassword(CurrentPasswordInput, _binder.PushCurrentPassword);
 
     private void OnNewPasswordChanged(object sender, RoutedEventArgs e) =>
-        PushPassword(NewPasswordInput, value =>
-        {
-            if (_viewModel is not null)
-            {
-                _viewModel.NewPassword = value;
-            }
-        });
+        PushPassword(NewPasswordInput, _binder.PushNewPassword);
 
     private void OnConfirmNewPasswordChanged(object sender, RoutedEventArgs e) =>
-        PushPassword(ConfirmNewPasswordInput, value =>
-        {
-            if (_viewModel is not null)
-            {
-                _viewModel.ConfirmNewPassword = value;
-            }
-        });
+        PushPassword(ConfirmNewPasswordInput, _binder.PushConfirmNewPassword);
 
     private void OnNewUserPasswordChanged(object sender, RoutedEventArgs e) =>
-        PushPassword(NewUserPasswordInput, value =>
-        {
-            if (_viewModel is not null)
-            {
-                _viewModel.NewUserPassword = value;
-            }
-        });
+        PushPassword(NewUserPasswordInput, _binder.PushNewUserPassword);
 
     private void OnResetPasswordChanged(object sender, RoutedEventArgs e) =>
-        PushPassword(ResetPasswordInput, value =>
-        {
-            if (_viewModel is not null)
-            {
-                _viewModel.ResetPassword = value;
-            }
-        });
+        PushPassword(ResetPasswordInput, _binder.PushResetPassword);
 
     private void PushPassword(PasswordBox box, Action<string> assign)
     {
@@ -95,22 +58,10 @@ public partial class AccountManagementView : UserControl
         assign(box.Password);
     }
 
-    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(AccountManagementViewModel.CurrentPassword)
-            or nameof(AccountManagementViewModel.NewPassword)
-            or nameof(AccountManagementViewModel.ConfirmNewPassword)
-            or nameof(AccountManagementViewModel.NewUserPassword)
-            or nameof(AccountManagementViewModel.ResetPassword)
-            or null)
-        {
-            SyncPasswordBoxes();
-        }
-    }
-
     private void SyncPasswordBoxes()
     {
-        if (_viewModel is null)
+        var viewModel = _binder.ViewModel;
+        if (viewModel is null)
         {
             return;
         }
@@ -118,11 +69,28 @@ public partial class AccountManagementView : UserControl
         _syncingPassword = true;
         try
         {
-            SetPassword(CurrentPasswordInput, _viewModel.CurrentPassword);
-            SetPassword(NewPasswordInput, _viewModel.NewPassword);
-            SetPassword(ConfirmNewPasswordInput, _viewModel.ConfirmNewPassword);
-            SetPassword(NewUserPasswordInput, _viewModel.NewUserPassword);
-            SetPassword(ResetPasswordInput, _viewModel.ResetPassword);
+            SetPassword(CurrentPasswordInput, viewModel.CurrentPassword);
+            SetPassword(NewPasswordInput, viewModel.NewPassword);
+            SetPassword(ConfirmNewPasswordInput, viewModel.ConfirmNewPassword);
+            SetPassword(NewUserPasswordInput, viewModel.NewUserPassword);
+            SetPassword(ResetPasswordInput, viewModel.ResetPassword);
+        }
+        finally
+        {
+            _syncingPassword = false;
+        }
+    }
+
+    private void ClearPasswordBoxes()
+    {
+        _syncingPassword = true;
+        try
+        {
+            SetPassword(CurrentPasswordInput, "");
+            SetPassword(NewPasswordInput, "");
+            SetPassword(ConfirmNewPasswordInput, "");
+            SetPassword(NewUserPasswordInput, "");
+            SetPassword(ResetPasswordInput, "");
         }
         finally
         {

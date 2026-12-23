@@ -1,5 +1,10 @@
 using System.IO;
 using AgingTool.App.Navigation;
+using AgingTool.App.Services;
+using AgingTool.App.ViewModels;
+using AgingTool.App.Views;
+using AgingTool.Shared.Contracts.Auth;
+using AgingTool.Tests.Wpf.Fakes;
 
 namespace AgingTool.Tests.Wpf;
 
@@ -53,11 +58,76 @@ public class AccountManagementViewTests
             "RegisterForNavigation<AccountManagementView, AccountManagementViewModel>(ViewNames.Accounts)",
             registration,
             StringComparison.Ordinal);
+        Assert.Contains("AccountManagementViewModel.DispatchToUi", registration, StringComparison.Ordinal);
         Assert.DoesNotContain("AccountsViewModel", registration, StringComparison.Ordinal);
 
         var catalog = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Navigation", "NavigationCatalog.cs"));
         Assert.Contains("ViewNames.Accounts", catalog, StringComparison.Ordinal);
         Assert.Contains("账号管理", catalog, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void View_reattaches_password_sync_on_loaded_after_unload()
+    {
+        var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Views", "AccountManagementView.xaml.cs"));
+        Assert.Contains("Loaded += OnLoaded", source, StringComparison.Ordinal);
+        Assert.Contains("Unloaded += OnUnloaded", source, StringComparison.Ordinal);
+        Assert.Contains("AttachFromDataContext()", source, StringComparison.Ordinal);
+        Assert.Contains("_binder.Detach()", source, StringComparison.Ordinal);
+        Assert.Contains("ClearPasswordBoxes()", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Password_binder_detach_then_reattach_restores_password_input()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("op", UserRole.Operator);
+        var vm = new AccountManagementViewModel(auth, new RecordingDialogs(), new ToastService());
+        var syncs = 0;
+        var binder = new AccountPasswordInputBinder(() => syncs++);
+
+        binder.Attach(vm);
+        Assert.True(binder.IsAttached);
+        binder.PushCurrentPassword("first-visit");
+        binder.PushNewUserPassword("add-secret");
+        binder.PushResetPassword("reset-secret");
+        Assert.Equal("first-visit", vm.CurrentPassword);
+        Assert.Equal("add-secret", vm.NewUserPassword);
+        Assert.Equal("reset-secret", vm.ResetPassword);
+
+        binder.Detach();
+        Assert.False(binder.IsAttached);
+        binder.PushCurrentPassword("lost-after-unload");
+        binder.PushNewUserPassword("lost-add");
+        binder.PushResetPassword("lost-reset");
+        Assert.Equal("first-visit", vm.CurrentPassword);
+        Assert.Equal("add-secret", vm.NewUserPassword);
+        Assert.Equal("reset-secret", vm.ResetPassword);
+
+        var syncsAfterDetach = syncs;
+        vm.CurrentPassword = "";
+        vm.NewUserPassword = "";
+        vm.ResetPassword = "";
+        Assert.Equal(syncsAfterDetach, syncs);
+
+        binder.Attach(vm);
+        Assert.True(binder.IsAttached);
+        var attachCount = binder.AttachCount;
+        binder.Attach(vm);
+        Assert.Equal(attachCount, binder.AttachCount);
+
+        binder.PushCurrentPassword("second-visit");
+        binder.PushNewPassword("next");
+        binder.PushConfirmNewPassword("next");
+        binder.PushNewUserPassword("add-again");
+        binder.PushResetPassword("reset-again");
+        Assert.Equal("second-visit", vm.CurrentPassword);
+        Assert.Equal("next", vm.NewPassword);
+        Assert.Equal("next", vm.ConfirmNewPassword);
+        Assert.Equal("add-again", vm.NewUserPassword);
+        Assert.Equal("reset-again", vm.ResetPassword);
+        Assert.True(syncs > syncsAfterDetach);
+        vm.Dispose();
     }
 
     private static string RepoRoot()
