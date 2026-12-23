@@ -13,7 +13,8 @@ namespace AgingTool.Modules.History;
 
 /// <summary>
 /// 启动时清理过期精度明细并补记中断运行，然后订阅老化进度与结束事件。
-/// 写入经队列串行化。报表服务在 <see cref="StartAsync"/> 时再解析，因为 History 模块初始化早于 Report 模块登记。
+/// 进度快照按运行合并为最新一条，并按 <see cref="AgingLimits.HistorySnapshotInterval"/> 节流落盘。
+/// 结束事件排在该运行待写快照之后立即处理。报表服务在 <see cref="StartAsync"/> 时再解析，因为 History 模块初始化早于 Report 模块登记。
 /// </summary>
 public sealed class HistoryRecorder : IBackgroundService
 {
@@ -25,15 +26,19 @@ public sealed class HistoryRecorder : IBackgroundService
     private readonly string _programDirectory;
     private readonly object _gate = new();
     private readonly List<SubscriptionToken> _tokens = [];
-    private readonly Dictionary<string, AgingSessionRecord> _openRuns = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AgingSessionRecord> _runCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AgingRunData> _pendingProgress = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _lastProgressFlush = new(StringComparer.Ordinal);
+    private readonly Queue<AgingSessionRecord> _finished = new();
 
     private IBurnInReportService? _reports;
     private Action<AgingRunUpdatedEvent>? _onRunUpdated;
     private Action<AgingSessionFinishedEvent>? _onSessionFinished;
-    private Channel<RecorderWork>? _channel;
+    private Channel<bool>? _wake;
     private Task? _consumer;
     private CancellationTokenSource? _consumerCts;
     private bool _started;
+    private bool _stopping;
 
     public HistoryRecorder(IHistoryService history)
         : this(history, events: null, container: null, reports: null, logger: null, time: null, programDirectory: null)
@@ -92,19 +97,19 @@ public sealed class HistoryRecorder : IBackgroundService
                 return;
             }
 
+            _started = true;
+            _stopping = false;
             if (_events is not null)
             {
                 StartConsumer();
                 Subscribe();
             }
-
-            _started = true;
         }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        Channel<RecorderWork>? channel;
+        Channel<bool>? wake;
         Task? consumer;
         CancellationTokenSource? consumerCts;
         lock (_gate)
@@ -115,17 +120,18 @@ public sealed class HistoryRecorder : IBackgroundService
             }
 
             Unsubscribe();
-            channel = _channel;
+            _stopping = true;
+            wake = _wake;
             consumer = _consumer;
             consumerCts = _consumerCts;
-            _channel = null;
+            _wake = null;
             _consumer = null;
             _consumerCts = null;
             _started = false;
-            _openRuns.Clear();
         }
 
-        channel?.Writer.TryComplete();
+        wake?.Writer.TryWrite(true);
+        wake?.Writer.TryComplete();
         if (consumer is not null)
         {
             try
@@ -140,6 +146,14 @@ public sealed class HistoryRecorder : IBackgroundService
         }
 
         consumerCts?.Dispose();
+        lock (_gate)
+        {
+            _pendingProgress.Clear();
+            _finished.Clear();
+            _runCache.Clear();
+            _lastProgressFlush.Clear();
+            _stopping = false;
+        }
     }
 
     private void ResolveReports()
@@ -174,14 +188,15 @@ public sealed class HistoryRecorder : IBackgroundService
 
     private void StartConsumer()
     {
-        _channel = Channel.CreateUnbounded<RecorderWork>(new UnboundedChannelOptions
+        _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         {
             SingleReader = true,
             SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropWrite,
             AllowSynchronousContinuations = false,
         });
         _consumerCts = new CancellationTokenSource();
-        var reader = _channel.Reader;
+        var reader = _wake.Reader;
         var token = _consumerCts.Token;
         _consumer = Task.Run(() => ConsumeAsync(reader, token), CancellationToken.None);
     }
@@ -241,7 +256,17 @@ public sealed class HistoryRecorder : IBackgroundService
                 return;
             }
 
-            Enqueue(new ProgressWork(payload.Run.Copy()));
+            lock (_gate)
+            {
+                if (!_started || _stopping)
+                {
+                    return;
+                }
+
+                _pendingProgress[payload.Run.RunId] = payload.Run.Copy();
+            }
+
+            Wake();
         }
         catch (Exception ex)
         {
@@ -258,7 +283,17 @@ public sealed class HistoryRecorder : IBackgroundService
                 return;
             }
 
-            Enqueue(new FinishedWork(CopySession(payload.Session)));
+            lock (_gate)
+            {
+                if (!_started || _stopping)
+                {
+                    return;
+                }
+
+                _finished.Enqueue(CopySession(payload.Session));
+            }
+
+            Wake();
         }
         catch (Exception ex)
         {
@@ -266,37 +301,56 @@ public sealed class HistoryRecorder : IBackgroundService
         }
     }
 
-    private void Enqueue(RecorderWork work)
+    private void Wake()
     {
-        Channel<RecorderWork>? channel;
+        Channel<bool>? wake;
         lock (_gate)
         {
-            channel = _channel;
+            wake = _wake;
         }
 
-        if (channel is null || !channel.Writer.TryWrite(work))
-        {
-            _log.Warning("历史记录器已停止，丢弃一条待写记录。");
-        }
+        wake?.Writer.TryWrite(true);
     }
 
-    private async Task ConsumeAsync(ChannelReader<RecorderWork> reader, CancellationToken cancellationToken)
+    private async Task ConsumeAsync(ChannelReader<bool> reader, CancellationToken cancellationToken)
     {
         try
         {
-            await foreach (var work in reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            while (true)
             {
+                await DrainAsync(flushAll: false, cancellationToken).ConfigureAwait(false);
+
+                bool stopping;
+                lock (_gate)
+                {
+                    stopping = _stopping;
+                }
+
+                if (stopping)
+                {
+                    await DrainAsync(flushAll: true, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                var delay = NextFlushDelay();
+                if (delay <= TimeSpan.Zero)
+                {
+                    continue;
+                }
+
+                using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var wake = WaitForWakeAsync(reader, waitCts.Token);
+                var timer = delay == Timeout.InfiniteTimeSpan
+                    ? Task.Delay(Timeout.InfiniteTimeSpan, waitCts.Token)
+                    : Task.Delay(delay, waitCts.Token);
+                await Task.WhenAny(wake, timer).ConfigureAwait(false);
+                waitCts.Cancel();
                 try
                 {
-                    await ProcessAsync(work, cancellationToken).ConfigureAwait(false);
+                    await Task.WhenAll(wake, timer).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException)
                 {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    _log.Error(ex, "历史记录器写入失败。");
                 }
             }
         }
@@ -305,44 +359,189 @@ public sealed class HistoryRecorder : IBackgroundService
         }
     }
 
-    private async Task ProcessAsync(RecorderWork work, CancellationToken cancellationToken)
+    private static async Task WaitForWakeAsync(ChannelReader<bool> reader, CancellationToken cancellationToken)
     {
-        switch (work)
+        while (await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            case ProgressWork progress:
-                await PersistProgressAsync(progress.Run, cancellationToken).ConfigureAwait(false);
-                break;
-            case FinishedWork finished:
-                await PersistFinishedAsync(finished.Session, cancellationToken).ConfigureAwait(false);
-                break;
+            while (reader.TryRead(out _))
+            {
+            }
+
+            return;
+        }
+    }
+
+    private async Task DrainAsync(bool flushAll, CancellationToken cancellationToken)
+    {
+        while (TryDequeueFinished(out var finished))
+        {
+            try
+            {
+                if (TryTakePending(finished.Id, out var pending))
+                {
+                    await PersistProgressAsync(pending, cancellationToken).ConfigureAwait(false);
+                }
+
+                await PersistFinishedAsync(finished, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.Error(ex, "历史记录器写入失败。");
+            }
+        }
+
+        foreach (var run in TakeDueProgress(flushAll))
+        {
+            try
+            {
+                await PersistProgressAsync(run, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.Error(ex, "历史记录器写入失败。");
+            }
+        }
+    }
+
+    private bool TryDequeueFinished(out AgingSessionRecord session)
+    {
+        lock (_gate)
+        {
+            if (_finished.Count == 0)
+            {
+                session = null!;
+                return false;
+            }
+
+            session = _finished.Dequeue();
+            return true;
+        }
+    }
+
+    private bool TryTakePending(string runId, out AgingRunData run)
+    {
+        lock (_gate)
+        {
+            if (_pendingProgress.Remove(runId, out var pending))
+            {
+                run = pending;
+                return true;
+            }
+        }
+
+        run = null!;
+        return false;
+    }
+
+    private List<AgingRunData> TakeDueProgress(bool flushAll)
+    {
+        var due = new List<AgingRunData>();
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            foreach (var pair in _pendingProgress.ToArray())
+            {
+                if (!flushAll && !IsProgressDue(pair.Key, now))
+                {
+                    continue;
+                }
+
+                due.Add(pair.Value);
+                _pendingProgress.Remove(pair.Key);
+            }
+        }
+
+        return due;
+    }
+
+    private bool IsProgressDue(string runId, DateTimeOffset now)
+    {
+        if (!_lastProgressFlush.TryGetValue(runId, out var last))
+        {
+            return true;
+        }
+
+        return now - last >= AgingLimits.HistorySnapshotInterval;
+    }
+
+    private TimeSpan NextFlushDelay()
+    {
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            if (_finished.Count > 0)
+            {
+                return TimeSpan.Zero;
+            }
+
+            if (_pendingProgress.Count == 0)
+            {
+                return Timeout.InfiniteTimeSpan;
+            }
+
+            TimeSpan? soonest = null;
+            foreach (var runId in _pendingProgress.Keys)
+            {
+                if (IsProgressDue(runId, now))
+                {
+                    return TimeSpan.Zero;
+                }
+
+                var remain = AgingLimits.HistorySnapshotInterval - (now - _lastProgressFlush[runId]);
+                if (soonest is null || remain < soonest)
+                {
+                    soonest = remain;
+                }
+            }
+
+            return soonest ?? Timeout.InfiniteTimeSpan;
         }
     }
 
     private async Task PersistProgressAsync(AgingRunData run, CancellationToken cancellationToken)
     {
         var runId = run.RunId!;
-        if (_openRuns.TryGetValue(runId, out var cached) && cached.EndTime is not null)
+        if (_runCache.TryGetValue(runId, out var cached) && cached.EndTime is not null)
         {
             return;
         }
 
-        var existing = FindStored(runId);
-        if (existing?.EndTime is not null)
+        AgingSessionRecord session;
+        if (_runCache.TryGetValue(runId, out var open))
         {
-            _openRuns[runId] = existing;
-            return;
+            session = CopySession(open);
+        }
+        else
+        {
+            var existing = FindStored(runId);
+            if (existing?.EndTime is not null)
+            {
+                _runCache[runId] = existing;
+                return;
+            }
+
+            session = existing ?? NewOpenSession(runId);
         }
 
-        var session = existing ?? (_openRuns.TryGetValue(runId, out var open) ? CopySession(open) : NewOpenSession(runId));
         ApplyProgress(session, run);
         await _history.RecordSessionAsync(session, cancellationToken).ConfigureAwait(false);
-        _openRuns[runId] = CopySession(session);
+        _runCache[runId] = CopySession(session);
+        _lastProgressFlush[runId] = _time.GetUtcNow();
     }
 
     private async Task PersistFinishedAsync(AgingSessionRecord session, CancellationToken cancellationToken)
     {
         await _history.RecordSessionAsync(session, cancellationToken).ConfigureAwait(false);
-        _openRuns[session.Id] = CopySession(session);
+        _runCache[session.Id] = CopySession(session);
+        _pendingProgress.Remove(session.Id);
 
         if (session.EndTime is not { } end)
         {
@@ -479,10 +678,4 @@ public sealed class HistoryRecorder : IBackgroundService
             ? null
             : new Dictionary<string, System.Text.Json.JsonElement>(session.ExtensionData),
     };
-
-    private abstract record RecorderWork;
-
-    private sealed record ProgressWork(AgingRunData Run) : RecorderWork;
-
-    private sealed record FinishedWork(AgingSessionRecord Session) : RecorderWork;
 }

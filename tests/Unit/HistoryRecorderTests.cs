@@ -112,6 +112,81 @@ public class HistoryRecorderTests
         Assert.NotNull(stored.EndTime);
     }
 
+    [Fact]
+    public async Task Burst_of_progress_events_is_coalesced_and_finish_still_writes_the_final_state()
+    {
+        await using var world = RecorderWorld.Create();
+        await world.Recorder.StartAsync(CancellationToken.None);
+
+        const int burst = 120;
+        for (var cycle = 1; cycle <= burst; cycle++)
+        {
+            world.PublishProgress("burst-run", cycle);
+        }
+
+        world.PublishFinished(Finished("burst-run", Noon.AddMinutes(-10), Noon, cycles: burst));
+        await world.Recorder.StopAsync(CancellationToken.None);
+
+        Assert.True(
+            world.History.RecordCount < burst,
+            $"进度写入应被合并，实际 RecordSessionAsync 次数为 {world.History.RecordCount}。");
+        Assert.True(world.History.RecordCount <= 4, $"合并后写入次数应保持很小，实际为 {world.History.RecordCount}。");
+        Assert.True(
+            world.History.QueryCount < burst,
+            $"FindStored 不应在每次进度写入时全表扫描，实际 Query 次数为 {world.History.QueryCount}。");
+
+        var stored = Assert.Single(world.History.Query(new HistoryQuery()), row => row.Id == "burst-run");
+        Assert.Equal(burst, stored.CompletedCycles);
+        Assert.Equal(StoredFinalState.Completed, stored.FinalState);
+        Assert.Equal(Noon, stored.EndTime);
+        Assert.True(File.Exists(world.ReportPath(new DateOnly(2026, 12, 15))));
+        Assert.Contains(world.Reports, item => item.Success && item.Day == new DateOnly(2026, 12, 15));
+    }
+
+    [Fact]
+    public async Task Cross_midnight_finish_generates_the_end_day_report()
+    {
+        var start = new DateTimeOffset(2026, 12, 15, 23, 30, 0, TimeSpan.Zero);
+        var end = new DateTimeOffset(2026, 12, 16, 0, 30, 0, TimeSpan.Zero);
+        await using var world = RecorderWorld.Create(now: end);
+        await world.Recorder.StartAsync(CancellationToken.None);
+
+        world.PublishFinished(Finished("cross-midnight", start, end, cycles: 6));
+        await world.Recorder.StopAsync(CancellationToken.None);
+
+        var stored = Assert.Single(world.History.Query(new HistoryQuery()), row => row.Id == "cross-midnight");
+        Assert.Equal(end, stored.EndTime);
+        Assert.True(File.Exists(world.DayPath(new DateOnly(2026, 12, 15))));
+        Assert.True(File.Exists(world.ReportPath(new DateOnly(2026, 12, 16))));
+        Assert.False(File.Exists(world.ReportPath(new DateOnly(2026, 12, 15))));
+        Assert.Contains(world.Reports, item => item.Success && item.Day == new DateOnly(2026, 12, 16));
+    }
+
+    [Fact]
+    public async Task Locked_report_file_does_not_stop_history_writes()
+    {
+        await using var world = RecorderWorld.Create();
+        await world.Recorder.StartAsync(CancellationToken.None);
+
+        world.PublishFinished(Finished("first-run", Noon.AddHours(-2), Noon.AddHours(-1), cycles: 3));
+        await world.WaitForAsync(() => File.Exists(world.ReportPath(new DateOnly(2026, 12, 15))));
+
+        var reportPath = world.ReportPath(new DateOnly(2026, 12, 15));
+        await using (var locked = new FileStream(reportPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            world.PublishFinished(Finished("locked-run", Noon.AddMinutes(-40), Noon.AddMinutes(-5), cycles: 5));
+            await world.WaitForAsync(() => world.History.Query(new HistoryQuery()).Any(row => row.Id == "locked-run" && row.EndTime is not null));
+
+            world.PublishProgress("after-lock", completedCycles: 1);
+            await world.WaitForAsync(() => world.History.Query(new HistoryQuery()).Any(row => row.Id == "after-lock"));
+        }
+
+        var lockedRun = Assert.Single(world.History.Query(new HistoryQuery()), row => row.Id == "locked-run");
+        Assert.Equal(StoredFinalState.Completed, lockedRun.FinalState);
+        Assert.Contains(world.History.Query(new HistoryQuery()), row => row.Id == "after-lock");
+        await world.Recorder.StopAsync(CancellationToken.None);
+    }
+
     private static AgingSessionRecord OpenSession(string id, DateTimeOffset start) => new()
     {
         Id = id,
@@ -173,7 +248,7 @@ public class HistoryRecorderTests
 
         public List<AgingReportGeneratedEvent> Reports { get; } = [];
 
-        public static RecorderWorld Create(bool copyTemplate = true)
+        public static RecorderWorld Create(bool copyTemplate = true, DateTimeOffset? now = null)
         {
             var root = Directory.CreateTempSubdirectory("agingtool-recorder-").FullName;
             if (copyTemplate)
@@ -183,7 +258,7 @@ public class HistoryRecorderTests
                 File.Copy(TemplateSourcePath(), destination);
             }
 
-            var clock = new FixedClock(Noon);
+            var clock = new FixedClock(now ?? Noon);
             var history = new TrackingHistoryService(new HistoryService(root, clock));
             var report = new BurnInReportService(root, history, () => AgingEngineState.Idle, clock);
             var events = new EventAggregator();
@@ -192,6 +267,8 @@ public class HistoryRecorderTests
         }
 
         public string ReportPath(DateOnly day) => AppPaths.Combine(_root, AppPaths.DailyReportFile(day));
+
+        public string DayPath(DateOnly day) => AppPaths.Combine(_root, AppPaths.HistoryFile(day));
 
         public void PublishProgress(string runId, int completedCycles)
         {
@@ -272,10 +349,21 @@ public class HistoryRecorderTests
 
         public Action? OnRecovering { get; set; }
 
-        public Task RecordSessionAsync(AgingSessionRecord session, CancellationToken cancellationToken = default) =>
-            _inner.RecordSessionAsync(session, cancellationToken);
+        public int RecordCount { get; private set; }
 
-        public IReadOnlyList<AgingSessionRecord> Query(HistoryQuery query) => _inner.Query(query);
+        public int QueryCount { get; private set; }
+
+        public Task RecordSessionAsync(AgingSessionRecord session, CancellationToken cancellationToken = default)
+        {
+            RecordCount++;
+            return _inner.RecordSessionAsync(session, cancellationToken);
+        }
+
+        public IReadOnlyList<AgingSessionRecord> Query(HistoryQuery query)
+        {
+            QueryCount++;
+            return _inner.Query(query);
+        }
 
         public IReadOnlyList<AccuracyRecord>? GetAccuracy(string runId) => _inner.GetAccuracy(runId);
 
