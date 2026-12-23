@@ -261,6 +261,159 @@ public class AgingEngineTests
     }
 
     [Fact(Timeout = 8000)]
+    public async Task Abort_during_stop_wrap_up_skips_finish_moves_and_keeps_abort_reason()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.Tasks[0].Axes[0].StartPos = 0;
+        config.Tasks[0].Axes[0].EndPos = 10;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+
+        var stop = world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Stopping);
+        await WaitUntil(() => world.Motion.Calls.Contains("StopAll"));
+        world.Motion.ClearCalls();
+        var aborted = await world.Engine.AbortAsync("急停");
+        await stop;
+
+        Assert.True(aborted.Success, aborted.Message);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal("急停", world.Engine.Current.Message);
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal) && call.EndsWith(":0", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Stop_and_abort_during_second_run_precheck_wait_for_terminal_state()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var first = await world.Engine.StartAsync();
+        Assert.True(first.Success, first.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        world.Motion.ConnectDelay = TimeSpan.FromMilliseconds(250);
+
+        var startStop = world.Engine.StartAsync();
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Prechecking);
+        var stopped = await world.Engine.StopAsync();
+        Assert.True(stopped.Success, stopped.Message);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.False((await startStop).Success);
+
+        Assert.True((await world.Motion.ConnectAsync()).Success);
+        foreach (var axis in world.Motion.Config.Axes)
+        {
+            Assert.True((await world.Motion.HomeAxisAsync(axis.Name)).Success);
+        }
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        var startAbort = world.Engine.StartAsync();
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Prechecking);
+        var aborted = await world.Engine.AbortAsync("急停");
+        Assert.True(aborted.Success, aborted.Message);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal("急停", world.Engine.Current.Message);
+        await startAbort;
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Soft_travel_allows_the_reference_rounding_margin()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        world.Travel["AbsAxis"] = new AxisTravel { Min = 0, Max = 5 };
+        var within = world.CycleConfig();
+        within.Tasks[0].Axes[0].EndPos = 5.0005;
+        await world.WriteConfigAsync(within);
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+
+        var outside = world.CycleConfig();
+        outside.Tasks[0].Axes[0].EndPos = 5.002;
+        await world.WriteConfigAsync(outside);
+        var failed = await world.Engine.StartAsync();
+        Assert.False(failed.Success);
+        Assert.Contains("软行程", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task DryRun_skips_di_sampling()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(dryRun: true);
+        config.Tasks[0].DiSignals.Add(new BurnInDiSignal
+        {
+            DiName = "ClampExtended",
+            Enabled = true,
+            SampleSeconds = 0.05,
+            ExpectedLevel = 1,
+        });
+        await world.WriteConfigAsync(config);
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.Equal(0, world.Engine.Current.Stats.DiEvents);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Precheck_rejects_the_same_physical_axis_referenced_through_two_groups()
+    {
+        var fixture = ConfigHardwareFixture.ReadProjection();
+        var projection = fixture with
+        {
+            AxisGroups =
+            [
+                .. fixture.AxisGroups,
+                new AxisGroupInfo { Name = "Alias", Axes = ["AbsAxis"] },
+            ],
+        };
+        await using var world = await EngineWorld.ReadyAsync(projection: projection);
+        var config = world.CycleConfig();
+        config.Tasks[0].Axes.Add(new BurnInAxis
+        {
+            AxisGroup = "Alias",
+            AxisIndex = 0,
+            AxisName = "AbsAxis",
+            StartPos = 0,
+            EndPos = 5,
+            SafePos = 0,
+            SpeedName = "Move",
+            Enabled = true,
+        });
+        await world.WriteConfigAsync(config);
+        var result = await world.Engine.StartAsync();
+        Assert.False(result.Success);
+        Assert.Contains("重复引用轴", result.Message, StringComparison.Ordinal);
+        Assert.Contains("AbsAxis", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Finish_move_failure_after_a_completed_run_marks_the_run_faulted()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.Tasks[0].Axes[0].StartPos = 0;
+        config.Tasks[0].Axes[0].EndPos = 8;
+        await world.WriteConfigAsync(config);
+        world.Motion.FailMovesStartingAt = 3;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Contains("失败", world.Engine.Current.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
     public async Task Consecutive_failure_breaker_trips_only_after_the_configured_limit()
     {
         await using var world = await EngineWorld.ReadyAsync();
@@ -358,11 +511,11 @@ public class AgingEngineTests
 
     private sealed class EngineWorld : IAsyncDisposable
     {
-        private EngineWorld(string root)
+        private EngineWorld(string root, MotionConfigProjection? projection)
         {
             Root = root;
             Events = new EventAggregator();
-            InnerMotion = new FakeMotionAdapter(ConfigHardwareFixture.ReadProjection());
+            InnerMotion = new FakeMotionAdapter(projection ?? ConfigHardwareFixture.ReadProjection());
             Motion = new ScriptedMotion(InnerMotion);
             AgingEngine? engine = null;
             Store = new BurnInConfigStore(() => engine?.State ?? AgingEngineState.Idle, root);
@@ -401,12 +554,12 @@ public class AgingEngineTests
 
         public List<RunEvent> Logs { get; } = [];
 
-        public static EngineWorld Create() =>
-            new(Directory.CreateTempSubdirectory("agingtool-engine-").FullName);
+        public static EngineWorld Create(MotionConfigProjection? projection = null) =>
+            new(Directory.CreateTempSubdirectory("agingtool-engine-").FullName, projection);
 
-        public static async Task<EngineWorld> ReadyAsync(bool home = true)
+        public static async Task<EngineWorld> ReadyAsync(bool home = true, MotionConfigProjection? projection = null)
         {
-            var world = Create();
+            var world = Create(projection);
             Assert.True((await world.Motion.ConnectAsync()).Success);
             if (home)
             {
@@ -525,6 +678,10 @@ public class AgingEngineTests
 
         public int FailNextMoves { get; set; }
 
+        public int? FailMovesStartingAt { get; set; }
+
+        private int _moveCount;
+
         public double EncoderOffset { get; set; }
 
         public List<string> Calls { get; } = [];
@@ -638,9 +795,14 @@ public class AgingEngineTests
 
             try
             {
-                if (FailNextMoves > 0)
+                _moveCount++;
+                if (FailNextMoves > 0 || (FailMovesStartingAt is int startAt && _moveCount >= startAt))
                 {
-                    FailNextMoves--;
+                    if (FailNextMoves > 0)
+                    {
+                        FailNextMoves--;
+                    }
+
                     return OperationResult.Fail($"轴 {axisName} 运动失败。");
                 }
 

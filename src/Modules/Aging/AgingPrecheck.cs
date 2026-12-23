@@ -8,6 +8,8 @@ namespace AgingTool.Modules.Aging;
 /// <summary>按 SPEC FR-16 顺序执行预检。试运行跳过 <see cref="PrecheckRules"/> 标明的步骤。</summary>
 internal sealed class AgingPrecheck
 {
+    private const double SoftTravelMargin = 0.001;
+
     private readonly IMotionAdapter _motion;
     private readonly IAxisTravelStore _travel;
     private readonly IBurnInConfigValidator _validator;
@@ -139,12 +141,18 @@ internal sealed class AgingPrecheck
         var projection = _motion.Config;
         foreach (var task in EnabledTasks(config))
         {
+            var physicalAxes = new HashSet<string>(StringComparer.Ordinal);
             foreach (var axis in EnabledAxes(task.Axes).Concat(EnabledAxes(task.SafeAxes)))
             {
                 var resolved = ResolveAxis(projection, axis);
                 if (!resolved.Success)
                 {
                     return resolved;
+                }
+
+                if (!physicalAxes.Add(resolved.Message))
+                {
+                    return OperationResult.Fail($"步骤「{task.TaskName}」重复引用轴 {resolved.Message}。");
                 }
 
                 var speed = CheckSpeed(projection, axis.SpeedName);
@@ -230,7 +238,7 @@ internal sealed class AgingPrecheck
                          ("安全位", axis.SafePos),
                      })
             {
-                if (position < travel.Min || position > travel.Max)
+                if (position < travel.Min - SoftTravelMargin || position > travel.Max + SoftTravelMargin)
                 {
                     return OperationResult.Fail(
                         $"轴 {name} 的{label} {position} 超出软行程 [{travel.Min}, {travel.Max}]。");

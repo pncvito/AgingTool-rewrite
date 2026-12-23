@@ -36,6 +36,7 @@ public sealed class AgingEngine : IAgingEngine
     private BurnInConfig? _config;
     private AgingSessionRecord? _session;
     private CancellationTokenSource? _runCts;
+    private CancellationTokenSource? _finishCts;
     private CancellationTokenSource? _homeCts;
     private Task? _loop;
     private TaskCompletionSource? _sessionDone;
@@ -122,19 +123,10 @@ public sealed class AgingEngine : IAgingEngine
     public async Task<OperationResult> StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!TryTransition(
-                [AgingEngineState.Idle, AgingEngineState.Stopped, AgingEngineState.Faulted],
-                AgingEngineState.Prechecking,
-                AgingReasons.UserStart,
-                out var rejected))
+        if (!TryBeginStart(cancellationToken, out var token, out var rejected))
         {
             return OperationResult.Fail(rejected);
         }
-
-        ResetSession();
-        _runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _sessionDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var token = _runCts.Token;
 
         try
         {
@@ -243,7 +235,13 @@ public sealed class AgingEngine : IAgingEngine
             return OperationResult.Fail("当前没有正在进行的老化。");
         }
 
-        _stopRequested = true;
+        CancellationTokenSource? runCts;
+        lock (_gate)
+        {
+            _stopRequested = true;
+            runCts = _runCts;
+        }
+
         if (state == AgingEngineState.Prechecking)
         {
             TryTransition([AgingEngineState.Prechecking], AgingEngineState.Stopping, AgingReasons.UserStop, out _);
@@ -257,7 +255,7 @@ public sealed class AgingEngine : IAgingEngine
                 out _);
         }
 
-        _runCts?.Cancel();
+        CancelQuietly(runCts);
         await WaitForSessionAsync(cancellationToken).ConfigureAwait(false);
         return OperationResult.Ok();
     }
@@ -278,16 +276,25 @@ public sealed class AgingEngine : IAgingEngine
             return OperationResult.Fail("当前没有正在进行的老化。");
         }
 
-        _abortRequested = true;
-        _skipFinishMove = true;
-        _abortReason = reason;
-        _stopRequested = true;
+        CancellationTokenSource? runCts;
+        CancellationTokenSource? finishCts;
+        lock (_gate)
+        {
+            _abortRequested = true;
+            _skipFinishMove = true;
+            _abortReason = reason;
+            _stopRequested = true;
+            runCts = _runCts;
+            finishCts = _finishCts;
+        }
+
         TryTransition(
             [AgingEngineState.Prechecking, AgingEngineState.Running, AgingEngineState.Paused, AgingEngineState.Stopping],
             AgingEngineState.Stopping,
             reason,
             out _);
-        _runCts?.Cancel();
+        CancelQuietly(runCts);
+        CancelQuietly(finishCts);
         await EmergencyHaltAsync().ConfigureAwait(false);
         await WaitForSessionAsync(cancellationToken).ConfigureAwait(false);
         if (State != AgingEngineState.Faulted)
@@ -560,9 +567,12 @@ public sealed class AgingEngine : IAgingEngine
             jobs.Add(RunDoAsync(config, signal, stepCts.Token));
         }
 
-        foreach (var signal in AgingPrecheck.EnabledDi(task.DiSignals))
+        if (!config.DryRun)
         {
-            jobs.Add(RunDiAsync(config, signal, stepCts.Token));
+            foreach (var signal in AgingPrecheck.EnabledDi(task.DiSignals))
+            {
+                jobs.Add(RunDiAsync(config, signal, stepCts.Token));
+            }
         }
 
         if (jobs.Count == 0)
@@ -918,7 +928,19 @@ public sealed class AgingEngine : IAgingEngine
             AgingEngineState.Stopping,
             AgingReasons.Completed,
             out _);
-        await WrapUpAsync(skipFinish: _config?.DryRun == true).ConfigureAwait(false);
+        var wrap = await WrapUpAsync(skipFinish: _config?.DryRun == true).ConfigureAwait(false);
+        if (_abortRequested)
+        {
+            await FinishFaultedAsync(_abortReason ?? "安全中止", wrapUp: false).ConfigureAwait(false);
+            return;
+        }
+
+        if (!wrap.Success)
+        {
+            await FinishFaultedAsync(wrap.Message, wrapUp: false).ConfigureAwait(false);
+            return;
+        }
+
         TryTransition([AgingEngineState.Stopping], AgingEngineState.Stopped, AgingReasons.WrappedUp, out _);
         CompleteSession(AgingFinalState.Completed, success: true, reason: null);
         Log("Information", "老化完成并已收尾。");
@@ -957,7 +979,19 @@ public sealed class AgingEngine : IAgingEngine
             return;
         }
 
-        await WrapUpAsync(skipFinish).ConfigureAwait(false);
+        var wrap = await WrapUpAsync(skipFinish || _abortRequested).ConfigureAwait(false);
+        if (_abortRequested)
+        {
+            await FinishFaultedAsync(_abortReason ?? "安全中止", wrapUp: false).ConfigureAwait(false);
+            return;
+        }
+
+        if (!wrap.Success)
+        {
+            await FinishFaultedAsync(wrap.Message, wrapUp: false).ConfigureAwait(false);
+            return;
+        }
+
         var reason = skipFinish && _skipFinishMove ? "减速停失败，未回起点。" : AgingReasons.WrappedUp;
         if (_skipFinishMove)
         {
@@ -996,17 +1030,30 @@ public sealed class AgingEngine : IAgingEngine
             await EmergencyHaltAsync().ConfigureAwait(false);
         }
 
-        if (wrapUp && !_skipFinishMove)
+        if (wrapUp && !_skipFinishMove && !_abortRequested)
         {
-            await WrapUpAsync(skipFinish: false).ConfigureAwait(false);
+            var wrap = await WrapUpAsync(skipFinish: false).ConfigureAwait(false);
+            if (_abortRequested)
+            {
+                reason = _abortReason ?? reason;
+            }
+            else if (!wrap.Success)
+            {
+                reason = wrap.Message;
+            }
         }
         else
         {
             await CloseOutputsAsync().ConfigureAwait(false);
         }
 
+        if (_abortRequested && !string.IsNullOrWhiteSpace(_abortReason))
+        {
+            reason = _abortReason;
+        }
+
         TryTransition(
-            [AgingEngineState.Stopping, AgingEngineState.Running, AgingEngineState.Paused, AgingEngineState.Prechecking],
+            [AgingEngineState.Stopping, AgingEngineState.Running, AgingEngineState.Paused, AgingEngineState.Prechecking, AgingEngineState.Stopped],
             AgingEngineState.Faulted,
             reason,
             out _);
@@ -1015,22 +1062,40 @@ public sealed class AgingEngine : IAgingEngine
         Raise(AlarmCode.PrecheckFailed, AlarmSeverity.Error, reason);
     }
 
-    private async Task WrapUpAsync(bool skipFinish)
+    private async Task<OperationResult> WrapUpAsync(bool skipFinish)
     {
         await CloseOutputsAsync().ConfigureAwait(false);
-        if (skipFinish || _config is null || _config.SkipsFinishMove)
+        if (skipFinish || _skipFinishMove || _abortRequested || _config is null || _config.SkipsFinishMove)
         {
-            return;
+            return _abortRequested
+                ? OperationResult.Fail(_abortReason ?? "安全中止")
+                : OperationResult.Ok();
         }
 
+        var finishToken = _finishCts?.Token ?? CancellationToken.None;
         foreach (var axis in AgingPrecheck.FinishAxes(_config))
         {
-            var moved = await MoveAxisAsync(axis, axis.StartPos, CancellationToken.None).ConfigureAwait(false);
-            if (!moved.Success)
+            if (_skipFinishMove || _abortRequested || finishToken.IsCancellationRequested)
             {
-                Log("Error", moved.Message);
+                return OperationResult.Fail(_abortReason ?? "安全中止");
+            }
+
+            try
+            {
+                var moved = await MoveAxisAsync(axis, axis.StartPos, finishToken).ConfigureAwait(false);
+                if (!moved.Success)
+                {
+                    Log("Error", moved.Message);
+                    return OperationResult.Fail(moved.Message);
+                }
+            }
+            catch (OperationCanceledException) when (_abortRequested || finishToken.IsCancellationRequested)
+            {
+                return OperationResult.Fail(_abortReason ?? "安全中止");
             }
         }
+
+        return OperationResult.Ok();
     }
 
     private async Task CloseOutputsAsync()
@@ -1111,6 +1176,19 @@ public sealed class AgingEngine : IAgingEngine
 
     private async Task<OperationResult> CancelStartAsync()
     {
+        if (_abortRequested)
+        {
+            var reason = _abortReason ?? "安全中止";
+            TryTransition(
+                [AgingEngineState.Prechecking, AgingEngineState.Stopping],
+                AgingEngineState.Faulted,
+                reason,
+                out _);
+            _sessionDone?.TrySetResult();
+            await Task.CompletedTask.ConfigureAwait(false);
+            return OperationResult.Fail(reason);
+        }
+
         TryTransition(
             [AgingEngineState.Prechecking, AgingEngineState.Stopping],
             AgingEngineState.Stopped,
@@ -1217,7 +1295,40 @@ public sealed class AgingEngine : IAgingEngine
         PublishProgress();
     }
 
-    private void ResetSession()
+    private bool TryBeginStart(CancellationToken cancellationToken, out CancellationToken token, out string rejected)
+    {
+        AgingRunData snapshot;
+        lock (_gate)
+        {
+            if (_state is not (AgingEngineState.Idle or AgingEngineState.Stopped or AgingEngineState.Faulted))
+            {
+                token = default;
+                rejected = $"当前状态 {StateText(_state)} 不能切换到 {StateText(AgingEngineState.Prechecking)}。";
+                return false;
+            }
+
+            ResetSessionUnlocked();
+            _loop = null;
+            _runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _finishCts = new CancellationTokenSource();
+            _sessionDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            token = _runCts.Token;
+
+            _state = AgingEngineState.Prechecking;
+            RefreshProgressUnlocked();
+            _current.State = AgingEngineState.Prechecking;
+            _current.Message = AgingReasons.UserStart;
+            snapshot = _current.Copy();
+            rejected = "";
+        }
+
+        InvokeStateChanged(AgingEngineState.Prechecking);
+        InvokeProgress(snapshot);
+        Publish(new AgingRunUpdatedEvent(snapshot));
+        return true;
+    }
+
+    private void ResetSessionUnlocked()
     {
         _stopRequested = false;
         _abortRequested = false;
@@ -1231,14 +1342,11 @@ public sealed class AgingEngine : IAgingEngine
         _faults.Clear();
         _pausedTotal = TimeSpan.Zero;
         _pauseStartedAt = null;
-        lock (_gate)
+        _current = new AgingRunData
         {
-            _current = new AgingRunData
-            {
-                State = _state,
-                Message = _current.Message,
-            };
-        }
+            State = _state,
+            Message = _current.Message,
+        };
     }
 
     private bool TryTransition(
@@ -1360,15 +1468,31 @@ public sealed class AgingEngine : IAgingEngine
 
     private async Task WaitForSessionAsync(CancellationToken cancellationToken)
     {
-        var loop = _loop;
-        var done = _sessionDone;
-        if (loop is not null)
+        Task? done;
+        lock (_gate)
         {
-            await loop.WaitAsync(cancellationToken).ConfigureAwait(false);
+            done = _sessionDone?.Task;
         }
-        else if (done is not null)
+
+        if (done is not null)
         {
-            await done.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await done.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static void CancelQuietly(CancellationTokenSource? cts)
+    {
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 
