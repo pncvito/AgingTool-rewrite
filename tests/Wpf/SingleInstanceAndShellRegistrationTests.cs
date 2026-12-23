@@ -166,6 +166,7 @@ public class SingleInstanceAndShellRegistrationTests
             + File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppServiceRegistration.cs"));
         Assert.Contains("RegisterForNavigation<MonitorView, MonitorViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<OperationLogView, OperationLogViewModel>", registration, StringComparison.Ordinal);
+        Assert.Contains("RegisterForNavigation<AccountManagementView, AccountManagementViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<BoardPanelView, BoardPanelViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>", registration, StringComparison.Ordinal);
         Assert.DoesNotContain("IDialogService", registration, StringComparison.Ordinal);

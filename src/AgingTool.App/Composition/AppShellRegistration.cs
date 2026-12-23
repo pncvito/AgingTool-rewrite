@@ -2,6 +2,7 @@ using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.App.ViewModels;
 using AgingTool.App.Views;
+using AgingTool.Shared.Contracts.Auth;
 using Prism.Ioc;
 
 namespace AgingTool.App.Composition;
@@ -37,7 +38,13 @@ public static class AppShellRegistration
         containerRegistry.RegisterForNavigation<RecipeView, RecipeViewModel>(ViewNames.Recipe);
         containerRegistry.RegisterForNavigation<HistoryView, HistoryViewModel>(ViewNames.History);
         containerRegistry.RegisterForNavigation<OperationLogView, OperationLogViewModel>(ViewNames.OperationLog);
-        containerRegistry.RegisterForNavigation<AccountsView, AccountsViewModel>(ViewNames.Accounts);
+        containerRegistry.RegisterForNavigation<AccountManagementView, AccountManagementViewModel>(ViewNames.Accounts);
+        containerRegistry.Register<AccountManagementViewModel>(provider =>
+            new AccountManagementViewModel(
+                provider.Resolve<IAuthService>(),
+                provider.Resolve<IDialogs>(),
+                provider.Resolve<IToastService>(),
+                AccountManagementViewModel.DispatchToUi));
         containerRegistry.RegisterForNavigation<BoardPanelView, BoardPanelViewModel>(ViewNames.BoardPanel);
         containerRegistry.RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>(ViewNames.AlarmPanel);
     }
