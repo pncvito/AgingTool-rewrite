@@ -45,9 +45,19 @@ public class BurnInReportServiceTests
             Assert.True(File.Exists(report));
             using (var workbook = new XLWorkbook(report))
             {
-                Assert.Equal("操作员", workbook.Worksheet("联动老化运行记录").Cell("M2").GetString());
-                Assert.Equal(4, workbook.Worksheet("联动老化运行记录").Cell("G2").GetDouble());
-                Assert.Equal("线体-1", workbook.Worksheet("报表信息").Cell("B6").GetString());
+                var info = workbook.Worksheet("报表信息");
+                var runs = workbook.Worksheet("联动老化运行记录");
+                Assert.Equal("操作员", runs.Cell("M2").GetString());
+                Assert.Equal(4, runs.Cell("G2").GetDouble());
+                Assert.Equal("线体-1", info.Cell("B6").GetString());
+                Assert.Equal(5000, info.Cell("B12").GetDouble());
+                Assert.Equal(72, info.Cell("B13").GetDouble());
+                Assert.Equal("1045-001", info.Cell("B4").GetString());
+                Assert.Equal("EPIQC", info.Cell("B5").GetString());
+                Assert.Equal("McBAC632E", info.Cell("B7").GetString());
+                Assert.Equal("正常", runs.Cell("L2").GetString());
+                Assert.Equal("BurnIn；循环模式，目标4轮；完成", runs.Cell("N2").GetString());
+                Assert.Equal(new DateTime(2026, 12, 15), runs.Cell("B2").GetDateTime().Date);
             }
 
             await world.History.RecordSessionAsync(Finished(
@@ -97,20 +107,18 @@ public class BurnInReportServiceTests
             var end = new DateTimeOffset(2026, 12, 15, 1, 30, 0, TimeSpan.Zero);
             await world.History.RecordSessionAsync(Finished("cross-day", start, end, cycles: 3, success: true));
 
-            await world.Report.GenerateAsync(new DateOnly(2026, 12, 14));
-            await world.Report.GenerateAsync(new DateOnly(2026, 12, 15));
+            var startDayError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => world.Report.GenerateAsync(new DateOnly(2026, 12, 14)));
+            Assert.Contains("没有已结束的老化运行记录", startDayError.Message, StringComparison.Ordinal);
+            Assert.False(File.Exists(ReportPath(world.Root, new DateOnly(2026, 12, 14))));
 
-            using (var startDay = new XLWorkbook(ReportPath(world.Root, new DateOnly(2026, 12, 14))))
-            {
-                Assert.True(string.IsNullOrEmpty(startDay.Worksheet("联动老化运行记录").Cell("M2").GetString()));
-                Assert.True(startDay.Worksheet("联动老化运行记录").Cell("G2").IsEmpty());
-            }
+            await world.Report.GenerateAsync(new DateOnly(2026, 12, 15));
 
             using var endDay = new XLWorkbook(ReportPath(world.Root, new DateOnly(2026, 12, 15)));
             var runs = endDay.Worksheet("联动老化运行记录");
             Assert.Equal("操作员", runs.Cell("M2").GetString());
             Assert.Equal(3, runs.Cell("G2").GetDouble());
-            Assert.Equal(new DateTime(2026, 12, 15), runs.Cell("B2").GetDateTime().Date);
+            Assert.Equal(new DateTime(2026, 12, 14), runs.Cell("B2").GetDateTime().Date);
         }
         finally
         {
@@ -136,15 +144,25 @@ public class BurnInReportServiceTests
 
             await world.Report.GenerateAsync(new DateOnly(2026, 12, 15));
 
-            using var workbook = new XLWorkbook(ReportPath(world.Root, new DateOnly(2026, 12, 15)));
+            var report = ReportPath(world.Root, new DateOnly(2026, 12, 15));
+            using var workbook = new XLWorkbook(report);
             var sheet = workbook.Worksheet(AccuracySheetStreamer.SheetName);
-            Assert.Equal("时间", sheet.Cell(1, 1).GetString());
-            Assert.Equal("Y", sheet.Cell(2, 4).GetString());
-            Assert.Equal("Z", sheet.Cell(3, 4).GetString());
-            Assert.Equal("W", sheet.Cell(4, 4).GetString());
-            Assert.True(sheet.Cell(5, 4).IsEmpty());
-            Assert.Equal(2, sheet.Cell(2, 2).GetDouble());
-            Assert.Equal(4, sheet.Cell(4, 2).GetDouble());
+            Assert.Equal(ReportWorkbook.AccuracyHeaders, Enumerable.Range(1, 18).Select(column => sheet.Cell(1, column).GetString()).ToArray());
+            Assert.Equal(1, sheet.Cell(2, 1).GetDouble());
+            Assert.Equal("Y", sheet.Cell(2, 7).GetString());
+            Assert.Equal("Z", sheet.Cell(3, 7).GetString());
+            Assert.Equal("W", sheet.Cell(4, 7).GetString());
+            Assert.True(sheet.Cell(5, 7).IsEmpty());
+            Assert.Equal(2, sheet.Cell(2, 5).GetDouble());
+            Assert.Equal(4, sheet.Cell(4, 5).GetDouble());
+            Assert.Equal(2, sheet.Cell(2, 4).GetDouble());
+            Assert.Equal("Pass", sheet.Cell(2, 18).GetString());
+            Assert.Equal("白班", sheet.Cell(2, 3).GetString());
+            Assert.Equal("空载", sheet.Cell(2, 12).GetString());
+            Assert.Equal(8, sheet.Column(1).Width);
+            Assert.Equal(20, sheet.Column(2).Width);
+            Assert.Equal(10, sheet.Column(18).Width);
+            Assert.Equal("A1:R4", ReadDimension(report));
         }
         finally
         {
@@ -251,6 +269,68 @@ public class BurnInReportServiceTests
     }
 
     [Fact]
+    public async Task Empty_day_throws_and_short_zero_cycle_stops_are_omitted()
+    {
+        var world = Create();
+        try
+        {
+            var empty = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => world.Report.GenerateAsync(new DateOnly(2026, 12, 15)));
+            Assert.Contains("没有已结束的老化运行记录，无法生成报表", empty.Message, StringComparison.Ordinal);
+
+            var shortStop = Finished("short-stop", Noon.AddSeconds(-2), Noon, cycles: 0, success: true);
+            shortStop.FinalState = StoredFinalState.Stopped;
+            shortStop.IsSuccess = false;
+            await world.History.RecordSessionAsync(shortStop);
+
+            var failed = Finished("failed-short", Noon.AddSeconds(-1), Noon, cycles: 0, success: false);
+            failed.FailureReason = "轴报警";
+            failed.Stats.AlarmCount = 2;
+            failed.Stats.AccuracyFails = 1;
+            await world.History.RecordSessionAsync(failed);
+
+            await world.Report.GenerateAsync(new DateOnly(2026, 12, 15));
+            using var workbook = new XLWorkbook(ReportPath(world.Root, new DateOnly(2026, 12, 15)));
+            var runs = workbook.Worksheet("联动老化运行记录");
+            Assert.Equal(0, runs.Cell("G2").GetDouble());
+            Assert.Equal("报警2次；定位超差1次；轴报警", runs.Cell("J2").GetString());
+            Assert.Equal("异常", runs.Cell("L2").GetString());
+            Assert.True(string.IsNullOrEmpty(runs.Cell("M3").GetString()));
+        }
+        finally
+        {
+            world.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task User_stop_is_not_an_anomaly_and_notes_include_mode_text()
+    {
+        var world = Create();
+        try
+        {
+            var stopped = Finished("user-stop", Noon.AddHours(-1), Noon, cycles: 2, success: false);
+            stopped.FinalState = StoredFinalState.Stopped;
+            stopped.FailureReason = "操作员停止";
+            stopped.DryRun = true;
+            await world.History.RecordSessionAsync(stopped);
+
+            await world.Report.GenerateAsync(new DateOnly(2026, 12, 15));
+            using var workbook = new XLWorkbook(ReportPath(world.Root, new DateOnly(2026, 12, 15)));
+            var runs = workbook.Worksheet("联动老化运行记录");
+            Assert.True(string.IsNullOrEmpty(runs.Cell("J2").GetString()));
+            Assert.Equal("正常", runs.Cell("L2").GetString());
+            Assert.Equal("BurnIn；循环模式，目标2轮；试运行；停止", runs.Cell("N2").GetString());
+            Assert.Equal("0.0", runs.Cell("F2").Style.NumberFormat.Format);
+            Assert.Equal(1.0, runs.Cell("F2").GetDouble());
+        }
+        finally
+        {
+            world.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task History_csv_starts_with_bom_and_escapes_formula_leads()
     {
         var world = Create();
@@ -320,6 +400,49 @@ public class BurnInReportServiceTests
 
     private static string ReportPath(string root, DateOnly day) =>
         AppPaths.Combine(root, AppPaths.DailyReportFile(day));
+
+    private static string ReadDimension(string workbookPath)
+    {
+        using var archive = System.IO.Compression.ZipFile.OpenRead(workbookPath);
+        var entry = archive.GetEntry("xl/workbook.xml") ?? throw new InvalidOperationException("缺少 workbook.xml。");
+        using var workbookStream = entry.Open();
+        using var workbookReader = new StreamReader(workbookStream);
+        var workbookXml = workbookReader.ReadToEnd();
+        var sheetMatch = System.Text.RegularExpressions.Regex.Match(
+            workbookXml,
+            "<[^>]*name=\"定位精度记录\"[^>]*>");
+        Assert.True(sheetMatch.Success, workbookXml);
+        var idMatch = System.Text.RegularExpressions.Regex.Match(sheetMatch.Value, "r:id=\"([^\"]+)\"");
+        Assert.True(idMatch.Success, sheetMatch.Value);
+        var rels = archive.GetEntry("xl/_rels/workbook.xml.rels") ?? throw new InvalidOperationException("缺少 workbook 关系。");
+        using var relStream = rels.Open();
+        using var relReader = new StreamReader(relStream);
+        var relXml = relReader.ReadToEnd();
+        var targetMatch = System.Text.RegularExpressions.Regex.Match(
+            relXml,
+            $"Id=\"{idMatch.Groups[1].Value}\"[^>]*Target=\"([^\"]+)\"");
+        if (!targetMatch.Success)
+        {
+            targetMatch = System.Text.RegularExpressions.Regex.Match(
+                relXml,
+                $"Target=\"([^\"]+)\"[^>]*Id=\"{idMatch.Groups[1].Value}\"");
+        }
+
+        Assert.True(targetMatch.Success, relXml);
+        var target = targetMatch.Groups[1].Value.Replace('\\', '/');
+        var sheetPath = target.StartsWith("/xl/", StringComparison.Ordinal)
+            ? target.TrimStart('/')
+            : target.StartsWith("xl/", StringComparison.Ordinal)
+                ? target
+                : "xl/" + target.TrimStart('/');
+        var sheet = archive.GetEntry(sheetPath) ?? throw new InvalidOperationException("缺少精度页。");
+        using var sheetStream = sheet.Open();
+        using var sheetReader = new StreamReader(sheetStream);
+        var sheetXml = sheetReader.ReadToEnd();
+        var dimension = System.Text.RegularExpressions.Regex.Match(sheetXml, "dimension ref=\"([^\"]+)\"");
+        Assert.True(dimension.Success);
+        return dimension.Groups[1].Value;
+    }
 
     private static AgingSessionRecord Finished(
         string id,

@@ -68,30 +68,53 @@ internal static class AccuracySheetStreamer
             }
         }
 
+        var lastRow = nextRow - 1;
         sheet.Id = workbookPart.GetIdOfPart(replacement);
         workbookPart.DeletePart(worksheetPart);
+        SetDimension(replacement, lastRow);
         workbookPart.Workbook.Save();
+    }
+
+    public static void UpdateDimension(string workbookPath, int lastRow)
+    {
+        using var document = SpreadsheetDocument.Open(workbookPath, true);
+        var workbookPart = document.WorkbookPart ?? throw new InvalidDataException("报表缺少工作簿。");
+        var sheet = workbookPart.Workbook.Sheets?.Elements<Sheet>()
+            .FirstOrDefault(item => item.Name == SheetName)
+            ?? throw new InvalidDataException("报表缺少定位精度记录页。");
+        var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
+        SetDimension(worksheetPart, lastRow);
+    }
+
+    private static void SetDimension(WorksheetPart worksheetPart, int lastRow)
+    {
+        var dimension = worksheetPart.Worksheet.SheetDimension ?? worksheetPart.Worksheet.InsertAt(new SheetDimension(), 0);
+        dimension.Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture);
+        worksheetPart.Worksheet.Save();
     }
 
     private static Row CreateRow(int rowIndex, AccuracySheetRow item)
     {
         var row = new Row { RowIndex = (uint)rowIndex };
         var column = 1;
-        row.Append(TextCell(column++, rowIndex, item.Time));
+        row.Append(NumberCell(column++, rowIndex, item.Index));
+        row.Append(NumberCell(column++, rowIndex, item.Time.ToOADate()));
+        row.Append(TextCell(column++, rowIndex, item.Shift));
+        row.Append(NumberCell(column++, rowIndex, item.CompletedCycles));
         row.Append(NumberCell(column++, rowIndex, item.Cycle));
-        row.Append(NumberCell(column++, rowIndex, item.AxisId));
-        row.Append(TextCell(column++, rowIndex, item.AxisName));
         row.Append(TextCell(column++, rowIndex, item.AxisGroup));
-        row.Append(TextCell(column++, rowIndex, item.Target));
-        row.Append(NumberCell(column++, rowIndex, item.TargetPos));
-        row.Append(NumberCell(column++, rowIndex, item.ActualPos));
-        row.Append(NumberCell(column++, rowIndex, item.Deviation));
-        row.Append(TextCell(column++, rowIndex, item.Pass));
+        row.Append(TextCell(column++, rowIndex, item.AxisName));
         row.Append(TextCell(column++, rowIndex, item.SpeedName));
         row.Append(NumberCell(column++, rowIndex, item.SpeedValue));
         row.Append(NumberCell(column++, rowIndex, item.AccTime));
         row.Append(NumberCell(column++, rowIndex, item.DecTime));
-        row.Append(TextCell(column, rowIndex, item.LoadStatus));
+        row.Append(TextCell(column++, rowIndex, item.LoadStatus));
+        row.Append(TextCell(column++, rowIndex, item.Target));
+        row.Append(NumberCell(column++, rowIndex, item.TargetPos));
+        row.Append(NumberCell(column++, rowIndex, item.ActualPos));
+        row.Append(NumberCell(column++, rowIndex, item.Deviation));
+        row.Append(NumberCell(column++, rowIndex, item.AccuracyTolerance));
+        row.Append(TextCell(column, rowIndex, item.Result));
         return row;
     }
 
@@ -127,18 +150,21 @@ internal static class AccuracySheetStreamer
 }
 
 internal readonly record struct AccuracySheetRow(
-    string Time,
+    int Index,
+    DateTime Time,
+    string Shift,
+    int CompletedCycles,
     int Cycle,
-    int AxisId,
-    string AxisName,
     string AxisGroup,
-    string Target,
-    double TargetPos,
-    double ActualPos,
-    double Deviation,
-    string Pass,
+    string AxisName,
     string SpeedName,
     double SpeedValue,
     double AccTime,
     double DecTime,
-    string LoadStatus);
+    string LoadStatus,
+    string Target,
+    double TargetPos,
+    double ActualPos,
+    double Deviation,
+    double AccuracyTolerance,
+    string Result);

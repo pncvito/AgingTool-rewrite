@@ -123,6 +123,11 @@ public sealed class BurnInReportService : IBurnInReportService
         EnsureNotLocked(destination);
 
         var sessions = SessionsEndingOn(day);
+        if (sessions.Count == 0)
+        {
+            throw new InvalidOperationException(EmptyDayMessage(day));
+        }
+
         var accuracy = CollectAccuracy(sessions);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
@@ -132,10 +137,14 @@ public sealed class BurnInReportService : IBurnInReportService
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ReportWorkbook.Write(templatePath, tempPath, day, _lineStation, sessions, accuracy, _time.LocalTimeZone);
+            ReportWorkbook.Write(templatePath, tempPath, _lineStation, sessions, accuracy, _time.LocalTimeZone);
             if (accuracy.Count > 1)
             {
                 AccuracySheetStreamer.AppendRows(tempPath, accuracy.Skip(1).ToArray());
+            }
+            else
+            {
+                AccuracySheetStreamer.UpdateDimension(tempPath, Math.Max(1, accuracy.Count + 1));
             }
 
             EnsureNotLocked(destination);
@@ -156,35 +165,58 @@ public sealed class BurnInReportService : IBurnInReportService
     private List<AgingSessionRecord> SessionsEndingOn(DateOnly day)
     {
         return _history.Query(new HistoryQuery())
-            .Where(session => session.EndTime is { } end && LocalDay(end) == day)
-            .OrderBy(session => session.EndTime)
+            .Where(session => session.EndTime is { } end && LocalDay(end) == day && KeepRun(session))
+            .OrderBy(session => session.StartTime)
+            .ThenBy(session => session.EndTime)
             .ThenBy(session => session.Id, StringComparer.Ordinal)
             .ToList();
     }
 
+    internal static bool KeepRun(AgingSessionRecord session)
+    {
+        if (session.EndTime is not { } end)
+        {
+            return false;
+        }
+
+        if (session.FinalState is StoredFinalState.Failed or StoredFinalState.Interrupted)
+        {
+            return true;
+        }
+
+        return !(session.CompletedCycles == 0 && (end - session.StartTime).TotalHours < 0.001);
+    }
+
+    private string EmptyDayMessage(DateOnly day)
+    {
+        var prefix = day == DateOnly.FromDateTime(DateTime.Today) ? "当天" : $"{day:yyyy-MM-dd} ";
+        return prefix + "没有已结束的老化运行记录，无法生成报表";
+    }
+
     private List<AccuracySheetRow> CollectAccuracy(IReadOnlyList<AgingSessionRecord> sessions)
     {
-        var rows = new List<(DateTime Time, AccuracySheetRow Row)>();
+        var rows = new List<(DateTime Time, int Cycle, AgingSessionRecord Run, AccuracyRecord Record)>();
         foreach (var session in sessions)
         {
             var records = _history.GetAccuracy(session.Id) ?? session.AccuracyRecords;
             foreach (var record in records)
             {
-                rows.Add((record.Time, ReportWorkbook.ToRow(record)));
+                rows.Add((record.Time, record.Cycle, session, record));
             }
         }
 
         var ordered = rows
             .OrderBy(item => item.Time)
-            .ThenBy(item => item.Row.Cycle)
-            .Select(item => item.Row)
+            .ThenBy(item => item.Cycle)
             .ToList();
-        if (ordered.Count <= _accuracyRowLimit)
+        if (ordered.Count > _accuracyRowLimit)
         {
-            return ordered;
+            ordered = ordered.Skip(ordered.Count - _accuracyRowLimit).ToList();
         }
 
-        return ordered.Skip(ordered.Count - _accuracyRowLimit).ToList();
+        return ordered
+            .Select((item, index) => ReportWorkbook.ToRow(index + 1, item.Run, item.Record))
+            .ToList();
     }
 
     private DateOnly LocalDay(DateTimeOffset time) =>
