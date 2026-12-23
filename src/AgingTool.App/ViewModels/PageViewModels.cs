@@ -23,11 +23,3 @@ public sealed class RecipeViewModel : PlaceholderPageViewModel
     {
     }
 }
-
-public sealed class AccountsViewModel : PlaceholderPageViewModel
-{
-    public AccountsViewModel()
-        : base("账号管理", "账号管理页将在后续任务实现。")
-    {
-    }
-}
