@@ -8,6 +8,8 @@ using AgingTool.Shared.Contracts.Recipe;
 using AgingTool.Shared.Contracts.Report;
 using AgingTool.Shared.Infrastructure;
 using ClosedXML.Excel;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
 
 namespace AgingTool.Tests.Unit;
 
@@ -164,6 +166,7 @@ public class BurnInReportServiceTests
             Assert.Equal(10, sheet.Column(18).Width);
             Assert.Equal("A1:R4", ReadDimension(report));
             AssertStreamedStylesMatchFirstDataRow(report);
+            AssertOpenXmlValid(report);
         }
         finally
         {
@@ -444,6 +447,15 @@ public class BurnInReportServiceTests
         var dimension = System.Text.RegularExpressions.Regex.Match(sheetXml, "dimension ref=\"([^\"]+)\"");
         Assert.True(dimension.Success);
         return dimension.Groups[1].Value;
+    }
+
+    private static void AssertOpenXmlValid(string workbookPath)
+    {
+        using var document = SpreadsheetDocument.Open(workbookPath, false);
+        var errors = new OpenXmlValidator().Validate(document).ToArray();
+        Assert.True(
+            errors.Length == 0,
+            string.Join(Environment.NewLine, errors.Select(error => error.Description + " @ " + error.Path?.XPath)));
     }
 
     private static void AssertStreamedStylesMatchFirstDataRow(string workbookPath)

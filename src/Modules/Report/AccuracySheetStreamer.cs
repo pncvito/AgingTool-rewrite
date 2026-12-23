@@ -32,6 +32,10 @@ internal static class AccuracySheetStreamer
         var styles = new uint?[19];
         var lastRow = 2 + rows.Count;
         var wroteDimension = false;
+        var dimension = new SheetDimension
+        {
+            Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture),
+        };
         using (var reader = OpenXmlReader.Create(worksheetPart))
         using (var writer = OpenXmlWriter.Create(replacement))
         {
@@ -71,31 +75,33 @@ internal static class AccuracySheetStreamer
                     reader.LoadCurrentElement();
                     if (!wroteDimension)
                     {
-                        writer.WriteElement(new SheetDimension
-                        {
-                            Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture),
-                        });
+                        writer.WriteElement(dimension);
                         wroteDimension = true;
                     }
 
                     continue;
                 }
 
+                if (!wroteDimension
+                    && reader.IsStartElement
+                    && IsDimensionAnchor(reader.ElementType))
+                {
+                    writer.WriteElement(dimension);
+                    wroteDimension = true;
+                }
+
                 if (reader.IsStartElement)
                 {
                     writer.WriteStartElement(reader);
-                    if (!wroteDimension && reader.ElementType == typeof(Worksheet))
-                    {
-                        writer.WriteElement(new SheetDimension
-                        {
-                            Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture),
-                        });
-                        wroteDimension = true;
-                    }
                 }
                 else if (reader.IsEndElement)
                 {
                     writer.WriteEndElement();
+                    if (!wroteDimension && reader.ElementType == typeof(SheetProperties))
+                    {
+                        writer.WriteElement(dimension);
+                        wroteDimension = true;
+                    }
                 }
             }
         }
@@ -113,10 +119,51 @@ internal static class AccuracySheetStreamer
             .FirstOrDefault(item => item.Name == SheetName)
             ?? throw new InvalidDataException("报表缺少定位精度记录页。");
         var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
-        var dimension = worksheetPart.Worksheet.SheetDimension ?? worksheetPart.Worksheet.InsertAt(new SheetDimension(), 0);
-        dimension.Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture);
-        worksheetPart.Worksheet.Save();
+        var worksheet = worksheetPart.Worksheet;
+        if (worksheet.SheetDimension is { } existing)
+        {
+            existing.Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            var dimension = new SheetDimension
+            {
+                Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture),
+            };
+            if (worksheet.SheetProperties is { } properties)
+            {
+                worksheet.InsertAfter(dimension, properties);
+            }
+            else if (worksheet.SheetViews is { } views)
+            {
+                worksheet.InsertBefore(dimension, views);
+            }
+            else if (worksheet.SheetFormatProperties is { } format)
+            {
+                worksheet.InsertBefore(dimension, format);
+            }
+            else if (worksheet.Elements<Columns>().FirstOrDefault() is { } columns)
+            {
+                worksheet.InsertBefore(dimension, columns);
+            }
+            else if (worksheet.GetFirstChild<SheetData>() is { } data)
+            {
+                worksheet.InsertBefore(dimension, data);
+            }
+            else
+            {
+                worksheet.Append(dimension);
+            }
+        }
+
+        worksheet.Save();
     }
+
+    private static bool IsDimensionAnchor(Type elementType) =>
+        elementType == typeof(SheetViews)
+        || elementType == typeof(SheetFormatProperties)
+        || elementType == typeof(Columns)
+        || elementType == typeof(SheetData);
 
     private static void CaptureStyles(Row row, uint?[] styles)
     {
