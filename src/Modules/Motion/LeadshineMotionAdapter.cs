@@ -981,7 +981,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 Volatile.Read(ref _emergencyStopEpoch),
                 ReadAxisStop(axis.Config.Name),
                 cancellationToken,
-                checkStop: false)
+                checkStop: false,
+                checkAlarm: false)
             .ConfigureAwait(false);
         if (!waited.Success)
         {
@@ -1354,7 +1355,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         int estop,
         int axisStop,
         CancellationToken cancellationToken,
-        bool checkStop = true)
+        bool checkStop = true,
+        bool checkAlarm = true)
     {
         var deadline = _clock.GetUtcNow() + TimeSpan.FromSeconds(timeoutSeconds);
         var readFailures = 0;
@@ -1367,7 +1369,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 return FailAxis(axis, "运动被停止。");
             }
 
-            if (HasAlarm(axis))
+            if (checkAlarm && HasAlarm(axis))
             {
                 StopQuiet(axis);
                 return FailAxis(axis, $"轴 {axis.Config.Name} 运动报警。");
@@ -1865,7 +1867,16 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             }
 
             var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
-            File.Copy(axisFile, Path.Combine(backupDir, $"Axis.Json.{stamp}"), overwrite: false);
+            var rolling = Path.Combine(backupDir, $"Axis.Json.{stamp}");
+            var suffix = 0;
+            while (File.Exists(rolling))
+            {
+                suffix++;
+                rolling = Path.Combine(backupDir, $"Axis.Json.{stamp}-{suffix}");
+            }
+
+            File.Copy(axisFile, rolling, overwrite: false);
+            PruneAxisBackups(backupDir);
             WriteHomeOffset(axisFile, axisName, homeOffset);
             return OperationResult.Ok();
         }
@@ -1895,8 +1906,24 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 row["HomeOffset"] = homeOffset;
             }
 
-            File.WriteAllText(axisFile, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            var temp = axisFile + ".tmp";
+            File.WriteAllText(temp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, axisFile, overwrite: true);
             return;
+        }
+    }
+
+    private static void PruneAxisBackups(string backupDir)
+    {
+        var stale = new DirectoryInfo(backupDir)
+            .EnumerateFiles("Axis.Json.*")
+            .Where(file => !file.Name.Equals("Axis.Json.original", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(file => file.Name, StringComparer.Ordinal)
+            .Skip(10)
+            .ToList();
+        foreach (var extra in stale)
+        {
+            extra.Delete();
         }
     }
 

@@ -331,6 +331,79 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Stopping_an_alarmed_axis_succeeds_and_stop_all_continues()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+
+        driver.SetAxisIo(0, 0x01);
+        var stopped = await adapter.StopAxisAsync("AbsAxis");
+        Assert.True(stopped.Success, stopped.Message);
+
+        driver.SetAxisIo(0, 0x01);
+        driver.SetAxisIo(1, 0x01);
+        driver.Calls.Clear();
+        var stoppedAll = await adapter.StopAllAxesAsync();
+        Assert.True(stoppedAll.Success, stoppedAll.Message);
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:0:", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:1:", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:2:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Set_axis_zero_prunes_backups_to_original_plus_ten()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-backup-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Axis.Json"), """
+                {
+                  "Axes": [
+                    { "Name": "AbsAxis", "Channel": 0, "HomeKind": "AbsoluteEncoder", "HomeOrder": 1, "SlaveId": 4, "Address": 24831, "SubIndex": 0 },
+                    { "Name": "EcAxis", "Channel": 1, "HomeKind": "EtherCatServo", "HomeOrder": 2 },
+                    { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind) { NodeOdValue = 11 };
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+
+            for (var i = 0; i < 12; i++)
+            {
+                var zero = await adapter.SetAxisZeroAsync("AbsAxis", persistAxisJson: true);
+                Assert.True(zero.Success, zero.Message);
+            }
+
+            var backup = Path.Combine(directory.FullName, "Backup");
+            var files = Directory.GetFiles(backup).Select(Path.GetFileName).ToArray();
+            Assert.Contains("Axis.Json.original", files);
+            Assert.Equal(11, files.Length);
+            Assert.Equal(10, files.Count(name => !string.Equals(name, "Axis.Json.original", StringComparison.OrdinalIgnoreCase)));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Set_axis_zero_reads_node_od_and_clears_home()
     {
         var directory = Directory.CreateTempSubdirectory("agingtool-zero-");
