@@ -1,4 +1,8 @@
 using System.Windows;
+using AgingTool.App.Composition;
+using AgingTool.App.Navigation;
+using AgingTool.App.Services;
+using AgingTool.App.Views;
 using AgingTool.Shared.Infrastructure;
 using AgingTool.Shared.Kernel;
 using Prism.DryIoc;
@@ -9,20 +13,35 @@ namespace AgingTool.App;
 
 public partial class App : PrismApplication
 {
+    private readonly SingleInstanceGuard _singleInstance = new();
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // ARCH §2.6: single-instance mutex is the first startup check (AC-14.1).
+        if (!_singleInstance.TryAcquire())
+        {
+            MessageBox.Show(
+                SingleInstanceGuard.AlreadyRunningMessage,
+                "AgingTool",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
+
         // ARCH 2.6: configure Serilog before the rest of startup.
         AppLog.Configure(AppContext.BaseDirectory);
         base.OnStartup(e);
     }
 
-    protected override Window CreateShell() => new MainWindow();
+    protected override Window CreateShell() => Container.Resolve<MainWindow>();
 
     protected override void RegisterTypes(IContainerRegistry containerRegistry)
     {
         var orchestrator = new BackgroundServiceOrchestrator();
         containerRegistry.RegisterInstance(orchestrator);
         containerRegistry.RegisterInstance<IBackgroundServiceRegistry>(orchestrator);
+        AppShellRegistration.Register(containerRegistry);
     }
 
     protected override void ConfigureModuleCatalog(IModuleCatalog moduleCatalog)
@@ -37,6 +56,11 @@ public partial class App : PrismApplication
     {
         RunOrchestrator(static orchestrator => orchestrator.StartAsync());
         base.OnInitialized();
+
+        var regions = Container.Resolve<IRegionNavigator>();
+        ShellRegionLoader.LoadSidebars(regions);
+        Container.Resolve<IContentNavigator>().NavigateToDefault();
+        Container.Resolve<ViewModels.MainWindowViewModel>().RefreshFromAuth();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -52,6 +76,7 @@ public partial class App : PrismApplication
         }
         finally
         {
+            _singleInstance.Dispose();
             AppLog.Close();
         }
     }
