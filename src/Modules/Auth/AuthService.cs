@@ -1,7 +1,9 @@
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Contracts.Auth;
+using AgingTool.Shared.Contracts.Events;
 using AgingTool.Shared.Infrastructure;
+using Prism.Events;
 
 namespace AgingTool.Modules.Auth;
 
@@ -16,6 +18,7 @@ public sealed class AuthService : IAuthService
     private readonly AccountFileStore _store;
     private readonly TimeProvider _clock;
     private readonly IOperationLog? _operationLog;
+    private readonly IEventAggregator? _events;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private const int MaxTrackedFailureNames = 256;
 
@@ -32,7 +35,11 @@ public sealed class AuthService : IAuthService
     {
     }
 
-    internal AuthService(string programDirectory, TimeProvider? clock = null, IOperationLog? operationLog = null)
+    internal AuthService(
+        string programDirectory,
+        TimeProvider? clock = null,
+        IOperationLog? operationLog = null,
+        IEventAggregator? events = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(programDirectory);
         _store = new AccountFileStore(
@@ -40,6 +47,7 @@ public sealed class AuthService : IAuthService
             AppPaths.Combine(programDirectory, AppPaths.AccountsKeyFile));
         _clock = clock ?? TimeProvider.System;
         _operationLog = operationLog;
+        _events = events;
     }
 
     public AccountInfo? Current => _current;
@@ -169,7 +177,7 @@ public sealed class AuthService : IAuthService
         if (!AccountSigner.Verify(account, RequireKey()))
         {
             PasswordHasher.BurnUnknownUserTime(password);
-            return (FailLogin(name, "账号签名校验未通过。"), false);
+            return (FailLogin(name, "账号签名校验未通过。", signatureTampered: true), false);
         }
 
         var match = PasswordHasher.Verify(password, account.PasswordHash);
@@ -206,7 +214,9 @@ public sealed class AuthService : IAuthService
         var signatureOk = AccountSigner.Verify(admin, RequireKey());
         if (!signatureOk)
         {
-            TryAudit(LoginEntry(admin.UserName, "免密登录", "警告：管理员账号签名校验失败，维护快捷键仍允许登录。", success: false));
+            TryAudit(
+                LoginEntry(admin.UserName, "免密登录", "警告：管理员账号签名校验失败，维护快捷键仍允许登录。", success: false),
+                signatureTampered: true);
         }
 
         var match = PasswordHasher.Verify(AuthConstants.DefaultAdminPassword, admin.PasswordHash);
@@ -231,7 +241,9 @@ public sealed class AuthService : IAuthService
             return (false, false);
         }
 
+        var userName = _current.UserName;
         _current = null;
+        TryAudit(LoginEntry(userName, "登出", "已退出登录。", success: true));
         return (true, true);
     }
 
@@ -239,67 +251,70 @@ public sealed class AuthService : IAuthService
     {
         if (_current is null)
         {
-            return OperationResult.Fail("请先登录。");
+            return FailAccount(AuditUsers.System, "修改密码", "请先登录。");
         }
 
+        var actor = _current.UserName;
         if (newPassword.Length == 0)
         {
-            return OperationResult.Fail("密码不能为空。");
+            return FailAccount(actor, "修改密码", "密码不能为空。");
         }
 
         Reload();
         var account = Find(_current.UserName);
         if (account is null)
         {
-            return OperationResult.Fail("账号不存在。");
+            return FailAccount(actor, "修改密码", "账号不存在。");
         }
 
         if (!AccountSigner.Verify(account, RequireKey()))
         {
-            return OperationResult.Fail("账号签名校验失败，拒绝修改密码。");
+            return FailAccount(actor, "修改密码", "账号签名校验失败，拒绝修改密码。", signatureTampered: true);
         }
 
         if (PasswordHasher.Verify(oldPassword, account.PasswordHash) == PasswordMatch.None)
         {
-            return OperationResult.Fail("原密码不正确。");
+            return FailAccount(actor, "修改密码", "原密码不正确。");
         }
 
         ReplacePassword(account, newPassword);
+        TryAudit(LoginEntry(actor, "修改密码", "密码已修改。", success: true));
         return OperationResult.Ok("密码已修改。");
     }
 
     private OperationResult AddAccount(string? userName, string? password, UserRole role)
     {
+        var actor = ActorName();
         if (!HasPermission(Permission.ManageAccounts))
         {
-            return OperationResult.Fail("需要管理员权限。");
+            return FailAccount(actor, "添加账号", "需要管理员权限。");
         }
 
         if (!Enum.IsDefined(role))
         {
-            return OperationResult.Fail("角色无效。");
+            return FailAccount(actor, "添加账号", "角色无效。");
         }
 
         var name = userName?.Trim() ?? "";
         if (name.Length == 0)
         {
-            return OperationResult.Fail("用户名不能为空。");
+            return FailAccount(actor, "添加账号", "用户名不能为空。");
         }
 
         if (name.Length > AuthConstants.MaxUserNameLength)
         {
-            return OperationResult.Fail("用户名不能超过 32 个字符。");
+            return FailAccount(actor, "添加账号", "用户名不能超过 32 个字符。");
         }
 
         if (string.IsNullOrEmpty(password))
         {
-            return OperationResult.Fail("密码不能为空。");
+            return FailAccount(actor, "添加账号", "密码不能为空。");
         }
 
         Reload();
         if (Find(name) is not null)
         {
-            return OperationResult.Fail("用户名已存在。");
+            return FailAccount(actor, "添加账号", "用户名已存在。");
         }
 
         var account = new AccountRecord
@@ -311,85 +326,90 @@ public sealed class AuthService : IAuthService
         account.Signature = AccountSigner.Sign(account, RequireKey());
         _accounts.Add(account);
         _store.Save(_accounts);
+        TryAudit(LoginEntry(actor, "添加账号", "已添加账号 " + name + "。", success: true));
         return OperationResult.Ok("账号已添加。");
     }
 
     private OperationResult DeleteAccount(string? userName)
     {
+        var actor = ActorName();
         if (!HasPermission(Permission.ManageAccounts))
         {
-            return OperationResult.Fail("需要管理员权限。");
+            return FailAccount(actor, "删除账号", "需要管理员权限。");
         }
 
         var name = userName?.Trim() ?? "";
         if (name.Length == 0)
         {
-            return OperationResult.Fail("用户名不能为空。");
+            return FailAccount(actor, "删除账号", "用户名不能为空。");
         }
 
         Reload();
         var account = Find(name);
         if (account is null)
         {
-            return OperationResult.Fail("账号不存在。");
+            return FailAccount(actor, "删除账号", "账号不存在。");
         }
 
         if (_current is not null && NamesEqual(account.UserName, _current.UserName))
         {
-            return OperationResult.Fail("不能删除当前登录用户。");
+            return FailAccount(actor, "删除账号", "不能删除当前登录用户。");
         }
 
         if (IsBuiltIn(account.UserName))
         {
-            return OperationResult.Fail("不能删除内置管理员。");
+            return FailAccount(actor, "删除账号", "不能删除内置管理员。");
         }
 
         if (account.Role == UserRole.Admin && CountValidAdmins(account) == 0)
         {
-            return OperationResult.Fail("必须保留至少一名管理员。");
+            return FailAccount(actor, "删除账号", "必须保留至少一名管理员。");
         }
 
         _accounts.RemoveAll(item => NamesEqual(item.UserName, account.UserName));
         _store.Save(_accounts);
+        TryAudit(LoginEntry(actor, "删除账号", "已删除账号 " + account.UserName + "。", success: true));
         return OperationResult.Ok("账号已删除。");
     }
 
     private OperationResult ResetPassword(string? userName, string newPassword)
     {
+        var actor = ActorName();
         if (!HasPermission(Permission.ManageAccounts))
         {
-            return OperationResult.Fail("需要管理员权限。");
+            return FailAccount(actor, "重置密码", "需要管理员权限。");
         }
 
         if (newPassword.Length == 0)
         {
-            return OperationResult.Fail("密码不能为空。");
+            return FailAccount(actor, "重置密码", "密码不能为空。");
         }
 
         var name = userName?.Trim() ?? "";
         if (name.Length == 0)
         {
-            return OperationResult.Fail("用户名不能为空。");
+            return FailAccount(actor, "重置密码", "用户名不能为空。");
         }
 
         Reload();
         var account = Find(name);
         if (account is null)
         {
-            return OperationResult.Fail("账号不存在。");
+            return FailAccount(actor, "重置密码", "账号不存在。");
         }
 
         if (!AccountSigner.Verify(account, RequireKey()))
         {
-            return OperationResult.Fail("账号签名校验失败，拒绝重置密码。");
+            return FailAccount(actor, "重置密码", "账号签名校验失败，拒绝重置密码。", signatureTampered: true);
         }
 
         if (_current is not null && NamesEqual(account.UserName, _current.UserName))
         {
-            return OperationResult.Fail("不能重置当前登录用户的密码，请修改自己的密码。");
+            return FailAccount(actor, "重置密码", "不能重置当前登录用户的密码，请修改自己的密码。");
         }
 
         ReplacePassword(account, newPassword);
+        TryAudit(LoginEntry(actor, "重置密码", "已重置账号 " + account.UserName + " 的密码。", success: true));
         return OperationResult.Ok("密码已重置。");
     }
 
@@ -409,12 +429,25 @@ public sealed class AuthService : IAuthService
         return LoginResult.Succeeded(info, usesDefaultPassword, message);
     }
 
-    private LoginResult FailLogin(string userName, string message)
+    private LoginResult FailLogin(string userName, string message, bool signatureTampered = false)
     {
         var result = LoginResult.Failed(message);
-        TryAudit(LoginEntry(userName, "登录", message, success: false));
+        var action = message.Contains("锁定", StringComparison.Ordinal) ? "登录锁定" : "登录";
+        TryAudit(LoginEntry(userName, action, message, success: false), signatureTampered);
         return result;
     }
+
+    private OperationResult FailAccount(
+        string userName,
+        string action,
+        string message,
+        bool signatureTampered = false)
+    {
+        TryAudit(LoginEntry(userName, action, message, success: false), signatureTampered);
+        return OperationResult.Fail(message);
+    }
+
+    private string ActorName() => _current?.UserName ?? AuditUsers.System;
 
     private void Reload()
     {
@@ -428,7 +461,9 @@ public sealed class AuthService : IAuthService
         }
 
         _notice = load.Notice;
-        TryAudit(LoginEntry(AuditUsers.System, "账号文件校验", load.Notice, success: false));
+        TryAudit(
+            LoginEntry(AuditUsers.System, "账号文件校验", load.Notice, success: !load.NoticeIsWarning),
+            accountFileNotice: true);
     }
 
     private int CountValidAdmins(AccountRecord except) =>
@@ -490,9 +525,31 @@ public sealed class AuthService : IAuthService
         return _key;
     }
 
-    private void TryAudit(OperationLogWrite entry)
+    private void TryAudit(
+        OperationLogWrite entry,
+        bool signatureTampered = false,
+        bool accountFileNotice = false)
     {
-        if (_operationLog is null)
+        if (_events is not null)
+        {
+            try
+            {
+                _events.GetEvent<PubSubEvent<AuthAuditEvent>>().Publish(new AuthAuditEvent(
+                    entry.UserName ?? AuditUsers.System,
+                    entry.Category,
+                    entry.Action,
+                    entry.Detail,
+                    entry.Success,
+                    signatureTampered,
+                    accountFileNotice));
+            }
+            catch (Exception)
+            {
+                // Publishing must not block login or account maintenance.
+            }
+        }
+
+        if (_operationLog is null || _events is not null)
         {
             return;
         }
@@ -503,7 +560,7 @@ public sealed class AuthService : IAuthService
         }
         catch (NotImplementedException)
         {
-            // The Audit module still has the T4 placeholder. Recording starts when that placeholder is replaced.
+            // Direct recording is only for tests that inject IOperationLog without an event aggregator.
         }
     }
 

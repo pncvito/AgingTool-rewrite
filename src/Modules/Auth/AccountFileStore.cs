@@ -4,7 +4,7 @@ using AgingTool.Shared.Infrastructure;
 
 namespace AgingTool.Modules.Auth;
 
-internal sealed record AccountLoad(List<AccountRecord> Accounts, byte[] Key, string? Notice);
+internal sealed record AccountLoad(List<AccountRecord> Accounts, byte[] Key, string? Notice, bool NoticeIsWarning = false);
 
 /// <summary>
 /// Reads and writes <c>accounts.json</c> (a JSON array) and <c>accounts.key</c>.
@@ -72,6 +72,7 @@ internal sealed class AccountFileStore
         }
 
         string? notice = null;
+        var noticeIsWarning = false;
         if (accountsReset)
         {
             accounts = [CreateBuiltInAdmin(key)];
@@ -80,6 +81,7 @@ internal sealed class AccountFileStore
             if (!fresh)
             {
                 notice = "账号文件校验：账号文件缺失或损坏，已恢复默认管理员 admin。";
+                noticeIsWarning = true;
             }
         }
         else if (ResignAccounts(accounts, key, keyRebuilt))
@@ -88,9 +90,10 @@ internal sealed class AccountFileStore
             notice = keyRebuilt
                 ? "账号文件校验：账号密钥缺失或损坏，已为现有账号重新签名。"
                 : "账号文件校验：发现未签名的账号，已补写签名。";
+            noticeIsWarning = true;
         }
 
-        return new AccountLoad(accounts, key, notice);
+        return new AccountLoad(accounts, key, notice, noticeIsWarning);
     }
 
     /// <summary>

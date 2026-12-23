@@ -1,4 +1,5 @@
 using DryIoc;
+using Prism.Events;
 using Prism.Ioc;
 
 namespace AgingTool.Tests.Integration;
@@ -14,6 +15,7 @@ public sealed class DryIocPrismContainer : IContainerExtension<IContainer>
     public DryIocPrismContainer()
         : this(new Container(CreateRules()))
     {
+        RegisterInstance(typeof(IEventAggregator), new EventAggregator());
     }
 
     public DryIocPrismContainer(IContainer container)
