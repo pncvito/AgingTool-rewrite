@@ -1,0 +1,21 @@
+namespace AgingTool.App.Navigation;
+
+/// <summary>Navigation target names registered with Prism <c>RegisterForNavigation</c>.</summary>
+public static class ViewNames
+{
+    public const string Monitor = "MonitorView";
+
+    public const string Debug = "DebugView";
+
+    public const string Recipe = "RecipeView";
+
+    public const string History = "HistoryView";
+
+    public const string Audit = "AuditView";
+
+    public const string Accounts = "AccountsView";
+
+    public const string BoardPanel = "BoardPanelView";
+
+    public const string AlarmPanel = "AlarmPanelView";
+}

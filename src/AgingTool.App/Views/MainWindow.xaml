@@ -1,0 +1,95 @@
+<mah:MetroWindow x:Class="AgingTool.App.Views.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:mah="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
+                 xmlns:prism="http://prismlibrary.com/"
+                 xmlns:views="clr-namespace:AgingTool.App.Views"
+                 Title="AgingTool"
+                 Height="800"
+                 Width="1280"
+                 MinHeight="640"
+                 MinWidth="1024"
+                 WindowStartupLocation="CenterScreen"
+                 WindowTitleBrush="{DynamicResource Brush.TitleBar}"
+                 TitleForeground="{DynamicResource Brush.TitleBarText}"
+                 Background="{DynamicResource Brush.ContentBackground}"
+                 prism:ViewModelLocator.AutoWireViewModel="False">
+    <mah:MetroWindow.RightWindowCommands>
+        <mah:WindowCommands>
+            <TextBlock Text="{Binding BoardStatusText, StringFormat=板卡：{0}}"
+                       Style="{StaticResource TitleBarTextStyle}" />
+            <TextBlock Text="{Binding UserDisplay}"
+                       Style="{StaticResource TitleBarTextStyle}" />
+            <Button Content="切换用户"
+                    Command="{Binding SwitchUserCommand}"
+                    Margin="8,0"
+                    Foreground="{DynamicResource Brush.TitleBarText}" />
+        </mah:WindowCommands>
+    </mah:MetroWindow.RightWindowCommands>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="200" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="260" />
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column="0"
+                Background="{DynamicResource Brush.NavBackground}"
+                BorderBrush="{DynamicResource Brush.Border}"
+                BorderThickness="0,0,1,0">
+            <DockPanel>
+                <ItemsControl DockPanel.Dock="Bottom"
+                              ItemsSource="{Binding FooterNavItems}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Content="{Binding Title}"
+                                    Style="{StaticResource NavButtonSelectedStyle}"
+                                    IsEnabled="{Binding IsEnabled}"
+                                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=mah:MetroWindow}}"
+                                    CommandParameter="{Binding}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding PrimaryNavItems}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Content="{Binding Title}"
+                                    Style="{StaticResource NavButtonSelectedStyle}"
+                                    IsEnabled="{Binding IsEnabled}"
+                                    Command="{Binding DataContext.NavigateCommand, RelativeSource={RelativeSource AncestorType=mah:MetroWindow}}"
+                                    CommandParameter="{Binding}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Border>
+
+        <ContentControl Grid.Column="1"
+                        prism:RegionManager.RegionName="ContentRegion" />
+
+        <Grid Grid.Column="2"
+              Background="{DynamicResource Brush.SidebarBackground}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border BorderBrush="{DynamicResource Brush.Border}"
+                    BorderThickness="1,0,0,1">
+                <ContentControl prism:RegionManager.RegionName="BoardPanelRegion" />
+            </Border>
+            <Border Grid.Row="1"
+                    BorderBrush="{DynamicResource Brush.Border}"
+                    BorderThickness="1,0,0,0">
+                <ContentControl prism:RegionManager.RegionName="AlarmPanelRegion" />
+            </Border>
+        </Grid>
+
+        <views:ToastHostView Grid.Column="1"
+                             Grid.ColumnSpan="2"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Bottom"
+                             Margin="0,0,16,16"
+                             DataContext="{Binding ToastHost}" />
+    </Grid>
+</mah:MetroWindow>
