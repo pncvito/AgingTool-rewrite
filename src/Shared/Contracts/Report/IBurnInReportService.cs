@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using AgingTool.Shared.Contracts;
+using AgingTool.Shared.Contracts.History;
 
 namespace AgingTool.Shared.Contracts.Report;
 
@@ -28,4 +29,13 @@ public interface IBurnInReportService
     Task<OperationResult> SaveLineStationAsync(string lineStation, CancellationToken cancellationToken = default);
 
     Task GenerateAsync(DateOnly day, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 按查询导出历史 CSV。文件以 UTF-8 BOM 开头，字段经 <c>CsvField.Escape</c> 处理。
+    /// 导出筛选全量，不按界面 200 条截断。
+    /// </summary>
+    Task<OperationResult> ExportHistoryCsvAsync(
+        HistoryQuery query,
+        string filePath,
+        CancellationToken cancellationToken = default);
 }

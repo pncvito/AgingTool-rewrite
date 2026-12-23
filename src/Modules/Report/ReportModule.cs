@@ -1,4 +1,5 @@
-using AgingTool.Shared.Contracts;
+using AgingTool.Shared.Contracts.Aging;
+using AgingTool.Shared.Contracts.History;
 using AgingTool.Shared.Contracts.Report;
 using Prism.Ioc;
 using Prism.Modularity;
@@ -9,25 +10,17 @@ public sealed class ReportModule : IModule
 {
     public void RegisterTypes(IContainerRegistry containerRegistry)
     {
-        containerRegistry.RegisterSingleton<IBurnInReportService, BurnInReportService>();
+        // 保存线体时才读引擎状态。占位实现抛出 NotImplementedException 时，视为当前没有在老化。
+        // Report 先于 Aging 初始化，不能在构造函数里互解析。
+        containerRegistry.RegisterSingleton<IBurnInReportService>(provider =>
+            new BurnInReportService(
+                AppContext.BaseDirectory,
+                provider.Resolve<IHistoryService>(),
+                () => provider.Resolve<IAgingEngine>().State,
+                TimeProvider.System));
     }
 
     public void OnInitialized(IContainerProvider containerProvider)
     {
     }
-}
-
-/// <summary>组合根占位。报表生成在后续任务实现前，调用会抛出 <see cref="NotImplementedException"/>。</summary>
-public sealed class BurnInReportService : IBurnInReportService
-{
-    public string LineStation => throw Pending();
-
-    public Task<OperationResult> SaveLineStationAsync(
-        string lineStation,
-        CancellationToken cancellationToken = default) =>
-        throw Pending();
-
-    public Task GenerateAsync(DateOnly day, CancellationToken cancellationToken = default) => throw Pending();
-
-    private static NotImplementedException Pending() => new("IBurnInReportService 的业务实现尚未接入。");
 }
