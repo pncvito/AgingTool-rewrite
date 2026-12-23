@@ -22,6 +22,10 @@ public class OperationLogViewTests
         Assert.Contains("Header=\"结果\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Brush.Failure", xaml, StringComparison.Ordinal);
         Assert.Contains("Success", xaml, StringComparison.Ordinal);
+        Assert.Contains("BasedOn=\"{StaticResource MahApps.Styles.DataGridRow}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("MultiDataTrigger", xaml, StringComparison.Ordinal);
+        Assert.Contains("Path=IsSelected", xaml, StringComparison.Ordinal);
+        Assert.Contains("Language=\"zh-CN\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("#0B63CE", xaml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("AsyncDelegateCommand", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("CommunityToolkit.Mvvm", xaml, StringComparison.Ordinal);

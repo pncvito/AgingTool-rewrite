@@ -57,6 +57,7 @@
                            Foreground="{DynamicResource Brush.TextPrimary}" />
                 <DatePicker Grid.Row="0"
                             Grid.Column="1"
+                            Language="zh-CN"
                             SelectedDate="{Binding Day, Mode=TwoWay}"
                             Margin="0,0,16,8" />
 
@@ -132,12 +133,18 @@
                       RowBackground="{DynamicResource Brush.NavBackground}"
                       AlternatingRowBackground="{DynamicResource Brush.ContentBackground}">
                 <DataGrid.RowStyle>
-                    <Style TargetType="DataGridRow">
+                    <Style TargetType="DataGridRow"
+                           BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
                         <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding Success}" Value="False">
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding Success}" Value="False" />
+                                    <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}"
+                                               Value="False" />
+                                </MultiDataTrigger.Conditions>
                                 <Setter Property="Foreground" Value="{DynamicResource Brush.Failure}" />
-                            </DataTrigger>
+                            </MultiDataTrigger>
                         </Style.Triggers>
                     </Style>
                 </DataGrid.RowStyle>
