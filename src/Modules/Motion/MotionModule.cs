@@ -18,20 +18,6 @@ public sealed class MotionModule : IModule
     }
 }
 
-/// <summary>组合根占位。软行程读写在后续任务实现前，调用会抛出 <see cref="NotImplementedException"/>。</summary>
-public sealed class AxisTravelStore : IAxisTravelStore
-{
-    public IReadOnlyDictionary<string, AxisTravel> Load() => throw Pending();
-
-    public Task<OperationResult> SaveAxisAsync(
-        string axisName,
-        AxisTravel travel,
-        CancellationToken cancellationToken = default) =>
-        throw Pending();
-
-    private static NotImplementedException Pending() => new("IAxisTravelStore 的业务实现尚未接入。");
-}
-
 /// <summary>组合根占位。板卡适配在后续任务实现前，调用会抛出 <see cref="NotImplementedException"/>。</summary>
 public sealed class MotionAdapter : IMotionAdapter
 {
