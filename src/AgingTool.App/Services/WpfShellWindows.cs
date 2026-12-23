@@ -51,14 +51,17 @@ public sealed class WpfShellWindows : IShellWindows
     public void CloseLogin()
     {
         _loginAccepted = true;
-        if (_login is null)
+        if (_loginClosed || _login is null)
         {
+            _login = null;
+            _loginViewModel = null;
             return;
         }
 
         var login = _login;
         _login = null;
         _loginViewModel = null;
+        _loginClosed = true;
         login.Closed -= OnLoginClosed;
         login.Close();
     }
@@ -128,6 +131,12 @@ public sealed class WpfShellWindows : IShellWindows
     {
         if (_loginClosed)
         {
+            var auth = _container.Resolve<IAuthService>();
+            if (auth.Current is not null)
+            {
+                _ = auth.LogoutAsync();
+            }
+
             return;
         }
 
@@ -144,7 +153,10 @@ public sealed class WpfShellWindows : IShellWindows
     private void OnLoginClosed(object? sender, EventArgs e)
     {
         _loginClosed = true;
-        _loginViewModel?.CancelPendingLogin();
+        _login = null;
+        var viewModel = _loginViewModel;
+        _loginViewModel = null;
+        viewModel?.CancelPendingLogin();
         if (_loginAccepted)
         {
             return;

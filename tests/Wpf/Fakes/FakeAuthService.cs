@@ -35,10 +35,10 @@ internal sealed class FakeAuthService : IAuthService
     {
         if (LoginGate is not null)
         {
-            await LoginGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // Allow the login to commit even if the window closed, so tests can
+            // verify a late success is logged out instead of left signed in.
+            await LoginGate.Task.ConfigureAwait(false);
         }
-
-        cancellationToken.ThrowIfCancellationRequested();
         if (!_accounts.TryGetValue(userName ?? "", out var account) || account.Password != password)
         {
             return LoginResult.Failed("用户名或密码错误。");
@@ -49,7 +49,9 @@ internal sealed class FakeAuthService : IAuthService
         Current = new AccountInfo { UserName = userName!, Role = account.Role };
         CurrentChanged?.Invoke();
         var message = usesDefault ? "当前仍是初始密码，请尽快修改。" : "";
-        return LoginResult.Succeeded(Current, usesDefault, message);
+        var result = LoginResult.Succeeded(Current, usesDefault, message);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
     }
 
     public Task<LoginResult> LoginWithoutPasswordAsync(CancellationToken cancellationToken = default)

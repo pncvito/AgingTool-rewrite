@@ -12,6 +12,10 @@ internal sealed class FakeShellWindows : IShellWindows
 
     public bool LoginClosed { get; private set; }
 
+    public int CloseLoginCalls { get; private set; }
+
+    public int CloseCallsOnAlreadyClosedLogin { get; private set; }
+
     public event Action? MainWindowClosed;
 
     public void ShowLogin()
@@ -23,8 +27,21 @@ internal sealed class FakeShellWindows : IShellWindows
 
     public void HideLogin() => IsLoginVisible = false;
 
+    public void UserClosedLoginWindow()
+    {
+        IsLoginVisible = false;
+        LoginClosed = true;
+    }
+
     public void CloseLogin()
     {
+        CloseLoginCalls++;
+        if (LoginClosed)
+        {
+            CloseCallsOnAlreadyClosedLogin++;
+            throw new InvalidOperationException("Cannot close a closed window.");
+        }
+
         IsLoginVisible = false;
         LoginClosed = true;
     }

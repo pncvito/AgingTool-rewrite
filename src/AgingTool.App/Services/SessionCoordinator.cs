@@ -107,13 +107,19 @@ public sealed class SessionCoordinator : ISessionCoordinator
     public void CancelLogin()
     {
         _idleLock.Stop();
-        if (_auth.Current is not null)
+        try
         {
-            _ = _auth.LogoutAsync();
+            if (_auth.Current is not null)
+            {
+                _ = _auth.LogoutAsync();
+            }
         }
-
-        _windows.CloseLogin();
-        _windows.Shutdown();
+        finally
+        {
+            // The login window is already closed when the user dismisses it.
+            // Do not call Close() again; always shut down so the mutex is released.
+            _windows.Shutdown();
+        }
     }
 
     public void StopIdleLock() => _idleLock.Stop();

@@ -368,6 +368,33 @@ public class LoginAndIdleLockTests
 
         Assert.Equal(0, succeeded);
         Assert.False(login.IsBusy);
+        Assert.Null(auth.Current);
+    }
+
+    [Fact]
+    public void CancelLogin_shuts_down_when_the_login_window_is_already_closed()
+    {
+        using var world = SessionWorld.Create();
+        world.Session.Start();
+        world.Windows.UserClosedLoginWindow();
+
+        world.Session.CancelLogin();
+
+        Assert.True(world.Windows.ShutdownCalled);
+        Assert.Equal(0, world.Windows.CloseLoginCalls);
+        Assert.Equal(0, world.Windows.CloseCallsOnAlreadyClosedLogin);
+        Assert.False(world.Windows.IsLoginVisible);
+
+        var host = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Services", "WpfShellWindows.cs"));
+        Assert.Contains("_loginClosed", host, StringComparison.Ordinal);
+        Assert.Contains("if (_loginClosed || _login is null)", host, StringComparison.Ordinal);
+        var cancel = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Services", "SessionCoordinator.cs"));
+        var cancelIndex = cancel.IndexOf("public void CancelLogin()", StringComparison.Ordinal);
+        var stopIndex = cancel.IndexOf("public void StopIdleLock()", StringComparison.Ordinal);
+        Assert.True(cancelIndex >= 0 && stopIndex > cancelIndex);
+        var cancelBody = cancel[cancelIndex..stopIndex];
+        Assert.Contains("Shutdown()", cancelBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("CloseLogin()", cancelBody, StringComparison.Ordinal);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

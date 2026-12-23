@@ -143,6 +143,7 @@ public sealed class LoginWindowViewModel : BindableBase
             var result = await _auth.LoginAsync(UserName.Trim(), Password, cts.Token).ConfigureAwait(true);
             if (_cancelled || cts.IsCancellationRequested)
             {
+                await AbandonCommittedLoginAsync(result).ConfigureAwait(true);
                 return;
             }
 
@@ -150,7 +151,7 @@ public sealed class LoginWindowViewModel : BindableBase
         }
         catch (OperationCanceledException)
         {
-            // Window closed while the login call was in flight.
+            await AbandonCommittedLoginAsync(result: null).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -180,6 +181,7 @@ public sealed class LoginWindowViewModel : BindableBase
             var result = await _auth.LoginWithoutPasswordAsync(cts.Token).ConfigureAwait(true);
             if (_cancelled || cts.IsCancellationRequested)
             {
+                await AbandonCommittedLoginAsync(result).ConfigureAwait(true);
                 return;
             }
 
@@ -187,7 +189,7 @@ public sealed class LoginWindowViewModel : BindableBase
         }
         catch (OperationCanceledException)
         {
-            // Window closed while the maintenance login was in flight.
+            await AbandonCommittedLoginAsync(result: null).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -199,6 +201,14 @@ public sealed class LoginWindowViewModel : BindableBase
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private async Task AbandonCommittedLoginAsync(LoginResult? result)
+    {
+        if (result?.Success == true || _auth.Current is not null)
+        {
+            await _auth.LogoutAsync().ConfigureAwait(true);
         }
     }
 
