@@ -462,7 +462,7 @@ public sealed class AuthService : IAuthService
 
         _notice = load.Notice;
         TryAudit(
-            LoginEntry(AuditUsers.System, "账号文件校验", load.Notice, success: false),
+            LoginEntry(AuditUsers.System, "账号文件校验", load.Notice, success: !load.NoticeIsWarning),
             accountFileNotice: true);
     }
 

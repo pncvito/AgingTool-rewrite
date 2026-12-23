@@ -17,7 +17,6 @@ public sealed record AlarmChangedEvent(
 
 /// <summary>
 /// Auth 操作的审计载荷。由 <c>IAuthService</c> 发布，审计粘合订阅后写入操作日志。
-/// <see cref="SignatureTampered"/> 与 <see cref="AccountFileNotice"/> 同时驱动告警。
 /// </summary>
 public sealed record AuthAuditEvent(
     string UserName,

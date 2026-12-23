@@ -71,6 +71,7 @@ public class AuditGlueCompositionTests
             {
                 State = AgingEngineState.Faulted,
                 Operator = AuthConstants.BuiltInAdmin,
+                Message = "轴报警",
             }));
 
             GC.Collect();
@@ -91,11 +92,15 @@ public class AuditGlueCompositionTests
             Assert.Contains(entries, entry => entry.Action == "登出");
             Assert.Contains(entries, entry => entry.Action == "免密登录" && (entry.Detail ?? "").Contains("快捷键", StringComparison.Ordinal));
             Assert.Contains(entries, entry => (entry.Detail ?? "").Contains("签名", StringComparison.Ordinal));
-            Assert.Contains(entries, entry => entry.Action == "账号文件校验");
-            Assert.Contains(entries, entry => entry.Category == "告警");
-            Assert.Contains(entries, entry => entry.Category == "老化" && entry.Detail == "故障");
+            Assert.Contains(entries, entry => entry.Action == "账号文件校验" && entry.User == AuditUsers.System);
+            var raised = Assert.Single(entries, entry => entry.Action == "告警产生");
+            Assert.Equal("[错误] 安全门打开", raised.Detail);
+            Assert.False(raised.Success);
+            Assert.Equal(AuditUsers.System, raised.User);
+            Assert.Contains(entries, entry => entry.Action == "老化故障结束" && entry.Detail == "轴报警" && !entry.Success);
             Assert.Contains(entries, entry => entry.User == "operator" && entry.Action == "登录" && !entry.Success);
-            Assert.True(alarms.IsActive(AlarmCode.AccountIntegrity));
+            Assert.DoesNotContain(alarms.Active, alarm => alarm.Message.Contains("签名", StringComparison.Ordinal)
+                || alarm.Message.Contains("账号文件", StringComparison.Ordinal));
             Assert.True(alarms.IsActive(AlarmCode.SafetyDoorOpen));
         }
         finally
@@ -143,7 +148,7 @@ public class AuditGlueCompositionTests
             Assert.Contains(entries, entry => entry.Action == "登录" && entry.Success);
             Assert.Contains(entries, entry => entry.Action == "登出");
             Assert.Contains(entries, entry => entry.Action == "免密登录");
-            Assert.False(alarms.IsActive(AlarmCode.AccountIntegrity));
+            Assert.Empty(alarms.Active);
         }
         finally
         {

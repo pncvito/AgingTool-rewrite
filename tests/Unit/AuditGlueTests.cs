@@ -67,7 +67,7 @@ public class AuditGlueTests
     }
 
     [Fact]
-    public async Task Tampered_signature_writes_audit_and_raises_an_alarm()
+    public async Task Tampered_signature_writes_audit_without_raising_an_alarm()
     {
         using var world = GlueWorld.Create();
         await world.Glue.StartAsync(CancellationToken.None);
@@ -88,13 +88,12 @@ public class AuditGlueTests
 
         var entries = world.Query();
         Assert.Contains(entries, entry => (entry.Detail ?? "").Contains("签名", StringComparison.Ordinal) && !entry.Success);
-        Assert.Contains(entries, entry => entry.Category == "告警" && (entry.Detail ?? "").Contains("签名", StringComparison.Ordinal));
-        Assert.True(world.Alarms.IsActive(AlarmCode.AccountIntegrity));
-        Assert.Contains("签名", world.Alarms.Active.Single(alarm => alarm.Code == AlarmCode.AccountIntegrity).Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(entries, entry => entry.Category == "告警");
+        Assert.Empty(world.Alarms.Active);
     }
 
     [Fact]
-    public async Task AccountFileNotice_writes_audit_and_raises_an_alarm()
+    public async Task AccountFileNotice_writes_audit_without_raising_an_alarm()
     {
         using var world = GlueWorld.Create();
         await world.Glue.StartAsync(CancellationToken.None);
@@ -106,44 +105,86 @@ public class AuditGlueTests
 
         Assert.True(login.Success);
         Assert.NotNull(world.Auth.AccountFileNotice);
-        var entries = world.Query();
-        Assert.Contains(entries, entry => entry.Action == "账号文件校验" && (entry.Detail ?? "").Contains("校验", StringComparison.Ordinal));
-        Assert.Contains(entries, entry => entry.Category == "告警" && entry.Action == "产生告警");
-        Assert.True(world.Alarms.IsActive(AlarmCode.AccountIntegrity));
+        var notice = Assert.Single(world.Query(), entry => entry.Action == "账号文件校验");
+        Assert.Equal(world.Auth.AccountFileNotice, notice.Detail);
+        Assert.False(notice.Success);
+        Assert.Equal(AuditUsers.System, notice.User);
+        Assert.Empty(world.Alarms.Active);
+        Assert.DoesNotContain(world.Query(), entry => entry.Category == "告警");
     }
 
     [Fact]
-    public async Task Alarm_and_engine_events_write_audit_entries()
+    public async Task Alarm_and_engine_events_write_original_audit_entries()
+    {
+        using var world = GlueWorld.Create();
+        await world.Glue.StartAsync(CancellationToken.None);
+        await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
+
+        world.Alarms.Raise(AlarmCode.RecipeLoadFailed, AlarmSeverity.Warning, "配方损坏");
+        world.Alarms.Raise(AlarmCode.EmergencyStop, AlarmSeverity.Critical, "急停按下");
+        PublishState(world, AgingEngineState.Prechecking, "用户开始");
+        PublishState(world, AgingEngineState.Running, "预检通过");
+        PublishState(world, AgingEngineState.Running, "进度更新");
+        PublishState(world, AgingEngineState.Stopping, "用户停止");
+        PublishState(world, AgingEngineState.Stopped, "已收尾");
+        world.Alarms.Clear(AlarmCode.EmergencyStop);
+
+        var entries = world.Query();
+        var warning = Assert.Single(entries, entry => entry.Action == "告警产生" && (entry.Detail ?? "").Contains("配方损坏", StringComparison.Ordinal));
+        Assert.Equal("[警告] 配方损坏", warning.Detail);
+        Assert.True(warning.Success);
+        Assert.Equal(AuditUsers.System, warning.User);
+
+        var raised = Assert.Single(entries, entry => entry.Action == "告警产生" && (entry.Detail ?? "").Contains("急停按下", StringComparison.Ordinal));
+        Assert.Equal("[严重] 急停按下", raised.Detail);
+        Assert.False(raised.Success);
+        Assert.Equal(AuditUsers.System, raised.User);
+
+        var cleared = Assert.Single(entries, entry => entry.Action == "告警清除");
+        Assert.Equal("急停按下", cleared.Detail);
+        Assert.True(cleared.Success);
+        Assert.Equal(AuditUsers.System, cleared.User);
+
+        var start = Assert.Single(entries, entry => entry.Action == "开始老化");
+        Assert.Equal("用户开始", start.Detail);
+        Assert.True(start.Success);
+        Assert.Equal(AuthConstants.BuiltInAdmin, start.User);
+
+        var running = Assert.Single(entries, entry => entry.Action == "老化运行中");
+        Assert.Equal("预检通过", running.Detail);
+        Assert.Equal(AuditUsers.System, running.User);
+
+        var stopping = Assert.Single(entries, entry => entry.Action == "停止老化");
+        Assert.Equal("用户停止", stopping.Detail);
+        Assert.Equal(AuthConstants.BuiltInAdmin, stopping.User);
+
+        var stopped = Assert.Single(entries, entry => entry.Action == "老化结束");
+        Assert.Equal("已收尾", stopped.Detail);
+        Assert.Equal(AuditUsers.System, stopped.User);
+    }
+
+    [Fact]
+    public async Task Precheck_failure_and_faulted_states_use_original_actions()
     {
         using var world = GlueWorld.Create();
         await world.Glue.StartAsync(CancellationToken.None);
 
-        world.Alarms.Raise(AlarmCode.EmergencyStop, AlarmSeverity.Critical, "急停按下");
-        world.Events.GetEvent<PubSubEvent<AgingRunUpdatedEvent>>().Publish(new AgingRunUpdatedEvent(new AgingRunData
-        {
-            State = AgingEngineState.Running,
-            Operator = "admin",
-        }));
-        world.Events.GetEvent<PubSubEvent<AgingRunUpdatedEvent>>().Publish(new AgingRunUpdatedEvent(new AgingRunData
-        {
-            State = AgingEngineState.Running,
-            Operator = "admin",
-            Progress = 0.4,
-        }));
-        world.Events.GetEvent<PubSubEvent<AgingSessionFinishedEvent>>().Publish(
-            new AgingSessionFinishedEvent(new AgingSessionRecord
-            {
-                Id = "run-1",
-                Operator = "admin",
-                IsSuccess = true,
-            }));
-        world.Alarms.Clear(AlarmCode.EmergencyStop);
+        PublishState(world, AgingEngineState.Prechecking, "用户开始");
+        PublishState(world, AgingEngineState.Faulted, "启动失败");
+        PublishState(world, AgingEngineState.Idle, null);
+        PublishState(world, AgingEngineState.Prechecking, "再次开始");
+        PublishState(world, AgingEngineState.Faulted, "轴报警");
 
         var entries = world.Query();
-        Assert.Contains(entries, entry => entry.Category == "告警" && entry.Action == "产生告警" && (entry.Detail ?? "").Contains("急停", StringComparison.Ordinal));
-        Assert.Contains(entries, entry => entry.Category == "告警" && entry.Action == "清除告警");
-        Assert.Single(entries, entry => entry.Category == "老化" && entry.Action == "状态" && entry.Detail == "运行");
-        Assert.Contains(entries, entry => entry.Category == "老化" && entry.Action == "结束" && (entry.Detail ?? "").Contains("run-1", StringComparison.Ordinal));
+        var startFailed = Assert.Single(entries, entry => entry.Action == "开始老化失败");
+        Assert.Equal("启动失败", startFailed.Detail);
+        Assert.False(startFailed.Success);
+        Assert.Equal(AuditUsers.System, startFailed.User);
+
+        var faulted = Assert.Single(entries, entry => entry.Action == "老化故障结束");
+        Assert.Equal("轴报警", faulted.Detail);
+        Assert.False(faulted.Success);
+        Assert.Equal(AuditUsers.System, faulted.User);
     }
 
     [Fact]
@@ -176,7 +217,7 @@ public class AuditGlueTests
             Log = new OperationLog(root);
             Alarms = new AlarmService(Events);
             Auth = new AuthService(root, events: Events);
-            Glue = new AuditGlue(Events, Log, Alarms);
+            Glue = new AuditGlue(Events, Log, Auth);
         }
 
         public string Root { get; }
@@ -189,14 +230,25 @@ public class AuditGlueTests
 
         public AuthService Auth { get; private set; }
 
-        public AuditGlue Glue { get; }
+        public AuditGlue Glue { get; private set; }
 
         public string AccountsPath => Path.Combine(Root, "Data", "Auth", "accounts.json");
 
         public static GlueWorld Create() =>
             new(Directory.CreateTempSubdirectory("agingtool-glue-").FullName);
 
-        public void RestartAuth() => Auth = new AuthService(Root, events: Events);
+        public void RestartAuth()
+        {
+            Auth = new AuthService(Root, events: Events);
+            GlueStopAndRecreate();
+        }
+
+        private void GlueStopAndRecreate()
+        {
+            Glue.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Glue = new AuditGlue(Events, Log, Auth);
+            Glue.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+        }
 
         public IReadOnlyList<OperationLogEntry> Query() => Log.Query(new AuditQuery()).Entries;
 
@@ -205,5 +257,15 @@ public class AuditGlueTests
             Glue.StopAsync(CancellationToken.None).GetAwaiter().GetResult();
             Directory.Delete(Root, recursive: true);
         }
+    }
+
+    private static void PublishState(GlueWorld world, AgingEngineState state, string? reason)
+    {
+        world.Events.GetEvent<PubSubEvent<AgingRunUpdatedEvent>>().Publish(new AgingRunUpdatedEvent(new AgingRunData
+        {
+            State = state,
+            Operator = "admin",
+            Message = reason,
+        }));
     }
 }

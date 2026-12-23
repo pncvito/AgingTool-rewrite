@@ -1,6 +1,7 @@
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Alarm;
 using AgingTool.Shared.Contracts.Audit;
+using AgingTool.Shared.Contracts.Auth;
 using AgingTool.Shared.Contracts.Events;
 using AgingTool.Shared.Kernel;
 using Prism.Events;
@@ -9,14 +10,14 @@ using Serilog;
 namespace AgingTool.Modules.Audit;
 
 /// <summary>
-/// 把 Auth、告警和老化关键事件写入操作日志，并在账号签名或账号文件告警时 Raise 告警。
+/// 把 Auth、告警和老化状态变化写入操作日志。
 /// 后台订阅使用 <see cref="ThreadOption.PublisherThread"/>，并保留订阅令牌，避免弱引用被回收。
 /// </summary>
 public sealed class AuditGlue : IBackgroundService
 {
     private readonly IEventAggregator _events;
     private readonly IOperationLog _operationLog;
-    private readonly IAlarmService _alarms;
+    private readonly IAuthService _auth;
     private readonly ILogger _log;
     private readonly object _gate = new();
     private readonly List<SubscriptionToken> _tokens = [];
@@ -24,23 +25,23 @@ public sealed class AuditGlue : IBackgroundService
     private Dictionary<AlarmCode, AlarmInfo> _activeAlarms = [];
     private bool _started;
 
-    public AuditGlue(IEventAggregator events, IOperationLog operationLog, IAlarmService alarms)
-        : this(events, operationLog, alarms, null)
+    public AuditGlue(IEventAggregator events, IOperationLog operationLog, IAuthService auth)
+        : this(events, operationLog, auth, null)
     {
     }
 
     internal AuditGlue(
         IEventAggregator events,
         IOperationLog operationLog,
-        IAlarmService alarms,
+        IAuthService auth,
         ILogger? logger)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(operationLog);
-        ArgumentNullException.ThrowIfNull(alarms);
+        ArgumentNullException.ThrowIfNull(auth);
         _events = events;
         _operationLog = operationLog;
-        _alarms = alarms;
+        _auth = auth;
         _log = logger ?? Log.Logger;
     }
 
@@ -57,7 +58,6 @@ public sealed class AuditGlue : IBackgroundService
             Subscribe<AuthAuditEvent>(OnAuth);
             Subscribe<AlarmChangedEvent>(OnAlarm);
             Subscribe<AgingRunUpdatedEvent>(OnRunUpdated);
-            Subscribe<AgingSessionFinishedEvent>(OnSessionFinished);
             _started = true;
         }
 
@@ -110,21 +110,6 @@ public sealed class AuditGlue : IBackgroundService
             payload.Detail,
             payload.Success,
             payload.UserName);
-
-        if (payload.SignatureTampered)
-        {
-            _alarms.Raise(
-                AlarmCode.AccountIntegrity,
-                AlarmSeverity.Error,
-                payload.Detail ?? "账号签名校验未通过。");
-        }
-        else if (payload.AccountFileNotice)
-        {
-            _alarms.Raise(
-                AlarmCode.AccountIntegrity,
-                AlarmSeverity.Warning,
-                payload.Detail ?? "账号文件校验告警。");
-        }
     }
 
     private void OnAlarm(AlarmChangedEvent payload)
@@ -141,20 +126,20 @@ public sealed class AuditGlue : IBackgroundService
 
             Record(
                 "告警",
-                "产生告警",
-                $"{alarm.Code} {alarm.Severity} {alarm.Message}",
-                success: false,
+                "告警产生",
+                $"[{SeverityText(alarm.Severity)}] {alarm.Message}",
+                success: alarm.Severity == AlarmSeverity.Warning,
                 AuditUsers.System);
         }
 
-        foreach (var code in _activeAlarms.Keys)
+        foreach (var previous in _activeAlarms.Values)
         {
-            if (current.ContainsKey(code))
+            if (current.ContainsKey(previous.Code))
             {
                 continue;
             }
 
-            Record("告警", "清除告警", code.ToString(), success: true, AuditUsers.System);
+            Record("告警", "告警清除", previous.Message, success: true, AuditUsers.System);
         }
 
         _activeAlarms = current;
@@ -162,32 +147,35 @@ public sealed class AuditGlue : IBackgroundService
 
     private void OnRunUpdated(AgingRunUpdatedEvent payload)
     {
-        var state = payload.Run.State;
-        if (_lastEngineState == state)
+        var newState = payload.Run.State;
+        var oldState = _lastEngineState;
+        if (oldState == newState)
         {
             return;
         }
 
-        _lastEngineState = state;
+        _lastEngineState = newState;
+        var reason = payload.Run.Message;
+        if (oldState == AgingEngineState.Prechecking
+            && reason is "启动失败" or "启动已取消" or "引擎已释放")
+        {
+            Record("老化", "开始老化失败", reason, success: false, AuditUsers.System);
+            return;
+        }
+
+        var (action, byUser, success) = MapState(newState, reason);
         Record(
             "老化",
-            "状态",
-            StateText(state),
-            success: state is not AgingEngineState.Faulted,
-            string.IsNullOrWhiteSpace(payload.Run.Operator) ? AuditUsers.System : payload.Run.Operator);
+            action,
+            reason,
+            success,
+            byUser ? CurrentUserOrSystem() : AuditUsers.System);
     }
 
-    private void OnSessionFinished(AgingSessionFinishedEvent payload)
+    private string CurrentUserOrSystem()
     {
-        var session = payload.Session;
-        Record(
-            "老化",
-            "结束",
-            string.IsNullOrWhiteSpace(session.FailureReason)
-                ? session.Id
-                : session.Id + " " + session.FailureReason,
-            session.IsSuccess,
-            string.IsNullOrWhiteSpace(session.Operator) ? AuditUsers.System : session.Operator);
+        var name = _auth.Current?.UserName;
+        return string.IsNullOrWhiteSpace(name) ? AuditUsers.System : name;
     }
 
     private void Record(string category, string action, string? detail, bool success, string? userName)
@@ -202,15 +190,22 @@ public sealed class AuditGlue : IBackgroundService
         });
     }
 
-    private static string StateText(AgingEngineState state) => state switch
+    private static (string Action, bool ByUser, bool Success) MapState(AgingEngineState state, string? reason) => state switch
     {
-        AgingEngineState.Idle => "空闲",
-        AgingEngineState.Prechecking => "预检",
-        AgingEngineState.Running => "运行",
-        AgingEngineState.Paused => "暂停",
-        AgingEngineState.Stopping => "停止中",
-        AgingEngineState.Stopped => "已停止",
-        AgingEngineState.Faulted => "故障",
-        _ => state.ToString(),
+        AgingEngineState.Prechecking => ("开始老化", true, true),
+        AgingEngineState.Running => ("老化运行中", false, true),
+        AgingEngineState.Paused => ("老化暂停", true, true),
+        AgingEngineState.Stopping => ("停止老化", reason == "用户停止", true),
+        AgingEngineState.Stopped => ("老化结束", false, true),
+        AgingEngineState.Faulted => ("老化故障结束", false, false),
+        _ => (state.ToString(), false, true),
+    };
+
+    private static string SeverityText(AlarmSeverity severity) => severity switch
+    {
+        AlarmSeverity.Warning => "警告",
+        AlarmSeverity.Error => "错误",
+        AlarmSeverity.Critical => "严重",
+        _ => severity.ToString(),
     };
 }

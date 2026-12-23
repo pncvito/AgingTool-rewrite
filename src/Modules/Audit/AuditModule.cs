@@ -1,5 +1,5 @@
-using AgingTool.Shared.Contracts.Alarm;
 using AgingTool.Shared.Contracts.Audit;
+using AgingTool.Shared.Contracts.Auth;
 using AgingTool.Shared.Kernel;
 using Prism.Events;
 using Prism.Ioc;
@@ -17,7 +17,7 @@ public sealed class AuditModule : IModule
             new AuditGlue(
                 provider.Resolve<IEventAggregator>(),
                 provider.Resolve<IOperationLog>(),
-                provider.Resolve<IAlarmService>()));
+                provider.Resolve<IAuthService>()));
     }
 
     public void OnInitialized(IContainerProvider containerProvider)
