@@ -19,6 +19,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     private readonly Dictionary<string, bool> _inputs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> _outputs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (double SafetyDistance, double MaxTravel)> _searches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (double Min, double Max)> _strokes = new(StringComparer.Ordinal);
 
     private MotionConfigProjection _config;
     private MotionConnectionState _state = MotionConnectionState.Disconnected;
@@ -104,6 +105,17 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     public bool FailCylinderMoves { get; set; }
 
     public bool FailSearch { get; set; }
+
+    /// <summary>点动中读取状态时立刻走到行程端并置限位。寻限位测试打开它。</summary>
+    public bool AutoHitLimitsOnJog { get; set; }
+
+    public double? LastJogVelocity { get; private set; }
+
+    public double? LastMoveVelocity { get; private set; }
+
+    public int StopAxisCalls { get; private set; }
+
+    public int EmergencyStopCalls { get; private set; }
 
     public bool FailSafetyRead { get; set; }
 
@@ -196,7 +208,17 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     public AxisStatus? GetAxisStatus(string axisName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
-        return Exclusive(() => AxisCore(axisName)?.Snapshot());
+        return Exclusive(() =>
+        {
+            var axis = AxisCore(axisName);
+            if (axis is null)
+            {
+                return null;
+            }
+
+            ApplyJogLimits(axis);
+            return axis.Snapshot();
+        });
     }
 
     public IReadOnlyList<AxisStatus> ReadAxisStatuses() =>
@@ -464,6 +486,16 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
     }
 
+    /// <summary>设置寻限位用的机械行程。打开 <see cref="AutoHitLimitsOnJog"/> 后点动会走到该端。</summary>
+    public void SetStroke(string axisName, double min, double max)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
+        lock (_gate)
+        {
+            _strokes[axisName] = (min, max);
+        }
+    }
+
     public bool TryGetLastSearch(string axisName, out double safetyDistance, out double maxTravel)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
@@ -703,6 +735,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
 
         if (!waitForInPosition)
         {
+            LastMoveVelocity = velocity;
             axis.Moving = true;
             return OperationResult.Ok();
         }
@@ -713,10 +746,19 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return unreadable;
         }
 
+        LastMoveVelocity = velocity;
         axis.Command = position;
         axis.Encoder = position;
         axis.Moving = false;
+        axis.PositiveLimit = false;
+        axis.NegativeLimit = false;
         axis.Error = null;
+        if (_strokes.TryGetValue(axisName, out var stroke))
+        {
+            axis.PositiveLimit = position >= stroke.Max;
+            axis.NegativeLimit = position <= stroke.Min;
+        }
+
         return OperationResult.Ok();
     }
 
@@ -745,6 +787,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
 
         axis.LastJog = direction;
         axis.Moving = true;
+        LastJogVelocity = velocity;
         return OperationResult.Ok();
     }
 
@@ -755,6 +798,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return failure;
         }
 
+        StopAxisCalls++;
         var axis = AxisCore(axisName);
         if (axis is null)
         {
@@ -803,6 +847,8 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         {
             return failure;
         }
+
+        EmergencyStopCalls++;
 
         foreach (var axis in _axes.Values)
         {
@@ -1221,6 +1267,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         _inputs.Clear();
         _outputs.Clear();
         _searches.Clear();
+        _strokes.Clear();
 
         var axisNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var info in _config.Axes)
@@ -1334,6 +1381,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         {
             if (_axes.TryGetValue(info.Name, out var axis))
             {
+                ApplyJogLimits(axis);
                 statuses.Add(axis.Snapshot());
             }
         }
@@ -1358,6 +1406,34 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
 
         return statuses;
+    }
+
+    private void ApplyJogLimits(AxisRuntime axis)
+    {
+        if (!AutoHitLimitsOnJog || !axis.Moving || axis.LastJog is null)
+        {
+            return;
+        }
+
+        if (!_strokes.TryGetValue(axis.Info.Name, out var stroke))
+        {
+            stroke = (-200, 200);
+        }
+
+        if (axis.LastJog == JogDirection.Positive)
+        {
+            axis.Command = stroke.Max;
+            axis.Encoder = stroke.Max;
+            axis.PositiveLimit = true;
+            axis.NegativeLimit = false;
+        }
+        else
+        {
+            axis.Command = stroke.Min;
+            axis.Encoder = stroke.Min;
+            axis.PositiveLimit = false;
+            axis.NegativeLimit = true;
+        }
     }
 
     private AxisRuntime? AxisCore(string axisName) =>
