@@ -15,4 +15,7 @@ public static class SafetyLimits
 
     /// <summary>连续成功这么多次才清除安全输入读取失败告警。</summary>
     public const int SafetyReadRecoveryCount = 5;
+
+    /// <summary>三色灯状态不变时重写输出的间隔。</summary>
+    public static readonly TimeSpan TowerRewriteInterval = TimeSpan.FromSeconds(5);
 }
