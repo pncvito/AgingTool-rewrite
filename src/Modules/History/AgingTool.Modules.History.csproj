@@ -14,9 +14,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
+    <InternalsVisibleTo Include="AgingTool.Tests.Integration" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Prism.Core" />
+    <PackageReference Include="Serilog" />
   </ItemGroup>
 </Project>

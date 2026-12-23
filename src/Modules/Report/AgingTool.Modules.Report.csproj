@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
+    <InternalsVisibleTo Include="AgingTool.Tests.Integration" />
   </ItemGroup>
 
   <ItemGroup>
