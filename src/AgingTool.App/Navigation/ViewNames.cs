@@ -11,7 +11,10 @@ public static class ViewNames
 
     public const string History = "HistoryView";
 
-    public const string Audit = "AuditView";
+    public const string OperationLog = "OperationLogView";
+
+    /// <summary>Permission catalog alias for the operation-log page.</summary>
+    public const string Audit = OperationLog;
 
     public const string Accounts = "AccountsView";
 

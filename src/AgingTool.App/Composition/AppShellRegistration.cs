@@ -35,7 +35,7 @@ public static class AppShellRegistration
         containerRegistry.RegisterForNavigation<DebugView, DebugViewModel>(ViewNames.Debug);
         containerRegistry.RegisterForNavigation<RecipeView, RecipeViewModel>(ViewNames.Recipe);
         containerRegistry.RegisterForNavigation<HistoryView, HistoryViewModel>(ViewNames.History);
-        containerRegistry.RegisterForNavigation<AuditView, AuditViewModel>(ViewNames.Audit);
+        containerRegistry.RegisterForNavigation<OperationLogView, OperationLogViewModel>(ViewNames.OperationLog);
         containerRegistry.RegisterForNavigation<AccountsView, AccountsViewModel>(ViewNames.Accounts);
         containerRegistry.RegisterForNavigation<BoardPanelView, BoardPanelViewModel>(ViewNames.BoardPanel);
         containerRegistry.RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>(ViewNames.AlarmPanel);

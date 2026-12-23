@@ -31,6 +31,8 @@
     <SolidColorBrush x:Key="Brush.ToastWarning" Color="#B45309" />
     <SolidColorBrush x:Key="Brush.ToastError" Color="#B42318" />
     <SolidColorBrush x:Key="Brush.ToastBackground" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Brush.Failure" Color="#B42318" />
+    <SolidColorBrush x:Key="Brush.IntegrityBannerBackground" Color="#FDECEC" />
 
     <Style x:Key="NavButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="{DynamicResource Brush.NavBackground}" />
