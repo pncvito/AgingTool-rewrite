@@ -7,6 +7,7 @@ namespace AgingTool.Modules.Report;
 
 /// <summary>
 /// 精度页在 ClosedXML 写入表头和首行之后，用 Open XML 读写器流式追加其余行（ARCH §1.3 / §8）。
+/// 流式行沿用第 2 行各列的样式索引，日期和小数格式才不会丢。
 /// </summary>
 internal static class AccuracySheetStreamer
 {
@@ -28,6 +29,9 @@ internal static class AccuracySheetStreamer
         var replacement = workbookPart.AddNewPart<WorksheetPart>();
 
         var nextRow = 2;
+        var styles = new uint?[19];
+        var lastRow = 2 + rows.Count;
+        var wroteDimension = false;
         using (var reader = OpenXmlReader.Create(worksheetPart))
         using (var writer = OpenXmlWriter.Create(replacement))
         {
@@ -36,6 +40,11 @@ internal static class AccuracySheetStreamer
                 if (reader.ElementType == typeof(Row) && reader.IsStartElement)
                 {
                     var row = (Row)reader.LoadCurrentElement()!;
+                    if (row.RowIndex?.Value == 2)
+                    {
+                        CaptureStyles(row, styles);
+                    }
+
                     if (row.RowIndex?.Value is { } index && index >= nextRow)
                     {
                         nextRow = (int)index + 1;
@@ -49,7 +58,7 @@ internal static class AccuracySheetStreamer
                 {
                     foreach (var item in rows)
                     {
-                        writer.WriteElement(CreateRow(nextRow, item));
+                        writer.WriteElement(CreateRow(nextRow, item, styles));
                         nextRow++;
                     }
 
@@ -57,9 +66,32 @@ internal static class AccuracySheetStreamer
                     continue;
                 }
 
+                if (reader.ElementType == typeof(SheetDimension) && reader.IsStartElement)
+                {
+                    reader.LoadCurrentElement();
+                    if (!wroteDimension)
+                    {
+                        writer.WriteElement(new SheetDimension
+                        {
+                            Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture),
+                        });
+                        wroteDimension = true;
+                    }
+
+                    continue;
+                }
+
                 if (reader.IsStartElement)
                 {
                     writer.WriteStartElement(reader);
+                    if (!wroteDimension && reader.ElementType == typeof(Worksheet))
+                    {
+                        writer.WriteElement(new SheetDimension
+                        {
+                            Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture),
+                        });
+                        wroteDimension = true;
+                    }
                 }
                 else if (reader.IsEndElement)
                 {
@@ -68,10 +100,8 @@ internal static class AccuracySheetStreamer
             }
         }
 
-        var lastRow = nextRow - 1;
         sheet.Id = workbookPart.GetIdOfPart(replacement);
         workbookPart.DeletePart(worksheetPart);
-        SetDimension(replacement, lastRow);
         workbookPart.Workbook.Save();
     }
 
@@ -83,57 +113,103 @@ internal static class AccuracySheetStreamer
             .FirstOrDefault(item => item.Name == SheetName)
             ?? throw new InvalidDataException("报表缺少定位精度记录页。");
         var worksheetPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id!);
-        SetDimension(worksheetPart, lastRow);
-    }
-
-    private static void SetDimension(WorksheetPart worksheetPart, int lastRow)
-    {
         var dimension = worksheetPart.Worksheet.SheetDimension ?? worksheetPart.Worksheet.InsertAt(new SheetDimension(), 0);
         dimension.Reference = "A1:R" + lastRow.ToString(CultureInfo.InvariantCulture);
         worksheetPart.Worksheet.Save();
     }
 
-    private static Row CreateRow(int rowIndex, AccuracySheetRow item)
+    private static void CaptureStyles(Row row, uint?[] styles)
+    {
+        foreach (var cell in row.Elements<Cell>())
+        {
+            var column = ColumnIndex(cell.CellReference?.Value);
+            if (column is >= 1 and <= 18 && cell.StyleIndex?.Value is { } style)
+            {
+                styles[column] = style;
+            }
+        }
+    }
+
+    private static Row CreateRow(int rowIndex, AccuracySheetRow item, uint?[] styles)
     {
         var row = new Row { RowIndex = (uint)rowIndex };
         var column = 1;
-        row.Append(NumberCell(column++, rowIndex, item.Index));
-        row.Append(NumberCell(column++, rowIndex, item.Time.ToOADate()));
-        row.Append(TextCell(column++, rowIndex, item.Shift));
-        row.Append(NumberCell(column++, rowIndex, item.CompletedCycles));
-        row.Append(NumberCell(column++, rowIndex, item.Cycle));
-        row.Append(TextCell(column++, rowIndex, item.AxisGroup));
-        row.Append(TextCell(column++, rowIndex, item.AxisName));
-        row.Append(TextCell(column++, rowIndex, item.SpeedName));
-        row.Append(NumberCell(column++, rowIndex, item.SpeedValue));
-        row.Append(NumberCell(column++, rowIndex, item.AccTime));
-        row.Append(NumberCell(column++, rowIndex, item.DecTime));
-        row.Append(TextCell(column++, rowIndex, item.LoadStatus));
-        row.Append(TextCell(column++, rowIndex, item.Target));
-        row.Append(NumberCell(column++, rowIndex, item.TargetPos));
-        row.Append(NumberCell(column++, rowIndex, item.ActualPos));
-        row.Append(NumberCell(column++, rowIndex, item.Deviation));
-        row.Append(NumberCell(column++, rowIndex, item.AccuracyTolerance));
-        row.Append(TextCell(column, rowIndex, item.Result));
+        row.Append(NumberCell(column++, rowIndex, item.Index, styles));
+        row.Append(NumberCell(column++, rowIndex, item.Time.ToOADate(), styles));
+        row.Append(TextCell(column++, rowIndex, item.Shift, styles));
+        row.Append(NumberCell(column++, rowIndex, item.CompletedCycles, styles));
+        row.Append(NumberCell(column++, rowIndex, item.Cycle, styles));
+        row.Append(TextCell(column++, rowIndex, item.AxisGroup, styles));
+        row.Append(TextCell(column++, rowIndex, item.AxisName, styles));
+        row.Append(TextCell(column++, rowIndex, item.SpeedName, styles));
+        row.Append(NumberCell(column++, rowIndex, item.SpeedValue, styles));
+        row.Append(NumberCell(column++, rowIndex, item.AccTime, styles));
+        row.Append(NumberCell(column++, rowIndex, item.DecTime, styles));
+        row.Append(TextCell(column++, rowIndex, item.LoadStatus, styles));
+        row.Append(TextCell(column++, rowIndex, item.Target, styles));
+        row.Append(NumberCell(column++, rowIndex, item.TargetPos, styles));
+        row.Append(NumberCell(column++, rowIndex, item.ActualPos, styles));
+        row.Append(NumberCell(column++, rowIndex, item.Deviation, styles));
+        row.Append(NumberCell(column++, rowIndex, item.AccuracyTolerance, styles));
+        row.Append(TextCell(column, rowIndex, item.Result, styles));
         return row;
     }
 
-    private static Cell TextCell(int column, int row, string value) => new()
+    private static Cell TextCell(int column, int row, string value, uint?[] styles)
     {
-        CellReference = ColumnName(column) + row.ToString(CultureInfo.InvariantCulture),
-        DataType = CellValues.InlineString,
-        InlineString = new InlineString(new Text(value)),
-    };
+        var cell = new Cell
+        {
+            CellReference = ColumnName(column) + row.ToString(CultureInfo.InvariantCulture),
+            DataType = CellValues.InlineString,
+            InlineString = new InlineString(new Text(value)),
+        };
+        ApplyStyle(cell, column, styles);
+        return cell;
+    }
 
-    private static Cell NumberCell(int column, int row, double value) => new()
+    private static Cell NumberCell(int column, int row, double value, uint?[] styles)
     {
-        CellReference = ColumnName(column) + row.ToString(CultureInfo.InvariantCulture),
-        DataType = CellValues.Number,
-        CellValue = new CellValue(value.ToString(CultureInfo.InvariantCulture)),
-    };
+        var cell = new Cell
+        {
+            CellReference = ColumnName(column) + row.ToString(CultureInfo.InvariantCulture),
+            DataType = CellValues.Number,
+            CellValue = new CellValue(value.ToString(CultureInfo.InvariantCulture)),
+        };
+        ApplyStyle(cell, column, styles);
+        return cell;
+    }
 
-    private static Cell NumberCell(int column, int row, int value) =>
-        NumberCell(column, row, (double)value);
+    private static Cell NumberCell(int column, int row, int value, uint?[] styles) =>
+        NumberCell(column, row, (double)value, styles);
+
+    private static void ApplyStyle(Cell cell, int column, uint?[] styles)
+    {
+        if (styles[column] is { } style)
+        {
+            cell.StyleIndex = style;
+        }
+    }
+
+    private static int ColumnIndex(string? reference)
+    {
+        if (string.IsNullOrEmpty(reference))
+        {
+            return 0;
+        }
+
+        var column = 0;
+        foreach (var character in reference)
+        {
+            if (character is < 'A' or > 'Z')
+            {
+                break;
+            }
+
+            column = (column * 26) + (character - 'A' + 1);
+        }
+
+        return column;
+    }
 
     private static string ColumnName(int column)
     {

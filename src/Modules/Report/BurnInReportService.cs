@@ -189,7 +189,8 @@ public sealed class BurnInReportService : IBurnInReportService
 
     private string EmptyDayMessage(DateOnly day)
     {
-        var prefix = day == DateOnly.FromDateTime(DateTime.Today) ? "当天" : $"{day:yyyy-MM-dd} ";
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_time.GetUtcNow(), _time.LocalTimeZone).DateTime);
+        var prefix = day == today ? "当天" : $"{day:yyyy-MM-dd} ";
         return prefix + "没有已结束的老化运行记录，无法生成报表";
     }
 

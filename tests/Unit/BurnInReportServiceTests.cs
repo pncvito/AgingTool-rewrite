@@ -163,6 +163,7 @@ public class BurnInReportServiceTests
             Assert.Equal(20, sheet.Column(2).Width);
             Assert.Equal(10, sheet.Column(18).Width);
             Assert.Equal("A1:R4", ReadDimension(report));
+            AssertStreamedStylesMatchFirstDataRow(report);
         }
         finally
         {
@@ -277,6 +278,7 @@ public class BurnInReportServiceTests
             var empty = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => world.Report.GenerateAsync(new DateOnly(2026, 12, 15)));
             Assert.Contains("没有已结束的老化运行记录，无法生成报表", empty.Message, StringComparison.Ordinal);
+            Assert.StartsWith("当天", empty.Message, StringComparison.Ordinal);
 
             var shortStop = Finished("short-stop", Noon.AddSeconds(-2), Noon, cycles: 0, success: true);
             shortStop.FinalState = StoredFinalState.Stopped;
@@ -442,6 +444,78 @@ public class BurnInReportServiceTests
         var dimension = System.Text.RegularExpressions.Regex.Match(sheetXml, "dimension ref=\"([^\"]+)\"");
         Assert.True(dimension.Success);
         return dimension.Groups[1].Value;
+    }
+
+    private static void AssertStreamedStylesMatchFirstDataRow(string workbookPath)
+    {
+        var sheetXml = ReadAccuracySheetXml(workbookPath);
+        foreach (var column in new[] { "A", "B", "I", "J", "K", "P", "Q" })
+        {
+            var first = CellStyle(sheetXml, column + "2");
+            Assert.False(string.IsNullOrEmpty(first), column + "2 缺少样式。");
+            Assert.Equal(first, CellStyle(sheetXml, column + "3"));
+            Assert.Equal(first, CellStyle(sheetXml, column + "4"));
+        }
+
+        using var workbook = new XLWorkbook(workbookPath);
+        var sheet = workbook.Worksheet(AccuracySheetStreamer.SheetName);
+        Assert.Equal(sheet.Cell(2, 2).Style.DateFormat.Format, sheet.Cell(3, 2).Style.DateFormat.Format);
+        Assert.Equal("0.000", sheet.Cell(3, 9).Style.NumberFormat.Format);
+        Assert.Equal("0.000", sheet.Cell(3, 10).Style.NumberFormat.Format);
+        Assert.Equal("0.000", sheet.Cell(3, 11).Style.NumberFormat.Format);
+        Assert.Equal("0.0000", sheet.Cell(3, 16).Style.NumberFormat.Format);
+        Assert.Equal("0.0000", sheet.Cell(3, 17).Style.NumberFormat.Format);
+        Assert.Equal(sheet.Cell(2, 2).GetDateTime().AddHours(0.5), sheet.Cell(3, 2).GetDateTime());
+    }
+
+    private static string CellStyle(string sheetXml, string reference)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(
+            sheetXml,
+            $"<(?:x:)?c\\b[^>]*\\br=\"{reference}\"[^>]*/?>");
+        Assert.True(match.Success, reference + " " + sheetXml);
+        var style = System.Text.RegularExpressions.Regex.Match(match.Value, "\\bs=\"(\\d+)\"");
+        return style.Success ? style.Groups[1].Value : "";
+    }
+
+    private static string ReadAccuracySheetXml(string workbookPath)
+    {
+        using var archive = System.IO.Compression.ZipFile.OpenRead(workbookPath);
+        var entry = archive.GetEntry("xl/workbook.xml") ?? throw new InvalidOperationException("缺少 workbook.xml。");
+        using var workbookStream = entry.Open();
+        using var workbookReader = new StreamReader(workbookStream);
+        var workbookXml = workbookReader.ReadToEnd();
+        var sheetMatch = System.Text.RegularExpressions.Regex.Match(
+            workbookXml,
+            "<[^>]*name=\"定位精度记录\"[^>]*>");
+        Assert.True(sheetMatch.Success, workbookXml);
+        var idMatch = System.Text.RegularExpressions.Regex.Match(sheetMatch.Value, "r:id=\"([^\"]+)\"");
+        Assert.True(idMatch.Success, sheetMatch.Value);
+        var rels = archive.GetEntry("xl/_rels/workbook.xml.rels") ?? throw new InvalidOperationException("缺少 workbook 关系。");
+        using var relStream = rels.Open();
+        using var relReader = new StreamReader(relStream);
+        var relXml = relReader.ReadToEnd();
+        var targetMatch = System.Text.RegularExpressions.Regex.Match(
+            relXml,
+            $"Id=\"{idMatch.Groups[1].Value}\"[^>]*Target=\"([^\"]+)\"");
+        if (!targetMatch.Success)
+        {
+            targetMatch = System.Text.RegularExpressions.Regex.Match(
+                relXml,
+                $"Target=\"([^\"]+)\"[^>]*Id=\"{idMatch.Groups[1].Value}\"");
+        }
+
+        Assert.True(targetMatch.Success, relXml);
+        var target = targetMatch.Groups[1].Value.Replace('\\', '/');
+        var sheetPath = target.StartsWith("/xl/", StringComparison.Ordinal)
+            ? target.TrimStart('/')
+            : target.StartsWith("xl/", StringComparison.Ordinal)
+                ? target
+                : "xl/" + target.TrimStart('/');
+        var sheet = archive.GetEntry(sheetPath) ?? throw new InvalidOperationException("缺少精度页。");
+        using var sheetStream = sheet.Open();
+        using var sheetReader = new StreamReader(sheetStream);
+        return sheetReader.ReadToEnd();
     }
 
     private static AgingSessionRecord Finished(
