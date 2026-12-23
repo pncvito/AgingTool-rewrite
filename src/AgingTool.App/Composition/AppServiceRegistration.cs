@@ -22,6 +22,7 @@ public static class AppServiceRegistration
 
         containerRegistry.RegisterSingleton<IDialogs, AppDialogs>();
         containerRegistry.RegisterSingleton<IToastService, ToastService>();
+        containerRegistry.RegisterSingleton<IFileSaveDialog, WpfFileSaveDialog>();
         containerRegistry.RegisterSingleton<IContentNavigator, ContentNavigator>();
         containerRegistry.RegisterSingleton<ToastHostViewModel>();
         containerRegistry.RegisterSingleton<BoardPanelViewModel>();
