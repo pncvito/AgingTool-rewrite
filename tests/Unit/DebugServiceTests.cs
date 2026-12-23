@@ -54,6 +54,38 @@ public class DebugServiceTests
     }
 
     [Fact]
+    public async Task Cancel_during_limit_search_stops_the_axis()
+    {
+        await using var world = await DebugWorld.CreateAsync(
+            delay: (_, token) => Task.Delay(Timeout.InfiniteTimeSpan, token));
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+
+        using var cts = new CancellationTokenSource();
+        var finding = world.Debug.FindAxisTravelAsync("AbsAxis", cancellationToken: cts.Token);
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("AbsAxis")?.Moving == true);
+
+        cts.Cancel();
+        var found = await finding;
+
+        Assert.False(found.Success);
+        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+    }
+
+    [Fact]
+    public async Task Exception_during_limit_search_stops_the_axis()
+    {
+        await using var world = await DebugWorld.CreateAsync(
+            delay: (_, _) => throw new InvalidOperationException("寻限位轮询失败。"));
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+
+        var found = await world.Debug.FindAxisTravelAsync("AbsAxis");
+
+        Assert.False(found.Success);
+        Assert.Contains("寻限位轮询失败", found.Message, StringComparison.Ordinal);
+        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+    }
+
+    [Fact]
     public async Task Jog_is_rejected_while_limit_search_is_running()
     {
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

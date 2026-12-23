@@ -534,72 +534,83 @@ public sealed class DebugService : IDebugService
             return (false, jog.Message, 0);
         }
 
-        var deadline = _clock.GetUtcNow() + TimeSpan.FromSeconds(MotionLimits.MoveTimeoutSeconds);
+        var jogStarted = true;
+        var stopCompleted = false;
         var hit = false;
         double limitPosition = start;
-        while (_clock.GetUtcNow() < deadline)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var blocked = RequireFindContinue();
-            if (!blocked.Success)
+            var deadline = _clock.GetUtcNow() + TimeSpan.FromSeconds(MotionLimits.MoveTimeoutSeconds);
+            while (_clock.GetUtcNow() < deadline)
             {
-                await StopQuietAsync(axisName).ConfigureAwait(false);
-                return (false, blocked.Message, 0);
+                cancellationToken.ThrowIfCancellationRequested();
+                var blocked = RequireFindContinue();
+                if (!blocked.Success)
+                {
+                    return (false, blocked.Message, 0);
+                }
+
+                var status = _motion.GetAxisStatus(axisName);
+                if (status is null)
+                {
+                    return (false, $"轴不存在：{axisName}", 0);
+                }
+
+                if ((direction == JogDirection.Positive && status.PositiveLimit)
+                    || (direction == JogDirection.Negative && status.NegativeLimit))
+                {
+                    hit = true;
+                    limitPosition = status.CommandPosition;
+                    break;
+                }
+
+                if (Math.Abs(status.CommandPosition - start) >= maxTravel)
+                {
+                    break;
+                }
+
+                await _delay(FindPollInterval, cancellationToken).ConfigureAwait(false);
             }
 
-            var status = _motion.GetAxisStatus(axisName);
-            if (status is null)
+            var stopped = await StopAxisOrEscalateAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+            stopCompleted = stopped.Success;
+            if (!stopped.Success)
             {
-                await StopQuietAsync(axisName).ConfigureAwait(false);
-                return (false, $"轴不存在：{axisName}", 0);
+                return (false, stopped.Message, 0);
             }
 
-            if ((direction == JogDirection.Positive && status.PositiveLimit)
-                || (direction == JogDirection.Negative && status.NegativeLimit))
+            if (!hit)
             {
-                hit = true;
-                limitPosition = status.CommandPosition;
-                break;
+                var side = direction == JogDirection.Positive ? "正" : "负";
+                return (false, $"轴 {axisName} 未找到{side}限位。", 0);
             }
 
-            if (Math.Abs(status.CommandPosition - start) >= maxTravel)
+            var retract = direction == JogDirection.Positive
+                ? limitPosition - safetyDistance
+                : limitPosition + safetyDistance;
+            var moved = await _motion.MoveAbsoluteAtVelocityAsync(
+                    axisName,
+                    retract,
+                    velocity,
+                    waitForInPosition: true,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (!moved.Success)
             {
-                break;
+                return (false, moved.Message, 0);
             }
 
-            await _delay(FindPollInterval, cancellationToken).ConfigureAwait(false);
+            var after = _motion.GetAxisStatus(axisName);
+            var position = after?.CommandPosition ?? retract;
+            return (true, "", position);
         }
-
-        var stopped = await StopAxisOrEscalateAsync(axisName, cancellationToken).ConfigureAwait(false);
-        if (!stopped.Success)
+        finally
         {
-            return (false, stopped.Message, 0);
+            if (jogStarted && !stopCompleted)
+            {
+                await StopSeekAxisAsync(axisName).ConfigureAwait(false);
+            }
         }
-
-        if (!hit)
-        {
-            var side = direction == JogDirection.Positive ? "正" : "负";
-            return (false, $"轴 {axisName} 未找到{side}限位。", 0);
-        }
-
-        var retract = direction == JogDirection.Positive
-            ? limitPosition - safetyDistance
-            : limitPosition + safetyDistance;
-        var moved = await _motion.MoveAbsoluteAtVelocityAsync(
-                axisName,
-                retract,
-                velocity,
-                waitForInPosition: true,
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!moved.Success)
-        {
-            return (false, moved.Message, 0);
-        }
-
-        var after = _motion.GetAxisStatus(axisName);
-        var position = after?.CommandPosition ?? retract;
-        return (true, "", position);
     }
 
     private async Task<OperationResult> MoveAsync(
@@ -750,22 +761,38 @@ public sealed class DebugService : IDebugService
         }
     }
 
-    private async Task StopQuietAsync(string axisName)
+    private async Task StopSeekAxisAsync(string axisName)
     {
         try
         {
-            await _motion.StopAxisAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+            var stopped = await StopAxisOrEscalateAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+            if (!stopped.Success)
+            {
+                _log.Warning("寻限位中途停轴失败：{Message}", stopped.Message);
+            }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
-            _log.Warning(ex, "寻限位中途停轴失败。");
+            _log.Error(ex, "寻限位中途停轴异常。");
             try
             {
-                await _motion.EmergencyStopAllAsync(CancellationToken.None).ConfigureAwait(false);
+                var emergency = await _motion.EmergencyStopAllAsync(CancellationToken.None).ConfigureAwait(false);
+                if (!emergency.Success)
+                {
+                    _alarms.Raise(
+                        AlarmCode.EmergencyStopCommandFailed,
+                        AlarmSeverity.Critical,
+                        string.IsNullOrWhiteSpace(emergency.Message) ? "全轴急停失败。" : emergency.Message);
+                }
+                else
+                {
+                    _alarms.Raise(AlarmCode.AxisAlarm, AlarmSeverity.Critical, $"轴 {axisName} 寻限位中途停止失败，已全轴急停。");
+                }
             }
-            catch (Exception emergency) when (emergency is not OperationCanceledException)
+            catch (Exception emergency)
             {
                 _log.Error(emergency, "寻限位中途急停失败。");
+                _alarms.Raise(AlarmCode.EmergencyStopCommandFailed, AlarmSeverity.Critical, "全轴急停失败。");
             }
         }
     }
