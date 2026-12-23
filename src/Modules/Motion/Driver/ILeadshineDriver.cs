@@ -16,7 +16,9 @@ internal interface ILeadshineDriver
 
     short SoftReset(ushort cardNo);
 
-    short ClearBusError(ushort cardNo);
+    short ClearBusError(ushort cardNo, ushort channel);
+
+    short GetNodeOd(ushort cardNo, ushort portNum, ushort nodeNum, ushort index, ushort subIndex, ushort valueLength, out int value);
 
     short GetBusError(ushort cardNo, ushort channel, out ushort code);
 

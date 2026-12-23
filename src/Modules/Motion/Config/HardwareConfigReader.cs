@@ -135,6 +135,7 @@ internal static class HardwareConfigReader
                 MachineType = machineType,
                 IsDoorEnable = setting.IsDoorEnable,
                 IsGratingEnable = setting.IsGratingEnable,
+                HasMachineSetting = setting.Present,
                 Axes = axes,
                 SpeedProfiles = speeds,
                 DigitalInputs = inputs,
@@ -378,6 +379,13 @@ internal static class HardwareConfigReader
             var homeSpeed = ReadString(home, "SpeedName") ?? "";
             var motorType = ReadInt(row, homeKind == AxisHomeKind.Pulse ? 0 : 1, "MotorType");
             var maxVel = ReadDouble(row, 0, "MaxVel", "MaxSpeed");
+            var hasSlaveId = TryGet(row, out _, "SlaveId");
+            var slaveId = ReadInt(row, 0, "SlaveId");
+            var odAddress = ReadInt(row, 0, "Address");
+            var subIndex = ReadInt(row, 0, "SubIndex");
+            var hasEncoder = ReadBool(row, false, "IsHasEncoder", "HasEncoder");
+            var encoderGap = ReadDouble(row, 0, "EncoderAndPositionGap");
+            var encoderDelay = ReadInt(row, 0, "EncoderAndPositionStableDelayMs");
             var equiv = channel >= 0 && channel < equivList.Count && equivList[channel] > 0
                 ? equivList[channel]
                 : ReadDouble(row, equivList.Count == 1 ? equivList[0] : 1, "Equiv", "PulseEquiv", "Gear");
@@ -402,6 +410,13 @@ internal static class HardwareConfigReader
                 MaxVel = maxVel,
                 Equiv = equiv,
                 OffsetPos = homeCoordinate != 0 ? homeCoordinate : homeOffset,
+                HasSlaveId = hasSlaveId,
+                SlaveId = slaveId,
+                Address = odAddress,
+                SubIndex = subIndex,
+                IsHasEncoder = hasEncoder,
+                EncoderAndPositionGap = encoderGap,
+                EncoderAndPositionStableDelayMs = encoderDelay,
             });
         }
 
@@ -754,12 +769,12 @@ internal static class HardwareConfigReader
         return names;
     }
 
-    private static (string MachineId, string MachineName, bool IsDoorEnable, bool IsGratingEnable) ReadMachineSetting(string directory)
+    private static (bool Present, string MachineId, string MachineName, bool IsDoorEnable, bool IsGratingEnable) ReadMachineSetting(string directory)
     {
         var path = FindFile(directory, MachineSettingFileName);
         if (path is null)
         {
-            return ("", "", false, false);
+            return (false, "", "", false, false);
         }
 
         using var doc = Parse(path, MachineSettingFileName);
@@ -770,6 +785,7 @@ internal static class HardwareConfigReader
         }
 
         return (
+            true,
             ReadString(root, "MachineId", "MachineID", "Id") ?? "",
             ReadString(root, "MachineName", "Name") ?? "",
             ReadBool(root, false, "IsDoorEnable", "DoorEnable"),
@@ -872,6 +888,13 @@ internal static class HardwareConfigReader
                 MaxVel = axis.MaxVel,
                 Equiv = equiv,
                 OffsetPos = axis.OffsetPos,
+                HasSlaveId = axis.HasSlaveId,
+                SlaveId = axis.SlaveId,
+                Address = axis.Address,
+                SubIndex = axis.SubIndex,
+                IsHasEncoder = axis.IsHasEncoder,
+                EncoderAndPositionGap = axis.EncoderAndPositionGap,
+                EncoderAndPositionStableDelayMs = axis.EncoderAndPositionStableDelayMs,
             };
         }
     }
@@ -891,9 +914,9 @@ internal static class HardwareConfigReader
             return false;
         }
 
-        foreach (var property in element.EnumerateObject())
+        foreach (var name in names)
         {
-            foreach (var name in names)
+            foreach (var property in element.EnumerateObject())
             {
                 if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
                 {

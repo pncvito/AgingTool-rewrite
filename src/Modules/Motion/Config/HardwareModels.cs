@@ -62,6 +62,20 @@ internal sealed class HardwareAxis
 
     public double OffsetPos { get; init; }
 
+    public bool HasSlaveId { get; init; }
+
+    public int SlaveId { get; init; }
+
+    public int Address { get; init; }
+
+    public int SubIndex { get; init; }
+
+    public bool IsHasEncoder { get; init; }
+
+    public double EncoderAndPositionGap { get; init; }
+
+    public int EncoderAndPositionStableDelayMs { get; init; }
+
     public AxisInfo ToInfo() => new()
     {
         Name = Name,
@@ -106,6 +120,8 @@ internal sealed class HardwareConfig
     public bool IsDoorEnable { get; init; }
 
     public bool IsGratingEnable { get; init; }
+
+    public bool HasMachineSetting { get; init; }
 
     public IReadOnlyList<HardwareAxis> Axes { get; init; } = [];
 

@@ -21,7 +21,10 @@ internal static class LeadshineNative
     public static extern short smc_get_card_version(ushort connectNo, ref uint cardVersion);
 
     [DllImport(Smc, EntryPoint = "nmcs_clear_errcode", CallingConvention = CallingConvention.StdCall)]
-    public static extern short nmcs_clear_errcode(ushort connectNo);
+    public static extern short nmcs_clear_errcode(ushort connectNo, ushort axis);
+
+    [DllImport(Smc, EntryPoint = "nmcs_get_node_od", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_get_node_od(ushort connectNo, ushort portNum, ushort nodeNum, ushort index, ushort subIndex, ushort valueLength, ref uint value);
 
     [DllImport(Smc, EntryPoint = "nmcs_get_errcode", CallingConvention = CallingConvention.StdCall)]
     public static extern short nmcs_get_errcode(ushort connectNo, ushort channel, ref ushort errcode);
@@ -141,7 +144,10 @@ internal static class LeadshineNative
     public static extern short dmc_download_configfile(ushort cardNo, string fileName);
 
     [DllImport(Dmc, EntryPoint = "nmc_clear_errcode", CallingConvention = CallingConvention.StdCall)]
-    public static extern short nmc_clear_errcode(ushort cardNo);
+    public static extern short nmc_clear_errcode(ushort cardNo, ushort channel);
+
+    [DllImport(Dmc, EntryPoint = "nmc_get_node_od", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_get_node_od(ushort cardNo, ushort portNum, ushort nodeNum, ushort index, ushort subIndex, ushort valueLength, ref int value);
 
     [DllImport(Dmc, EntryPoint = "nmc_get_errcode", CallingConvention = CallingConvention.StdCall)]
     public static extern short nmc_get_errcode(ushort cardNo, ushort channel, ref ushort errcode);

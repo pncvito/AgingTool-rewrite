@@ -70,10 +70,24 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
             ? LeadshineNative.dmc_soft_reset(cardNo)
             : LeadshineNative.smc_soft_reset(cardNo);
 
-    public short ClearBusError(ushort cardNo) =>
+    public short ClearBusError(ushort cardNo, ushort channel) =>
         Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.nmc_clear_errcode(cardNo)
-            : LeadshineNative.nmcs_clear_errcode(cardNo);
+            ? LeadshineNative.nmc_clear_errcode(cardNo, channel)
+            : LeadshineNative.nmcs_clear_errcode(cardNo, channel);
+
+    public short GetNodeOd(ushort cardNo, ushort portNum, ushort nodeNum, ushort index, ushort subIndex, ushort valueLength, out int value)
+    {
+        if (Kind == LeadshineCardKind.Dmc)
+        {
+            value = 0;
+            return LeadshineNative.nmc_get_node_od(cardNo, portNum, nodeNum, index, subIndex, valueLength, ref value);
+        }
+
+        uint raw = 0;
+        var result = LeadshineNative.nmcs_get_node_od(cardNo, portNum, nodeNum, index, subIndex, valueLength, ref raw);
+        value = unchecked((int)raw);
+        return result;
+    }
 
     public short GetBusError(ushort cardNo, ushort channel, out ushort code)
     {

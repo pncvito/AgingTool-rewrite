@@ -26,9 +26,25 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public bool FailHome { get; set; }
 
+    public bool HoldHome { get; set; }
+
     public bool FailDiRead { get; set; }
 
+    public bool FailVersionProbe { get; set; }
+
+    public bool DropHandleOnReset { get; set; }
+
+    public bool HandleDropped { get; set; }
+
     public ushort BusError { get; set; }
+
+    public short BusErrorReadResult { get; set; }
+
+    public int NodeOdValue { get; set; } = 1234;
+
+    public short NodeOdResult { get; set; }
+
+    public int SoftResetCount { get; private set; }
 
     public List<string> Calls { get; } = [];
 
@@ -53,28 +69,53 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
         return Loaded;
     }
 
-    public short BoardInit(ushort cardNo, string ip, uint baud) => Record($"BoardInit:{cardNo}:{ip}:{baud}", InitResult);
+    public short BoardInit(ushort cardNo, string ip, uint baud)
+    {
+        HandleDropped = false;
+        return Record($"BoardInit:{cardNo}:{ip}:{baud}", InitResult);
+    }
 
     public short BoardClose(ushort cardNo) => Record($"BoardClose:{cardNo}", 0);
 
-    public short SoftReset(ushort cardNo) => Record($"SoftReset:{cardNo}", 0);
+    public short SoftReset(ushort cardNo)
+    {
+        SoftResetCount++;
+        if (DropHandleOnReset)
+        {
+            HandleDropped = true;
+        }
 
-    public short ClearBusError(ushort cardNo)
+        return Record($"SoftReset:{cardNo}", 0);
+    }
+
+    public short ClearBusError(ushort cardNo, ushort channel)
     {
         BusError = 0;
-        return Record($"ClearBus:{cardNo}", 0);
+        return Record($"ClearBus:{cardNo}:{channel}", 0);
+    }
+
+    public short GetNodeOd(ushort cardNo, ushort portNum, ushort nodeNum, ushort index, ushort subIndex, ushort valueLength, out int value)
+    {
+        value = NodeOdValue;
+        return Record($"NodeOd:{portNum}:{nodeNum}:{index}:{subIndex}:{valueLength}", NodeOdResult);
     }
 
     public short GetBusError(ushort cardNo, ushort channel, out ushort code)
     {
         code = BusError;
-        return Record($"GetBus:{cardNo}:{channel}", 0);
+        if (HandleDropped)
+        {
+            return Record($"GetBus:{cardNo}:{channel}", 9);
+        }
+
+        return Record($"GetBus:{cardNo}:{channel}", BusErrorReadResult);
     }
 
     public short GetCardVersion(ushort cardNo, out uint version)
     {
-        version = LinkUp ? 1u : 0u;
-        return Record($"Version:{cardNo}", LinkUp ? (short)0 : (short)7);
+        version = LinkUp && !HandleDropped ? 1u : 0u;
+        var ok = LinkUp && !HandleDropped && !FailVersionProbe;
+        return Record($"Version:{cardNo}", ok ? (short)0 : (short)7);
     }
 
     public short DownloadConfigFile(ushort cardNo, string fileName) =>
@@ -250,11 +291,17 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public void HoldNextMove(ushort axis) => Axis(axis).Done = false;
 
+    public void CompleteHome(ushort axis)
+    {
+        HoldHome = false;
+        FinishHome(axis);
+    }
+
     private void FinishHome(ushort axis)
     {
         var state = Axis(axis);
         state.Done = true;
-        state.HomeState = FailHome ? (ushort)0 : (ushort)1;
+        state.HomeState = FailHome || HoldHome ? (ushort)0 : (ushort)1;
         if (!FailHome)
         {
             state.Command = 0;
@@ -312,7 +359,7 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
         public bool Done { get; set; } = true;
 
-        public ushort HomeState { get; set; } = 1;
+        public ushort HomeState { get; set; }
 
         public bool ServoOn { get; set; }
 

@@ -23,6 +23,7 @@ public class HardwareConfigReaderTests
         Assert.Equal("EPIQC", config.MachineType);
         Assert.False(config.IsDoorEnable);
         Assert.False(config.IsGratingEnable);
+        Assert.True(config.HasMachineSetting);
         Assert.Equal(3, config.Axes.Count);
         Assert.Contains(config.Axes, axis => axis.Name == "AbsAxis" && axis.HomeKind == AxisHomeKind.AbsoluteEncoder);
         Assert.Contains(config.Axes, axis => axis.Name == "EcAxis" && axis.HomeKind == AxisHomeKind.EtherCatServo);
@@ -172,6 +173,9 @@ public class HardwareConfigReaderTests
                       "MotorType": 0,
                       "MaxVel": 100,
                       "IsAbsEncoder": false,
+                      "IsHasEncoder": true,
+                      "EncoderAndPositionGap": 0.2,
+                      "EncoderAndPositionStableDelayMs": 50,
                       "HomeProperty": { "Mode": 0, "MoveDir": 1, "IndexDir": 0, "HomeOffset": 1.5, "HomeCoordinate": 0, "SpeedName": "WorkSpeed", "HomeOrder": 1 }
                     },
                     {
@@ -180,6 +184,9 @@ public class HardwareConfigReaderTests
                       "Channel": 1,
                       "MotorType": 2,
                       "IsAbsEncoder": false,
+                      "SlaveId": 3,
+                      "Address": 24831,
+                      "SubIndex": 1,
                       "HomeProperty": { "Mode": 3, "MoveDir": 1, "HomeOffset": 0, "HomeCoordinate": 2.5, "SpeedName": "WorkSpeed", "HomeOrder": 2 }
                     },
                     {
@@ -188,6 +195,9 @@ public class HardwareConfigReaderTests
                       "Channel": 2,
                       "MotorType": 1,
                       "IsAbsEncoder": true,
+                      "SlaveId": 5,
+                      "Address": 24831,
+                      "SubIndex": 0,
                       "HomeProperty": { "Mode": 0, "MoveDir": 0, "HomeOffset": 0, "HomeCoordinate": 4, "SpeedName": "WorkSpeed", "HomeOrder": 3 }
                     }
                   ]
@@ -233,7 +243,8 @@ public class HardwareConfigReaderTests
             File.WriteAllText(Path.Combine(directory.FullName, "axisgroup.json"), """
                 {
                   "$values": [
-                    { "Name": "Holder", "AxisNum": 2, "McName": "MC", "AxisNameList": { "$values": [ "PulseAxis", "EcAxis", null, "" ] } }
+                    { "GroupName": "AxisGroup", "Name": "Holder", "AxisNum": 2, "McName": "MC", "AxisNameList": { "$values": [ "PulseAxis", "EcAxis", null, "" ] } },
+                    { "GroupName": "AxisGroup", "Name": "Stage", "AxisNum": 1, "McName": "MC", "AxisNameList": { "$values": [ "AbsAxis" ] } }
                   ]
                 }
                 """);
@@ -261,6 +272,14 @@ public class HardwareConfigReaderTests
             Assert.Equal(AxisHomeKind.EtherCatServo, config.Axes.Single(axis => axis.Name == "EcAxis").HomeKind);
             Assert.Equal(2, config.Axes.Single(axis => axis.Name == "EcAxis").MotorType);
             Assert.True(config.Axes.Single(axis => axis.Name == "AbsAxis").IsAbsEncoder);
+            Assert.True(config.Axes.Single(axis => axis.Name == "AbsAxis").HasSlaveId);
+            Assert.Equal(5, config.Axes.Single(axis => axis.Name == "AbsAxis").SlaveId);
+            Assert.Equal(24831, config.Axes.Single(axis => axis.Name == "EcAxis").Address);
+            Assert.Equal(1, config.Axes.Single(axis => axis.Name == "EcAxis").SubIndex);
+            Assert.True(config.Axes.Single(axis => axis.Name == "PulseAxis").IsHasEncoder);
+            Assert.Equal(0.2, config.Axes.Single(axis => axis.Name == "PulseAxis").EncoderAndPositionGap);
+            Assert.Equal(50, config.Axes.Single(axis => axis.Name == "PulseAxis").EncoderAndPositionStableDelayMs);
+            Assert.True(config.HasMachineSetting);
             var speed = Assert.Single(config.SpeedProfiles);
             Assert.Equal(20, speed.MoveVel);
             Assert.Equal(2, speed.StartVel);
@@ -268,8 +287,29 @@ public class HardwareConfigReaderTests
             Assert.Equal(0.3, speed.Dec);
             Assert.Equal("ClampRetracted", Assert.Single(config.Cylinders).RetractInput);
             Assert.Equal("ClampExtend", config.Cylinders[0].ExtendOutput);
-            Assert.Equal(["PulseAxis", "EcAxis"], Assert.Single(config.AxisGroups).Axes);
+            Assert.Equal(2, config.AxisGroups.Count);
+            Assert.Equal("Holder", config.AxisGroups[0].Name);
+            Assert.Equal(["PulseAxis", "EcAxis"], config.AxisGroups[0].Axes);
+            Assert.Equal("Stage", config.AxisGroups[1].Name);
             Assert.Equal(10, LeadshineHomeMode.ForPulse(0));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Missing_machine_setting_is_tracked()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-nosetting-");
+        try
+        {
+            CopyFixture(directory.FullName);
+            File.Delete(Path.Combine(directory.FullName, "MachineSetting.Json"));
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            Assert.False(loaded.Config!.HasMachineSetting);
         }
         finally
         {

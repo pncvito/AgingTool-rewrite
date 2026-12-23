@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Motion;
 
@@ -18,6 +19,10 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     private const uint NegativeLimitBit = 0x04;
     private const uint OriginBit = 0x10;
     private static readonly TimeSpan ResetTimeout = TimeSpan.FromSeconds(50);
+    private static readonly TimeSpan ResetSettleDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan HomeSettleDelay = TimeSpan.FromMilliseconds(1000);
+    private const ushort EtherCatPort = 2;
+    private const ushort NodeOdLength = 32;
 
     private readonly HardwareConfig _hardware;
     private readonly SynchronizedLeadshineCard _card;
@@ -25,11 +30,14 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Dictionary<string, AxisRuntime> _axes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _cylinderErrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _stopRequests = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _absOffsets = new(StringComparer.Ordinal);
 
     private int _state = (int)MotionConnectionState.Disconnected;
     private string? _lastError;
     private int _heartbeatFailures;
-    private int _stopEpoch;
+    private int _emergencyStopEpoch;
+    private int _linkCheckEnabled = 1;
 
     internal LeadshineMotionAdapter(
         HardwareConfig hardware,
@@ -44,6 +52,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         foreach (var axis in hardware.Axes)
         {
             _axes[axis.Name] = new AxisRuntime(axis);
+            _stopRequests[axis.Name] = 0;
         }
     }
 
@@ -189,19 +198,23 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     public Task<OperationResult> StopAxisAsync(string axisName, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
-        Interlocked.Increment(ref _stopEpoch);
+        RequestAxisStop(axisName);
         return RunAsync(() => StopAxisCore(axisName, cancellationToken), cancellationToken);
     }
 
     public Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default)
     {
-        Interlocked.Increment(ref _stopEpoch);
+        foreach (var axis in _hardware.Axes)
+        {
+            RequestAxisStop(axis.Name);
+        }
+
         return RunAsync(() => StopAllCore(cancellationToken), cancellationToken);
     }
 
     public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default)
     {
-        Interlocked.Increment(ref _stopEpoch);
+        Interlocked.Increment(ref _emergencyStopEpoch);
         return RunAsync(() => Task.FromResult(EmergencyStopCore()), cancellationToken);
     }
 
@@ -311,36 +324,21 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
         foreach (var axis in _hardware.Axes)
         {
-            var equiv = _card.Call(driver => driver.SetEquiv(_hardware.CardNo, (ushort)axis.Channel, axis.Equiv));
-            if (equiv != 0)
-            {
-                CloseBoard();
-                return FailConnect($"设置轴 {axis.Name} 脉冲当量失败，错误码 {equiv}。");
-            }
-
+            _card.Call(driver => driver.SetEquiv(_hardware.CardNo, (ushort)axis.Channel, axis.Equiv));
             if (axis.IsAbsEncoder)
             {
-                var offset = _card.Call(driver => driver.SetOffsetPos(_hardware.CardNo, (ushort)axis.Channel, axis.OffsetPos));
-                if (offset != 0)
+                var offset = _absOffsets.TryGetValue(axis.Name, out var stored) ? stored : axis.OffsetPos;
+                var applied = _card.Call(driver => driver.SetOffsetPos(_hardware.CardNo, (ushort)axis.Channel, offset));
+                if (applied != 0)
                 {
                     CloseBoard();
-                    return FailConnect($"设置轴 {axis.Name} 绝对值偏移失败，错误码 {offset}。");
+                    return FailConnect($"设置轴 {axis.Name} 绝对值偏移失败，错误码 {applied}。");
                 }
             }
         }
 
-        var servo = _card.Call(driver => driver.EnableAxis(_hardware.CardNo, 255));
-        if (servo != 0)
-        {
-            CloseBoard();
-            return FailConnect($"使能全部轴失败，错误码 {servo}。");
-        }
-
-        if (!ProbeVersion())
-        {
-            CloseBoard();
-            return FailConnect("读取板卡版本失败。");
-        }
+        _card.Call(driver => driver.EnableAxis(_hardware.CardNo, 255));
+        Volatile.Write(ref _linkCheckEnabled, ProbeVersion() ? 1 : 0);
 
         var shields = WriteShieldOutputs();
         if (!shields.Success)
@@ -382,73 +380,106 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
         SetState(MotionConnectionState.Resetting);
         ClearHomes();
-        var reset = _card.Call(driver => driver.SoftReset(_hardware.CardNo));
-        _card.Call(driver => driver.ClearBusError(_hardware.CardNo));
-        if (reset != 0)
+        var completed = false;
+        try
         {
-            CloseBoard();
-            Volatile.Write(ref _lastError, $"复位板卡失败，错误码 {reset}。");
-            SetState(MotionConnectionState.Failed);
-            return OperationResult.Fail(LastError!);
-        }
-
-        var deadline = _clock.GetUtcNow() + ResetTimeout;
-        var cleared = false;
-        while (_clock.GetUtcNow() < deadline)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ushort code = 1;
-            var read = _card.Call(driver =>
+            var reset = _card.Call(driver => driver.SoftReset(_hardware.CardNo));
+            _card.Call(driver => driver.ClearBusError(_hardware.CardNo, EtherCatPort));
+            if (reset != 0)
             {
-                var result = driver.GetBusError(_hardware.CardNo, 2, out var value);
-                return (result, value);
-            });
-            code = read.value;
-            if (read.result == 0 && code == 0)
-            {
-                cleared = true;
-                break;
+                Volatile.Write(ref _lastError, $"复位板卡失败，错误码 {reset}。");
+                return OperationResult.Fail(LastError!);
             }
 
-            await _delay(PollInterval, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (!cleared)
-        {
-            var reconnect = ConnectCore();
-            if (!reconnect.Success)
+            var deadline = _clock.GetUtcNow() + ResetTimeout;
+            var cleared = false;
+            var reconnected = false;
+            while (_clock.GetUtcNow() < deadline)
             {
-                return reconnect;
-            }
-        }
-        else
-        {
-            foreach (var axis in _hardware.Axes)
-            {
-                _card.Call(driver => driver.SetEquiv(_hardware.CardNo, (ushort)axis.Channel, axis.Equiv));
+                cancellationToken.ThrowIfCancellationRequested();
+                var read = _card.Call(driver =>
+                {
+                    var result = driver.GetBusError(_hardware.CardNo, EtherCatPort, out var value);
+                    return (result, value);
+                });
+                if (read.result == 0 && read.value == 0)
+                {
+                    cleared = true;
+                    break;
+                }
+
+                if (read.result != 0 && !reconnected && (read.result == 9 || !ReadCardVersionOk()))
+                {
+                    DisconnectCore();
+                    await _delay(ResetSettleDelay, cancellationToken).ConfigureAwait(false);
+                    var reconnect = ConnectWithRetry();
+                    if (!reconnect.Success)
+                    {
+                        return reconnect;
+                    }
+
+                    reconnected = true;
+                    SetState(MotionConnectionState.Resetting);
+                    continue;
+                }
+
+                await _delay(PollInterval, cancellationToken).ConfigureAwait(false);
             }
 
-            _card.Call(driver => driver.EnableAxis(_hardware.CardNo, 255));
-            var shields = WriteShieldOutputs();
-            if (!shields.Success)
+            if (!cleared)
+            {
+                Volatile.Write(ref _lastError, "复位后总线错误未清除。");
+                return OperationResult.Fail(LastError!);
+            }
+
+            await _delay(ResetSettleDelay, cancellationToken).ConfigureAwait(false);
+            DisconnectCore();
+            var restored = ConnectWithRetry();
+            if (!restored.Success)
+            {
+                return restored;
+            }
+
+            completed = true;
+            return OperationResult.Ok();
+        }
+        finally
+        {
+            if (!completed)
             {
                 CloseBoard();
-                Volatile.Write(ref _lastError, shields.Message);
-                SetState(MotionConnectionState.Failed);
-                return shields;
+                if (ConnectionState != MotionConnectionState.Failed)
+                {
+                    SetState(MotionConnectionState.Failed);
+                }
             }
+        }
+    }
 
-            Volatile.Write(ref _heartbeatFailures, 0);
-            Volatile.Write(ref _lastError, null);
-            SetState(MotionConnectionState.Connected);
+    private OperationResult ConnectWithRetry()
+    {
+        OperationResult last = OperationResult.Fail("重新连接失败。");
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            last = ConnectCore();
+            if (last.Success)
+            {
+                return last;
+            }
         }
 
-        return OperationResult.Ok();
+        return last;
+    }
+
+    private bool ReadCardVersionOk()
+    {
+        uint version = 0;
+        return _card.Call(driver => driver.GetCardVersion(_hardware.CardNo, out version) == 0);
     }
 
     private void PulseCore()
     {
-        if (ConnectionState != MotionConnectionState.Connected)
+        if (ConnectionState != MotionConnectionState.Connected || Volatile.Read(ref _linkCheckEnabled) == 0)
         {
             return;
         }
@@ -493,13 +524,36 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return failure;
         }
 
-        var epoch = Volatile.Read(ref _stopEpoch);
+        var estop = Volatile.Read(ref _emergencyStopEpoch);
+        var axisStop = ReadAxisStop(axis.Config.Name);
         axis.Homed = false;
         axis.Error = null;
         try
         {
             if (axis.Config.IsAbsEncoder || axis.Config.HomeKind == AxisHomeKind.AbsoluteEncoder)
             {
+                if (!TryHomeSpeeds(axis, out _, out var absSpeed, out var absVel, out var speedFailure))
+                {
+                    axis.Error = speedFailure.Message;
+                    return speedFailure;
+                }
+
+                var moved = await MoveToCore(axis.Config.Name, 0, absVel, true, cancellationToken, absSpeed)
+                    .ConfigureAwait(false);
+                if (!moved.Success)
+                {
+                    axis.Homed = false;
+                    axis.Error = moved.Message;
+                    return moved;
+                }
+
+                if (StopRequested(axis.Config.Name, estop, axisStop) || HasAlarm(axis))
+                {
+                    axis.Homed = false;
+                    axis.Error = HasAlarm(axis) ? $"轴 {axis.Config.Name} 回零报警。" : "回零被停止。";
+                    return OperationResult.Fail(axis.Error);
+                }
+
                 axis.Homed = true;
                 return OperationResult.Ok();
             }
@@ -511,7 +565,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 return started;
             }
 
-            var waited = await WaitHomeAsync(axis, epoch, cancellationToken).ConfigureAwait(false);
+            var waited = await WaitHomeAsync(axis, estop, axisStop, cancellationToken).ConfigureAwait(false);
             if (!waited.Success)
             {
                 StopQuiet(axis);
@@ -520,10 +574,44 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 return waited;
             }
 
-            if (Volatile.Read(ref _stopEpoch) != epoch)
+            if (axis.Config.HomeKind == AxisHomeKind.EtherCatServo
+                && axis.Config.MotorType != 1
+                && axis.Config.HomeOffset != 0)
+            {
+                if (!TryHomeSpeeds(axis, out var rawSpeed, out _, out var homeVel, out var offsetFailure))
+                {
+                    axis.Error = offsetFailure.Message;
+                    return offsetFailure;
+                }
+
+                var offsetMove = await MoveRelativeCore(
+                    axis.Config.Name,
+                    axis.Config.HomeOffset,
+                    homeVel,
+                    true,
+                    cancellationToken,
+                    rawSpeed).ConfigureAwait(false);
+                if (!offsetMove.Success)
+                {
+                    axis.Homed = false;
+                    axis.Error = offsetMove.Message;
+                    return offsetMove;
+                }
+            }
+
+            if (axis.Config.HomeKind == AxisHomeKind.EtherCatServo)
+            {
+                await _delay(HomeSettleDelay, cancellationToken).ConfigureAwait(false);
+                var channel = (ushort)axis.Config.Channel;
+                _card.Call(driver => driver.SetPositionUnit(_hardware.CardNo, channel, axis.Config.HomeCoordinate));
+                _card.Call(driver => driver.SetEncoderUnit(_hardware.CardNo, channel, axis.Config.HomeCoordinate));
+                _card.Call(driver => driver.ClearAxisError(_hardware.CardNo, channel));
+            }
+
+            if (StopRequested(axis.Config.Name, estop, axisStop) || HasAlarm(axis))
             {
                 axis.Homed = false;
-                axis.Error = "回零被停止。";
+                axis.Error = HasAlarm(axis) ? $"轴 {axis.Config.Name} 回零报警。" : "回零被停止。";
                 return OperationResult.Fail(axis.Error);
             }
 
@@ -552,16 +640,12 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return OperationResult.Fail($"轴 {axis.Config.Name} 的回零模式不受支持。");
         }
 
-        var speedName = string.IsNullOrWhiteSpace(axis.Config.HomeSpeedName)
-            ? _hardware.SpeedProfiles.FirstOrDefault()?.Name
-            : axis.Config.HomeSpeedName;
-        var speed = speedName is null ? null : _hardware.FindSpeed(speedName);
-        if (speed is null)
+        if (!TryHomeSpeeds(axis, out _, out var speed, out _, out var speedFailure))
         {
-            return OperationResult.Fail($"轴 {axis.Config.Name} 的回零速度档不存在。");
+            return speedFailure;
         }
 
-        var offset = axis.Config.HomeOffset;
+        var offset = !etherCat || axis.Config.MotorType == 1 ? axis.Config.HomeOffset : 0;
         if (_hardware.CardKind == LeadshineCardKind.Smc)
         {
             var dir = etherCat ? (ushort)0 : LeadshineHomeMode.Direction(axis.Config.HomeDirection);
@@ -591,20 +675,33 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             : OperationResult.Fail($"轴 {axis.Config.Name} 启动回零失败。");
     }
 
-    private async Task<OperationResult> WaitHomeAsync(AxisRuntime axis, int epoch, CancellationToken cancellationToken)
+    private async Task<OperationResult> WaitHomeAsync(
+        AxisRuntime axis,
+        int estop,
+        int axisStop,
+        CancellationToken cancellationToken)
     {
         var deadline = _clock.GetUtcNow() + TimeSpan.FromSeconds(MotionLimits.HomeTimeoutSeconds);
         var readFailures = 0;
         while (_clock.GetUtcNow() < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Volatile.Read(ref _stopEpoch) != epoch)
+            if (StopRequested(axis.Config.Name, estop, axisStop))
             {
                 return OperationResult.Fail($"轴 {axis.Config.Name} 回零被停止。");
             }
 
-            var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
-            if (done < 0)
+            if (HasAlarm(axis))
+            {
+                return OperationResult.Fail($"轴 {axis.Config.Name} 回零报警。");
+            }
+
+            var result = _card.Call(driver =>
+            {
+                var code = driver.GetHomeResult(_hardware.CardNo, (ushort)axis.Config.Channel, out var value);
+                return (code, value);
+            });
+            if (result.code != 0)
             {
                 readFailures++;
                 if (readFailures >= MotionLimits.StatusReadFailureLimit)
@@ -615,21 +712,9 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             else
             {
                 readFailures = 0;
-                if (done == 1)
+                if (result.value == HomeDone)
                 {
-                    var result = _card.Call(driver =>
-                    {
-                        var code = driver.GetHomeResult(_hardware.CardNo, (ushort)axis.Config.Channel, out var value);
-                        return (code, value);
-                    });
-                    if (result.code != 0)
-                    {
-                        return OperationResult.Fail($"轴 {axis.Config.Name} 读取回零结果失败。");
-                    }
-
-                    return result.value == HomeDone
-                        ? OperationResult.Ok()
-                        : OperationResult.Fail($"轴 {axis.Config.Name} 回零失败。");
+                    return OperationResult.Ok();
                 }
             }
 
@@ -719,7 +804,34 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return failure;
         }
 
-        return await MoveToCore(axisName, current + distance, velocity, waitForInPosition, cancellationToken)
+        return await MoveRelativeCore(axisName, distance, velocity, waitForInPosition, cancellationToken, profile: null)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<OperationResult> MoveRelativeCore(
+        string axisName,
+        double distance,
+        double velocity,
+        bool waitForInPosition,
+        CancellationToken cancellationToken,
+        HardwareSpeed? profile)
+    {
+        if (!TryAxis(axisName, out var axis, out var failure))
+        {
+            return failure;
+        }
+
+        if (!double.IsFinite(distance))
+        {
+            return OperationResult.Fail("距离无效。");
+        }
+
+        if (!TryReadPosition(axis, out var current, out failure))
+        {
+            return failure;
+        }
+
+        return await MoveToCore(axisName, current + distance, velocity, waitForInPosition, cancellationToken, profile)
             .ConfigureAwait(false);
     }
 
@@ -781,7 +893,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return FailAxis(axis, setup.Message);
         }
 
-        var epoch = Volatile.Read(ref _stopEpoch);
+        var estop = Volatile.Read(ref _emergencyStopEpoch);
+        var axisStop = ReadAxisStop(axis.Config.Name);
         var move = _card.Call(driver => driver.PmoveUnit(_hardware.CardNo, channel, position, 1));
         if (move != 0)
         {
@@ -793,7 +906,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return OperationResult.Ok();
         }
 
-        return await WaitDoneAsync(axis, MotionLimits.MoveTimeoutSeconds, epoch, cancellationToken).ConfigureAwait(false);
+        return await WaitDoneAsync(axis, MotionLimits.MoveTimeoutSeconds, estop, axisStop, cancellationToken).ConfigureAwait(false);
     }
 
     private OperationResult ApplyProfile(ushort channel, HardwareSpeed speed, double velocity)
@@ -862,8 +975,13 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             throw new AxisStopUnconfirmedException(axisName, $"轴 {axisName} 减速停被拒绝。");
         }
 
-        var epoch = Volatile.Read(ref _stopEpoch);
-        var waited = await WaitDoneAsync(axis, MotionLimits.MoveTimeoutSeconds, epoch, cancellationToken, checkStop: false)
+        var waited = await WaitDoneAsync(
+                axis,
+                MotionLimits.MoveTimeoutSeconds,
+                Volatile.Read(ref _emergencyStopEpoch),
+                ReadAxisStop(axis.Config.Name),
+                cancellationToken,
+                checkStop: false)
             .ConfigureAwait(false);
         if (!waited.Success)
         {
@@ -956,16 +1074,46 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return OperationResult.Fail("只有绝对值编码器轴可以设零点。");
         }
 
+        if (!axis.Config.HasSlaveId)
+        {
+            return OperationResult.Fail($"轴 {axisName} 未配置 SlaveId。");
+        }
+
+        var read = _card.Call(driver =>
+        {
+            var code = driver.GetNodeOd(
+                _hardware.CardNo,
+                EtherCatPort,
+                (ushort)axis.Config.SlaveId,
+                (ushort)axis.Config.Address,
+                (ushort)axis.Config.SubIndex,
+                NodeOdLength,
+                out var value);
+            return (code, value);
+        });
+        if (read.code != 0)
+        {
+            return FailAxis(axis, $"读取轴 {axisName} 绝对值编码器失败。");
+        }
+
+        var applied = _card.Call(driver => driver.SetOffsetPos(_hardware.CardNo, (ushort)axis.Config.Channel, read.value));
+        if (applied != 0)
+        {
+            return FailAxis(axis, $"设置轴 {axisName} 绝对值偏移失败。");
+        }
+
+        _absOffsets[axisName] = read.value;
+        axis.Homed = false;
         if (persistAxisJson)
         {
-            var persisted = PersistAxisFile();
+            var persisted = PersistAxisFile(axis.Config.Name, read.value);
             if (!persisted.Success)
             {
                 return persisted;
             }
         }
 
-        return ClearPositionCore(axisName);
+        return OperationResult.Ok();
     }
 
     private async Task<OperationResult> MoveCylinderCore(
@@ -1152,7 +1300,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return failure;
         }
 
-        var epoch = Volatile.Read(ref _stopEpoch);
+        var estop = Volatile.Read(ref _emergencyStopEpoch);
+        var axisStop = ReadAxisStop(axisName);
         var jog = JogCore(axisName, JogDirection.Positive, 10);
         if (!jog.Success)
         {
@@ -1164,7 +1313,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         while (_clock.GetUtcNow() < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Volatile.Read(ref _stopEpoch) != epoch)
+            if (StopRequested(axisName, estop, axisStop))
             {
                 StopQuiet(axis);
                 return OperationResult.Fail($"轴 {axisName} 寻限位被停止。");
@@ -1202,7 +1351,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     private async Task<OperationResult> WaitDoneAsync(
         AxisRuntime axis,
         int timeoutSeconds,
-        int epoch,
+        int estop,
+        int axisStop,
         CancellationToken cancellationToken,
         bool checkStop = true)
     {
@@ -1211,10 +1361,16 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         while (_clock.GetUtcNow() < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (checkStop && Volatile.Read(ref _stopEpoch) != epoch)
+            if (checkStop && StopRequested(axis.Config.Name, estop, axisStop))
             {
                 StopQuiet(axis);
                 return FailAxis(axis, "运动被停止。");
+            }
+
+            if (HasAlarm(axis))
+            {
+                StopQuiet(axis);
+                return FailAxis(axis, $"轴 {axis.Config.Name} 运动报警。");
             }
 
             var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
@@ -1256,6 +1412,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         double encoder = 0;
         _card.Call(driver => driver.GetPositionUnit(_hardware.CardNo, channel, out command));
         _card.Call(driver => driver.GetEncoderUnit(_hardware.CardNo, channel, out encoder));
+        _card.Call(driver =>
+        {
+            driver.ReadCurrentSpeedUnit(_hardware.CardNo, channel, out _);
+            return 0;
+        });
         var io = _card.Call(driver => driver.AxisIoStatus(_hardware.CardNo, channel));
         var moving = _card.Call(driver => driver.CheckDone(_hardware.CardNo, channel)) == 0;
         var enabled = _card.Call(driver => driver.IsServoOn(_hardware.CardNo, channel));
@@ -1541,6 +1702,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return null;
         }
 
+        if (input.Channel < 0 || input.Channel >= _hardware.MaxDi)
+        {
+            return null;
+        }
+
         try
         {
             var raw = _card.Call(driver => driver.ReadInBit(_hardware.CardNo, (ushort)input.Channel));
@@ -1571,6 +1737,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     {
         var output = _hardware.DigitalOutputs.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.Ordinal));
         if (output is null)
+        {
+            return null;
+        }
+
+        if (output.Channel < 0 || output.Channel >= _hardware.MaxDo)
         {
             return null;
         }
@@ -1639,14 +1810,16 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     {
         var door = _hardware.DigitalOutputs.FirstOrDefault(item =>
             string.Equals(item.Name, ShieldOutputs.SafetyDoorShielding, StringComparison.Ordinal));
-        if (door is not null && !WriteChannel(door.Channel, !_hardware.IsDoorEnable, door.ValueNegation))
+        var doorShield = _hardware.HasMachineSetting && !_hardware.IsDoorEnable;
+        if (door is not null && !WriteChannel(door.Channel, doorShield, door.ValueNegation))
         {
             return OperationResult.Fail("写入安全门屏蔽输出失败。");
         }
 
         var grating = _hardware.DigitalOutputs.FirstOrDefault(item =>
             string.Equals(item.Name, ShieldOutputs.GratingShielding, StringComparison.Ordinal));
-        if (grating is not null && !WriteChannel(grating.Channel, !_hardware.IsGratingEnable, grating.ValueNegation))
+        var gratingShield = _hardware.HasMachineSetting && !_hardware.IsGratingEnable;
+        if (grating is not null && !WriteChannel(grating.Channel, gratingShield, grating.ValueNegation))
         {
             return OperationResult.Fail("写入光栅屏蔽输出失败。");
         }
@@ -1673,7 +1846,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         return !lowActive;
     }
 
-    private OperationResult PersistAxisFile()
+    private OperationResult PersistAxisFile(string axisName, double homeOffset)
     {
         var axisFile = HardwareConfigReader.FindFile(_hardware.Directory, HardwareConfigReader.AxisFileName);
         if (axisFile is null)
@@ -1693,11 +1866,73 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
             var stamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             File.Copy(axisFile, Path.Combine(backupDir, $"Axis.Json.{stamp}"), overwrite: false);
+            WriteHomeOffset(axisFile, axisName, homeOffset);
             return OperationResult.Ok();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             return OperationResult.Fail($"写回 Axis.Json 失败：{ex.Message}");
+        }
+    }
+
+    private static void WriteHomeOffset(string axisFile, string axisName, double homeOffset)
+    {
+        var root = JsonNode.Parse(File.ReadAllText(axisFile)) ?? throw new InvalidDataException("Axis.Json 无法解析。");
+        foreach (var row in EnumerateAxisRows(root))
+        {
+            var name = row["Name"]?.GetValue<string>() ?? row["AxisName"]?.GetValue<string>();
+            if (!string.Equals(name, axisName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (row["HomeProperty"] is JsonObject home)
+            {
+                home["HomeOffset"] = homeOffset;
+            }
+            else
+            {
+                row["HomeOffset"] = homeOffset;
+            }
+
+            File.WriteAllText(axisFile, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            return;
+        }
+    }
+
+    private static IEnumerable<JsonObject> EnumerateAxisRows(JsonNode root)
+    {
+        if (root is JsonArray array)
+        {
+            foreach (var item in array.OfType<JsonObject>())
+            {
+                yield return item;
+            }
+
+            yield break;
+        }
+
+        if (root is not JsonObject obj)
+        {
+            yield break;
+        }
+
+        if (obj["$values"] is JsonArray values)
+        {
+            foreach (var item in values.OfType<JsonObject>())
+            {
+                yield return item;
+            }
+
+            yield break;
+        }
+
+        if (obj["Axes"] is JsonArray axes)
+        {
+            foreach (var item in axes.OfType<JsonObject>())
+            {
+                yield return item;
+            }
         }
     }
 
@@ -1835,6 +2070,95 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
     private Task<OperationResult> RunAsync(Func<OperationResult> body, CancellationToken cancellationToken) =>
         RunAsync(() => Task.FromResult(body()), cancellationToken);
+
+    private void RequestAxisStop(string axisName)
+    {
+        lock (_stopRequests)
+        {
+            _stopRequests[axisName] = ReadAxisStop(axisName) + 1;
+        }
+    }
+
+    private int ReadAxisStop(string axisName)
+    {
+        lock (_stopRequests)
+        {
+            return _stopRequests.TryGetValue(axisName, out var value) ? value : 0;
+        }
+    }
+
+    private bool StopRequested(string axisName, int estop, int axisStop) =>
+        Volatile.Read(ref _emergencyStopEpoch) != estop || ReadAxisStop(axisName) != axisStop;
+
+    private bool HasAlarm(AxisRuntime axis) =>
+        (_card.Call(driver => driver.AxisIoStatus(_hardware.CardNo, (ushort)axis.Config.Channel)) & AlarmBit) != 0;
+
+    private bool TryHomeSpeeds(
+        AxisRuntime axis,
+        out HardwareSpeed raw,
+        out HardwareSpeed applied,
+        out double homeVel,
+        out OperationResult failure)
+    {
+        raw = null!;
+        applied = null!;
+        homeVel = 0;
+        var speedName = string.IsNullOrWhiteSpace(axis.Config.HomeSpeedName)
+            ? _hardware.SpeedProfiles.FirstOrDefault()?.Name
+            : axis.Config.HomeSpeedName;
+        var speed = speedName is null ? null : _hardware.FindSpeed(speedName);
+        if (speed is null)
+        {
+            failure = OperationResult.Fail($"轴 {axis.Config.Name} 的回零速度档不存在。");
+            return false;
+        }
+
+        homeVel = speed.MoveVel;
+        if (axis.Config.MaxVel > 0 && homeVel > axis.Config.MaxVel)
+        {
+            homeVel = axis.Config.MaxVel;
+        }
+
+        raw = CloneSpeed(speed, speed.StartVel, homeVel, speed.StopVel, speed.Acc, speed.Dec);
+        applied = raw;
+        if (axis.Config.HomeKind == AxisHomeKind.EtherCatServo && axis.Config.MotorType == 9)
+        {
+            applied = CloneSpeed(
+                speed,
+                ConvertKaifull(speed.StartVel, axis.Config.Equiv),
+                ConvertKaifull(homeVel, axis.Config.Equiv),
+                ConvertKaifull(speed.StopVel, axis.Config.Equiv),
+                ConvertKaifull(speed.Acc, axis.Config.Equiv),
+                ConvertKaifull(speed.Dec, axis.Config.Equiv));
+        }
+
+        failure = OperationResult.Ok();
+        return true;
+    }
+
+    private static HardwareSpeed CloneSpeed(
+        HardwareSpeed source,
+        double startVel,
+        double moveVel,
+        double stopVel,
+        double acc,
+        double dec) => new()
+    {
+        Name = source.Name,
+        MoveVel = moveVel,
+        MaxVel = source.MaxVel,
+        StartVel = startVel,
+        StopVel = stopVel,
+        Acc = acc,
+        Dec = dec,
+    };
+
+    private static double ConvertKaifull(double value, double equiv)
+    {
+        var pulse = equiv > 0 ? equiv : 1.0;
+        var k = Math.Round(10000.0 / pulse, 4);
+        return Math.Round(value / pulse / 0.01 / k, 4);
+    }
 
     private sealed class AxisRuntime(HardwareAxis config)
     {
