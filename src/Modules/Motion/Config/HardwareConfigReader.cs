@@ -6,8 +6,8 @@ using AgingTool.Shared.Infrastructure;
 namespace AgingTool.Modules.Motion;
 
 /// <summary>
-/// 读取 ConfigHardware 目录。文件名大小写不敏感。不读 Point/ 与 PointRecipeNameSetting.json。
-/// 同时接受本仓库夹具的列表布局，以及现场常见的字典布局和 Newtonsoft <c>$type</c>。
+/// 读取 ConfigHardware。支持现场 Newtonsoft <c>$type</c>/<c>$values</c> 列表，以及仓库夹具的简化布局。
+/// 文件名大小写不敏感。不读 Point/ 与 PointRecipeNameSetting.json。
 /// </summary>
 internal static class HardwareConfigReader
 {
@@ -56,13 +56,14 @@ internal static class HardwareConfigReader
             }
 
             using var cardDoc = Parse(cardPath, MotionCardFileName);
-            var card = cardDoc.RootElement;
-            if (card.ValueKind != JsonValueKind.Object)
+            var cards = EnumerateItems(cardDoc.RootElement, "Cards", "MC");
+            if (cards.Count == 0)
             {
-                return HardwareConfigLoad.Fail($"{MotionCardFileName} 不是对象。");
+                return HardwareConfigLoad.Fail($"{MotionCardFileName} 没有板卡。");
             }
 
-            var controllerType = ReadTypeName(card);
+            var card = cards[0].Row;
+            var controllerType = ReadItemTypeName(card);
             if (string.IsNullOrWhiteSpace(controllerType))
             {
                 return HardwareConfigLoad.Fail($"{MotionCardFileName} 缺少 $type。");
@@ -74,16 +75,16 @@ internal static class HardwareConfigReader
             }
 
             var autoOpen = ReadBool(card, true, "AutoOpen");
-            var ip = ReadString(card, "IP", "Ip", "Address") ?? "";
+            var ip = ReadString(card, "Address", "IP", "Ip") ?? "";
             var cardNo = (ushort)Math.Clamp(ReadInt(card, 0, "CardNo", "ConnectNo", "CardNum"), 0, 15);
-            var cardEquiv = ReadDouble(card, 1, "Equiv", "PulseEquiv", "Gear");
-            if (cardEquiv <= 0)
-            {
-                cardEquiv = 1;
-            }
+            var baud = (uint)Math.Max(0, ReadInt(card, 115200, "Baud", "BaudRate"));
+            var maxAxis = Math.Max(1, ReadInt(card, 32, "MaxAxis"));
+            var maxDi = Math.Max(1, ReadInt(card, 64, "MaxDi", "MaxDI"));
+            var maxDo = Math.Max(1, ReadInt(card, 64, "MaxDo", "MaxDO"));
+            var equivList = ReadEquivList(card);
 
             using var axisDoc = Parse(axisPath, AxisFileName);
-            var axes = ReadAxes(axisDoc.RootElement, cardEquiv);
+            var axes = ReadAxes(axisDoc.RootElement, equivList);
             if (axes.Count == 0)
             {
                 return HardwareConfigLoad.Fail($"{AxisFileName} 没有轴。");
@@ -99,37 +100,21 @@ internal static class HardwareConfigReader
             var inputs = ReadOptionalIo(directory, DigitalInputFileName, inputs: true);
             var outputs = ReadOptionalOutputs(directory);
             var cylinders = ReadOptionalCylinders(directory);
-            var groups = ReadOptionalGroups(directory, axes);
+            var groups = ReadOptionalGroups(directory);
             var setting = ReadMachineSetting(directory);
             var machineType = ReadMachineType(directory);
 
-            var axisEquiv = new Dictionary<int, double>();
-            foreach (var axis in axes)
-            {
-                axisEquiv[axis.Channel] = axis.Equiv > 0 ? axis.Equiv : cardEquiv;
-            }
-
+            string? emcPath = null;
             if (kind == LeadshineCardKind.Dmc)
             {
-                var iniPath = FindFile(directory, HardwareDefaults.EmcConfigFileName);
-                if (iniPath is null)
+                emcPath = FindFile(directory, HardwareDefaults.EmcConfigFileName);
+                if (emcPath is null)
                 {
                     return HardwareConfigLoad.Fail($"EMC 板卡缺少 {HardwareDefaults.EmcConfigFileName}。");
                 }
 
-                ApplyEmcEquiv(iniPath, axisEquiv, axes);
+                ApplyEmcEquiv(emcPath, axes);
             }
-
-            var resolvedAxes = axes.Select(axis => new HardwareAxis
-            {
-                Name = axis.Name,
-                Channel = axis.Channel,
-                HomeKind = axis.HomeKind,
-                HomeOrder = axis.HomeOrder,
-                HomeDirection = axis.HomeDirection,
-                HomeMode = axis.HomeMode,
-                Equiv = axisEquiv.TryGetValue(axis.Channel, out var equiv) ? equiv : cardEquiv,
-            }).ToArray();
 
             return HardwareConfigLoad.Ok(new HardwareConfig
             {
@@ -138,15 +123,20 @@ internal static class HardwareConfigReader
                 CardKind = kind,
                 AutoOpen = autoOpen,
                 Ip = ip,
+                Baud = baud == 0 ? 115200u : baud,
                 CardNo = cardNo,
-                Equiv = cardEquiv,
+                MaxAxis = maxAxis,
+                MaxDi = maxDi,
+                MaxDo = maxDo,
+                Equiv = equivList.Count > 0 ? equivList[0] : 1,
+                EmcConfigPath = emcPath,
                 MachineId = setting.MachineId,
                 MachineName = setting.MachineName,
                 MachineType = machineType,
                 IsDoorEnable = setting.IsDoorEnable,
                 IsGratingEnable = setting.IsGratingEnable,
-                Axes = resolvedAxes,
-                Speeds = speeds,
+                Axes = axes,
+                SpeedProfiles = speeds,
                 DigitalInputs = inputs,
                 DigitalOutputs = outputs,
                 Cylinders = cylinders,
@@ -190,9 +180,90 @@ internal static class HardwareConfigReader
         }
     }
 
-    private static string ReadTypeName(JsonElement card)
+    private static List<(string? NameHint, JsonElement Row)> EnumerateItems(JsonElement root, params string[] arrayNames)
     {
-        var raw = ReadString(card, "$type", "Type", "CardType") ?? "";
+        var rows = new List<(string?, JsonElement)>();
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in root.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    rows.Add((null, item));
+                }
+            }
+
+            return rows;
+        }
+
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("配置根节点必须是对象或数组。");
+        }
+
+        if (TryGet(root, out var values, "$values") && values.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in values.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    rows.Add((null, item));
+                }
+            }
+
+            return rows;
+        }
+
+        foreach (var arrayName in arrayNames)
+        {
+            if (TryGet(root, out var array, arrayName) && array.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in array.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object)
+                    {
+                        rows.Add((null, item));
+                    }
+                }
+
+                return rows;
+            }
+        }
+
+        if (LooksLikeCardOrSetting(root))
+        {
+            rows.Add((null, root));
+            return rows;
+        }
+
+        foreach (var property in root.EnumerateObject())
+        {
+            if (property.Name.Equals("$type", StringComparison.OrdinalIgnoreCase)
+                || property.Name.Equals("$values", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (property.Value.ValueKind == JsonValueKind.Object)
+            {
+                rows.Add((property.Name, property.Value));
+            }
+        }
+
+        return rows;
+    }
+
+    private static bool LooksLikeCardOrSetting(JsonElement root) =>
+        TryGet(root, out _, "$type", "CardNo", "Address", "IP", "MachineId", "MachineName", "IsDoorEnable");
+
+    private static string ReadItemTypeName(JsonElement item)
+    {
+        var raw = ReadString(item, "$type", "Type", "CardType") ?? "";
+        return NormalizeTypeName(raw);
+    }
+
+    private static string NormalizeTypeName(string raw)
+    {
         var comma = raw.IndexOf(',');
         if (comma >= 0)
         {
@@ -211,13 +282,13 @@ internal static class HardwareConfigReader
     private static bool TryMapCard(string type, out LeadshineCardKind kind)
     {
         var token = type.Replace("_", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal);
-        if (ContainsAny(token, "EMC", "DMC", "EMC5000"))
+        if (ContainsAny(token, "EMC", "DMC", "EMC5000", "McEMC"))
         {
             kind = LeadshineCardKind.Dmc;
             return true;
         }
 
-        if (ContainsAny(token, "BAC", "SMC", "BAC632", "SMC300", "SMC304"))
+        if (ContainsAny(token, "BAC", "SMC", "BAC632", "SMC300", "SMC304", "McBAC", "McSMC"))
         {
             kind = LeadshineCardKind.Smc;
             return true;
@@ -227,9 +298,46 @@ internal static class HardwareConfigReader
         return false;
     }
 
-    private static List<HardwareAxis> ReadAxes(JsonElement root, double defaultEquiv)
+    private static List<double> ReadEquivList(JsonElement card)
     {
-        var rows = EnumerateNamedRows(root, "Axes", "Axis", "Items");
+        var list = new List<double>();
+        if (!TryGet(card, out var equiv, "Equiv", "PulseEquiv", "Gear"))
+        {
+            return list;
+        }
+
+        if (equiv.ValueKind == JsonValueKind.Number && equiv.TryGetDouble(out var single) && single > 0)
+        {
+            list.Add(single);
+            return list;
+        }
+
+        if (equiv.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in equiv.EnumerateArray())
+            {
+                list.Add(item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var value) ? value : 0);
+            }
+
+            return list;
+        }
+
+        if (equiv.ValueKind == JsonValueKind.Object
+            && TryGet(equiv, out var values, "$values")
+            && values.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in values.EnumerateArray())
+            {
+                list.Add(item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var value) ? value : 0);
+            }
+        }
+
+        return list;
+    }
+
+    private static List<HardwareAxis> ReadAxes(JsonElement root, List<double> equivList)
+    {
+        var rows = EnumerateItems(root, "Axes", "Axis", "Items");
         var axes = new List<HardwareAxis>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var channels = new HashSet<int>();
@@ -253,59 +361,92 @@ internal static class HardwareConfigReader
                 throw new InvalidDataException($"{AxisFileName} 的轴通道重复：{channel}");
             }
 
-            if (!TryReadHomeKind(row, out var homeKind))
+            var isAbs = ReadBool(row, false, "IsAbsEncoder", "IsAbsolute", "Absolute", "AbsEncoder");
+            if (!TryReadHomeKind(row, isAbs, out var homeKind))
             {
                 throw new InvalidDataException($"{AxisFileName} 的 {name} 缺少可识别的回零类型。");
             }
 
-            var homeOrder = ReadInt(row, 0, "HomeOrder", "HomeSeq", "HomeIndex");
-            var homeDir = (ushort)Math.Clamp(ReadInt(row, 0, "HomeDir", "HomeDirection", "Home_Dir"), 0, 1);
-            var homeMode = (ushort)Math.Clamp(ReadInt(row, 1, "HomeMode", "Home_Mode", "HomeTypeMode"), 0, 35);
-            var equiv = ReadDouble(row, defaultEquiv, "Equiv", "PulseEquiv", "Gear");
+            var home = TryGet(row, out var homeProperty, "HomeProperty") && homeProperty.ValueKind == JsonValueKind.Object
+                ? homeProperty
+                : row;
+            var homeMode = ReadInt(home, 0, "Mode", "HomeMode", "Home_Mode");
+            var homeDir = ReadInt(home, 0, "MoveDir", "HomeDir", "HomeDirection", "Home_Dir");
+            var homeOrder = ReadInt(home, 0, "HomeOrder", "HomeSeq", "HomeIndex");
+            var homeOffset = ReadDouble(home, 0, "HomeOffset", "Offset");
+            var homeCoordinate = ReadDouble(home, 0, "HomeCoordinate");
+            var homeSpeed = ReadString(home, "SpeedName") ?? "";
+            var motorType = ReadInt(row, homeKind == AxisHomeKind.Pulse ? 0 : 1, "MotorType");
+            var maxVel = ReadDouble(row, 0, "MaxVel", "MaxSpeed");
+            var equiv = channel >= 0 && channel < equivList.Count && equivList[channel] > 0
+                ? equivList[channel]
+                : ReadDouble(row, equivList.Count == 1 ? equivList[0] : 1, "Equiv", "PulseEquiv", "Gear");
+            if (equiv <= 0)
+            {
+                equiv = 1;
+            }
+
             axes.Add(new HardwareAxis
             {
                 Name = name,
                 Channel = channel,
                 HomeKind = homeKind,
                 HomeOrder = homeOrder,
+                HomeMode = homeMode,
                 HomeDirection = homeDir,
-                HomeMode = homeMode == 0 ? (ushort)1 : homeMode,
-                Equiv = equiv > 0 ? equiv : defaultEquiv,
+                HomeOffset = homeOffset,
+                HomeCoordinate = homeCoordinate,
+                HomeSpeedName = homeSpeed,
+                MotorType = motorType,
+                IsAbsEncoder = isAbs || homeKind == AxisHomeKind.AbsoluteEncoder,
+                MaxVel = maxVel,
+                Equiv = equiv,
+                OffsetPos = homeCoordinate != 0 ? homeCoordinate : homeOffset,
             });
         }
 
         return axes;
     }
 
-    private static bool TryReadHomeKind(JsonElement row, out AxisHomeKind kind)
+    private static bool TryReadHomeKind(JsonElement row, bool isAbs, out AxisHomeKind kind)
     {
-        if (TryGet(row, out var value, "HomeKind", "AxisType", "EncoderType", "HomeType", "MotorType", "Type"))
-        {
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
-            {
-                if (number is >= 0 and <= 2)
-                {
-                    kind = (AxisHomeKind)number;
-                    return true;
-                }
-            }
-
-            if (value.ValueKind == JsonValueKind.String)
-            {
-                return TryMapHomeKind(value.GetString(), out kind);
-            }
-
-            if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                kind = value.GetBoolean() ? AxisHomeKind.AbsoluteEncoder : AxisHomeKind.Pulse;
-                return true;
-            }
-        }
-
-        if (ReadBool(row, false, "IsAbsolute", "Absolute", "AbsEncoder"))
+        if (isAbs)
         {
             kind = AxisHomeKind.AbsoluteEncoder;
             return true;
+        }
+
+        var typeName = ReadItemTypeName(row);
+        if (ContainsAny(typeName, "Abs", "Absolute"))
+        {
+            kind = AxisHomeKind.AbsoluteEncoder;
+            return true;
+        }
+
+        if (ContainsAny(typeName, "EtherCat", "EtherCAT", "Bus"))
+        {
+            kind = AxisHomeKind.EtherCatServo;
+            return true;
+        }
+
+        if (ContainsAny(typeName, "Pulse", "Step"))
+        {
+            kind = AxisHomeKind.Pulse;
+            return true;
+        }
+
+        if (TryGet(row, out var value, "HomeKind", "AxisType", "EncoderType", "HomeType", "Type"))
+        {
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number is >= 0 and <= 2)
+            {
+                kind = (AxisHomeKind)number;
+                return true;
+            }
+
+            if (value.ValueKind == JsonValueKind.String && TryMapHomeKind(value.GetString(), out kind))
+            {
+                return true;
+            }
         }
 
         if (ReadBool(row, false, "IsEtherCat", "EtherCat", "IsBus"))
@@ -345,8 +486,7 @@ internal static class HardwareConfigReader
             return true;
         }
 
-        if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)
-            && number is >= 0 and <= 2)
+        if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number is >= 0 and <= 2)
         {
             kind = (AxisHomeKind)number;
             return true;
@@ -355,10 +495,10 @@ internal static class HardwareConfigReader
         return Enum.TryParse(token, ignoreCase: true, out kind);
     }
 
-    private static List<SpeedProfile> ReadSpeeds(JsonElement root)
+    private static List<HardwareSpeed> ReadSpeeds(JsonElement root)
     {
-        var rows = EnumerateNamedRows(root, "Speeds", "Speed", "Items");
-        var speeds = new List<SpeedProfile>();
+        var rows = EnumerateItems(root, "Speeds", "Speed", "Items");
+        var speeds = new List<HardwareSpeed>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (nameHint, row) in rows)
         {
@@ -374,11 +514,23 @@ internal static class HardwareConfigReader
                 throw new InvalidDataException($"{SpeedFileName} 的速度档重复：{name}");
             }
 
-            speeds.Add(new SpeedProfile
+            var nested = TryGet(row, out var speed, "Speed") && speed.ValueKind == JsonValueKind.Object ? speed : row;
+            var moveVel = ReadDouble(nested, 0, "MoveVel", "Vel", "WorkVel");
+            var maxVel = ReadDouble(row, 0, "MaxVel", "MaxSpeed", "LimitVel");
+            if (maxVel <= 0)
+            {
+                maxVel = ReadDouble(nested, moveVel, "MaxVel", "MoveVel");
+            }
+
+            speeds.Add(new HardwareSpeed
             {
                 Name = name,
-                MoveVel = ReadDouble(row, 0, "MoveVel", "Vel", "Speed", "WorkVel"),
-                MaxVel = ReadDouble(row, 0, "MaxVel", "MaxSpeed", "LimitVel"),
+                MoveVel = moveVel,
+                MaxVel = maxVel,
+                StartVel = ReadDouble(nested, 0, "StartVel", "MinVel"),
+                StopVel = ReadDouble(nested, 0, "StopVel"),
+                Acc = ReadDouble(nested, 0.1, "Acc", "Tacc"),
+                Dec = ReadDouble(nested, 0.1, "Dec", "Tdec"),
             });
         }
 
@@ -394,7 +546,7 @@ internal static class HardwareConfigReader
         }
 
         using var doc = Parse(path, fileName);
-        var rows = EnumerateNamedRows(doc.RootElement, inputs ? "Inputs" : "Outputs", "DI", "Items", "Points");
+        var rows = EnumerateItems(doc.RootElement, inputs ? "Inputs" : "Outputs", "DI", "Items", "Points");
         var list = new List<DiInfo>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (nameHint, row) in rows)
@@ -426,7 +578,7 @@ internal static class HardwareConfigReader
         }
 
         using var doc = Parse(path, DigitalOutputFileName);
-        var rows = EnumerateNamedRows(doc.RootElement, "Outputs", "DO", "Items", "Points");
+        var rows = EnumerateItems(doc.RootElement, "Outputs", "DO", "Items", "Points");
         var list = new List<DoInfo>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (nameHint, row) in rows)
@@ -450,13 +602,12 @@ internal static class HardwareConfigReader
 
     private static DiFuncType ReadFunc(JsonElement row)
     {
-        if (!TryGet(row, out var value, "Func", "DiFuncType", "Function", "Fun"))
+        if (!TryGet(row, out var value, "DiFuncType", "Func", "Function", "Fun"))
         {
             return DiFuncType.None;
         }
 
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
-            && number is >= 0 and <= 7)
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number is >= 0 and <= 7)
         {
             return (DiFuncType)number;
         }
@@ -479,7 +630,7 @@ internal static class HardwareConfigReader
         }
 
         using var doc = Parse(path, CylinderFileName);
-        var rows = EnumerateNamedRows(doc.RootElement, "Cylinders", "Cylinder", "Items");
+        var rows = EnumerateItems(doc.RootElement, "Cylinders", "Cylinder", "Items");
         var list = new List<CylinderInfo>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (nameHint, row) in rows)
@@ -493,17 +644,37 @@ internal static class HardwareConfigReader
             list.Add(new CylinderInfo
             {
                 Name = name.Trim(),
-                ExtendOutput = ReadString(row, "ExtendOutput", "OutOn", "DoExtend", "ExtendDo"),
-                RetractOutput = ReadString(row, "RetractOutput", "OutOff", "DoRetract", "RetractDo"),
-                ExtendInput = ReadString(row, "ExtendInput", "InOn", "DiExtend", "ExtendDi"),
-                RetractInput = ReadString(row, "RetractInput", "InOff", "DiRetract", "RetractDi"),
+                ExtendOutput = ReadSignalName(row, "DoPush", "ExtendOutput", "OutOn", "DoExtend", "ExtendDo"),
+                RetractOutput = ReadSignalName(row, "DoPull", "RetractOutput", "OutOff", "DoRetract", "RetractDo"),
+                ExtendInput = ReadSignalName(row, "DiPosi", "ExtendInput", "InOn", "DiExtend", "ExtendDi"),
+                RetractInput = ReadSignalName(row, "DiZero", "RetractInput", "InOff", "DiRetract", "RetractDi"),
             });
         }
 
         return list;
     }
 
-    private static List<AxisGroupInfo> ReadOptionalGroups(string directory, List<HardwareAxis> axes)
+    private static string? ReadSignalName(JsonElement row, params string[] names)
+    {
+        if (!TryGet(row, out var value, names))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString();
+        }
+
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            return ReadString(value, "Name", "IoName", "PointName");
+        }
+
+        return null;
+    }
+
+    private static List<AxisGroupInfo> ReadOptionalGroups(string directory)
     {
         var path = FindFile(directory, AxisGroupFileName);
         if (path is null)
@@ -512,10 +683,9 @@ internal static class HardwareConfigReader
         }
 
         using var doc = Parse(path, AxisGroupFileName);
-        var rows = EnumerateNamedRows(doc.RootElement, "Groups", "AxisGroups", "Items");
+        var rows = EnumerateItems(doc.RootElement, "Groups", "AxisGroups", "Items");
         var list = new List<AxisGroupInfo>();
         var names = new HashSet<string>(StringComparer.Ordinal);
-        var axisNames = axes.Select(axis => axis.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var (nameHint, row) in rows)
         {
             var name = ReadString(row, "Name", "GroupName") ?? nameHint;
@@ -524,45 +694,55 @@ internal static class HardwareConfigReader
                 throw new InvalidDataException($"{AxisGroupFileName} 的轴组名无效或重复。");
             }
 
-            var members = ReadAxisMembers(row, axisNames);
             list.Add(new AxisGroupInfo
             {
                 Name = name.Trim(),
-                Axes = members,
+                Axes = ReadAxisMembers(row),
             });
         }
 
         return list;
     }
 
-    private static List<string> ReadAxisMembers(JsonElement row, HashSet<string> axisNames)
+    private static List<string> ReadAxisMembers(JsonElement row)
     {
         if (row.ValueKind == JsonValueKind.Array)
         {
-            return ReadNameArray(row, axisNames);
+            return ReadNameArray(row);
         }
 
-        if (TryGet(row, out var axes, "Axes", "Axis", "Members", "AxisNames"))
+        if (TryGet(row, out var axes, "AxisNameList", "Axes", "Axis", "Members", "AxisNames"))
         {
             if (axes.ValueKind == JsonValueKind.Array)
             {
-                return ReadNameArray(axes, axisNames);
+                return ReadNameArray(axes);
+            }
+
+            if (axes.ValueKind == JsonValueKind.Object
+                && TryGet(axes, out var values, "$values")
+                && values.ValueKind == JsonValueKind.Array)
+            {
+                return ReadNameArray(values);
             }
         }
 
         return [];
     }
 
-    private static List<string> ReadNameArray(JsonElement array, HashSet<string> axisNames)
+    private static List<string> ReadNameArray(JsonElement array)
     {
         var names = new List<string>();
         foreach (var item in array.EnumerateArray())
         {
+            if (item.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            {
+                continue;
+            }
+
             string? name = item.ValueKind switch
             {
                 JsonValueKind.String => item.GetString(),
                 JsonValueKind.Object => ReadString(item, "Name", "AxisName", "Axis"),
-                JsonValueKind.Number => axisNames.Count == 0 ? item.GetRawText() : null,
                 _ => null,
             };
             if (!string.IsNullOrWhiteSpace(name))
@@ -630,8 +810,9 @@ internal static class HardwareConfigReader
         return text.Trim('"');
     }
 
-    private static void ApplyEmcEquiv(string iniPath, Dictionary<int, double> axisEquiv, List<HardwareAxis> axes)
+    private static void ApplyEmcEquiv(string iniPath, List<HardwareAxis> axes)
     {
+        var map = axes.ToDictionary(axis => axis.Channel, axis => axis.Equiv);
         foreach (var raw in File.ReadAllLines(iniPath))
         {
             var line = raw.Trim();
@@ -656,15 +837,42 @@ internal static class HardwareConfigReader
             if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var channel)
                 || TryParseAxisKey(key, out channel))
             {
-                axisEquiv[channel] = equiv;
+                map[channel] = equiv;
                 continue;
             }
 
             var axis = axes.FirstOrDefault(item => string.Equals(item.Name, key, StringComparison.OrdinalIgnoreCase));
             if (axis is not null)
             {
-                axisEquiv[axis.Channel] = equiv;
+                map[axis.Channel] = equiv;
             }
+        }
+
+        for (var i = 0; i < axes.Count; i++)
+        {
+            var axis = axes[i];
+            if (!map.TryGetValue(axis.Channel, out var equiv))
+            {
+                continue;
+            }
+
+            axes[i] = new HardwareAxis
+            {
+                Name = axis.Name,
+                Channel = axis.Channel,
+                HomeKind = axis.HomeKind,
+                HomeOrder = axis.HomeOrder,
+                HomeMode = axis.HomeMode,
+                HomeDirection = axis.HomeDirection,
+                HomeOffset = axis.HomeOffset,
+                HomeCoordinate = axis.HomeCoordinate,
+                HomeSpeedName = axis.HomeSpeedName,
+                MotorType = axis.MotorType,
+                IsAbsEncoder = axis.IsAbsEncoder,
+                MaxVel = axis.MaxVel,
+                Equiv = equiv,
+                OffsetPos = axis.OffsetPos,
+            };
         }
     }
 
@@ -673,59 +881,6 @@ internal static class HardwareConfigReader
         channel = 0;
         var digits = new string(key.Where(char.IsDigit).ToArray());
         return digits.Length > 0 && int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out channel);
-    }
-
-    private static List<(string? NameHint, JsonElement Row)> EnumerateNamedRows(JsonElement root, params string[] arrayNames)
-    {
-        var rows = new List<(string?, JsonElement)>();
-        if (root.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in root.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.Object)
-                {
-                    rows.Add((null, item));
-                }
-            }
-
-            return rows;
-        }
-
-        if (root.ValueKind != JsonValueKind.Object)
-        {
-            throw new InvalidDataException("配置根节点必须是对象或数组。");
-        }
-
-        foreach (var arrayName in arrayNames)
-        {
-            if (TryGet(root, out var array, arrayName) && array.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in array.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.Object)
-                    {
-                        rows.Add((null, item));
-                    }
-                }
-
-                return rows;
-            }
-        }
-
-        foreach (var property in root.EnumerateObject())
-        {
-            if (property.Name.Equals("$type", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (property.Value.ValueKind == JsonValueKind.Object)
-            {
-                rows.Add((property.Name, property.Value));
-            }
-        }
-
-        return rows;
     }
 
     private static bool TryGet(JsonElement element, out JsonElement value, params string[] names)

@@ -14,14 +14,41 @@ internal static class LeadshineNative
     [DllImport(Smc, EntryPoint = "smc_board_close", CallingConvention = CallingConvention.StdCall)]
     public static extern short smc_board_close(ushort connectNo);
 
-    [DllImport(Smc, EntryPoint = "smc_board_reset", CallingConvention = CallingConvention.StdCall)]
-    public static extern short smc_board_reset(ushort connectNo);
+    [DllImport(Smc, EntryPoint = "smc_soft_reset", CallingConvention = CallingConvention.StdCall)]
+    public static extern short smc_soft_reset(ushort connectNo);
 
-    [DllImport(Smc, EntryPoint = "smc_get_connect_status", CallingConvention = CallingConvention.StdCall)]
-    public static extern short smc_get_connect_status(ushort connectNo);
+    [DllImport(Smc, EntryPoint = "smc_get_card_version", CallingConvention = CallingConvention.StdCall)]
+    public static extern short smc_get_card_version(ushort connectNo, ref uint cardVersion);
 
-    [DllImport(Smc, EntryPoint = "smc_get_total_axes", CallingConvention = CallingConvention.StdCall)]
-    public static extern short smc_get_total_axes(ushort connectNo, ref uint totalAxis);
+    [DllImport(Smc, EntryPoint = "nmcs_clear_errcode", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_clear_errcode(ushort connectNo);
+
+    [DllImport(Smc, EntryPoint = "nmcs_get_errcode", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_get_errcode(ushort connectNo, ushort channel, ref ushort errcode);
+
+    [DllImport(Smc, EntryPoint = "nmcs_set_axis_enable", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_set_axis_enable(ushort connectNo, ushort axis);
+
+    [DllImport(Smc, EntryPoint = "nmcs_set_axis_disable", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_set_axis_disable(ushort connectNo, ushort axis);
+
+    [DllImport(Smc, EntryPoint = "nmcs_clear_axis_errcode", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_clear_axis_errcode(ushort connectNo, ushort axis);
+
+    [DllImport(Smc, EntryPoint = "nmcs_set_offset_pos", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmcs_set_offset_pos(ushort connectNo, ushort axis, double offset);
+
+    [DllImport(Smc, EntryPoint = "smc_set_s_profile", CallingConvention = CallingConvention.StdCall)]
+    public static extern short smc_set_s_profile(ushort connectNo, ushort axis, ushort mode, double para);
+
+    [DllImport(Smc, EntryPoint = "smc_set_dec_stop_time", CallingConvention = CallingConvention.StdCall)]
+    public static extern short smc_set_dec_stop_time(ushort connectNo, ushort axis, double stopTime);
+
+    [DllImport(Smc, EntryPoint = "smc_read_current_speed_unit", CallingConvention = CallingConvention.StdCall)]
+    public static extern short smc_read_current_speed_unit(ushort connectNo, ushort axis, ref double speed);
+
+    [DllImport(Smc, EntryPoint = "smc_set_home_position_unit", CallingConvention = CallingConvention.StdCall)]
+    public static extern short smc_set_home_position_unit(ushort connectNo, ushort axis, ushort enable, double position);
 
     [DllImport(Smc, EntryPoint = "smc_set_equiv", CallingConvention = CallingConvention.StdCall)]
     public static extern short smc_set_equiv(ushort connectNo, ushort axis, double equiv);
@@ -98,17 +125,50 @@ internal static class LeadshineNative
     [DllImport(Smc, EntryPoint = "smc_write_outport", CallingConvention = CallingConvention.StdCall)]
     public static extern short smc_write_outport(ushort connectNo, ushort portNo, uint value);
 
-    [DllImport(Dmc, EntryPoint = "dmc_board_init", CallingConvention = CallingConvention.StdCall)]
-    public static extern short dmc_board_init();
+    [DllImport(Dmc, EntryPoint = "dmc_board_init_eth", CharSet = CharSet.Ansi, CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_board_init_eth(ushort cardNo, string ipaddr);
 
     [DllImport(Dmc, EntryPoint = "dmc_board_close", CallingConvention = CallingConvention.StdCall)]
     public static extern short dmc_board_close();
 
-    [DllImport(Dmc, EntryPoint = "dmc_board_reset", CallingConvention = CallingConvention.StdCall)]
-    public static extern short dmc_board_reset();
+    [DllImport(Dmc, EntryPoint = "dmc_soft_reset", CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_soft_reset(ushort cardNo);
 
-    [DllImport(Dmc, EntryPoint = "dmc_LinkState", CallingConvention = CallingConvention.StdCall)]
-    public static extern short dmc_LinkState(ushort cardNo, ref ushort state);
+    [DllImport(Dmc, EntryPoint = "dmc_get_card_version", CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_get_card_version(ushort cardNo, ref uint cardVersion);
+
+    [DllImport(Dmc, EntryPoint = "dmc_download_configfile", CharSet = CharSet.Ansi, CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_download_configfile(ushort cardNo, string fileName);
+
+    [DllImport(Dmc, EntryPoint = "nmc_clear_errcode", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_clear_errcode(ushort cardNo);
+
+    [DllImport(Dmc, EntryPoint = "nmc_get_errcode", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_get_errcode(ushort cardNo, ushort channel, ref ushort errcode);
+
+    [DllImport(Dmc, EntryPoint = "nmc_set_axis_enable", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_set_axis_enable(ushort cardNo, ushort axis);
+
+    [DllImport(Dmc, EntryPoint = "nmc_set_axis_disable", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_set_axis_disable(ushort cardNo, ushort axis);
+
+    [DllImport(Dmc, EntryPoint = "nmc_clear_axis_errcode", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_clear_axis_errcode(ushort cardNo, ushort axis);
+
+    [DllImport(Dmc, EntryPoint = "nmc_set_offset_pos", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_set_offset_pos(ushort cardNo, ushort axis, double offset);
+
+    [DllImport(Dmc, EntryPoint = "nmc_get_axis_state_machine", CallingConvention = CallingConvention.StdCall)]
+    public static extern short nmc_get_axis_state_machine(ushort cardNo, ushort axis, ref ushort state);
+
+    [DllImport(Dmc, EntryPoint = "dmc_set_s_profile", CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_set_s_profile(ushort cardNo, ushort axis, ushort mode, double para);
+
+    [DllImport(Dmc, EntryPoint = "dmc_set_dec_stop_time", CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_set_dec_stop_time(ushort cardNo, ushort axis, double stopTime);
+
+    [DllImport(Dmc, EntryPoint = "dmc_read_current_speed_unit", CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_read_current_speed_unit(ushort cardNo, ushort axis, ref double speed);
 
     [DllImport(Dmc, EntryPoint = "dmc_set_equiv", CallingConvention = CallingConvention.StdCall)]
     public static extern short dmc_set_equiv(ushort cardNo, ushort axis, double equiv);
@@ -151,6 +211,9 @@ internal static class LeadshineNative
 
     [DllImport(Dmc, EntryPoint = "dmc_read_sevon_pin", CallingConvention = CallingConvention.StdCall)]
     public static extern short dmc_read_sevon_pin(ushort cardNo, ushort axis);
+
+    [DllImport(Dmc, EntryPoint = "dmc_set_home_position_unit", CallingConvention = CallingConvention.StdCall)]
+    public static extern short dmc_set_home_position_unit(ushort cardNo, ushort axis, ushort enable, double position);
 
     [DllImport(Dmc, EntryPoint = "dmc_set_home_profile_unit", CallingConvention = CallingConvention.StdCall)]
     public static extern short dmc_set_home_profile_unit(ushort cardNo, ushort axis, double lowVel, double highVel, double tacc, double tdec);

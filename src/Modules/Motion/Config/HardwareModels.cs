@@ -8,6 +8,30 @@ internal enum LeadshineCardKind
     Dmc = 1,
 }
 
+internal sealed class HardwareSpeed
+{
+    public required string Name { get; init; }
+
+    public double MoveVel { get; init; }
+
+    public double MaxVel { get; init; }
+
+    public double StartVel { get; init; }
+
+    public double StopVel { get; init; }
+
+    public double Acc { get; init; } = 0.1;
+
+    public double Dec { get; init; } = 0.1;
+
+    public SpeedProfile ToProfile() => new()
+    {
+        Name = Name,
+        MoveVel = MoveVel,
+        MaxVel = MaxVel > 0 ? MaxVel : MoveVel,
+    };
+}
+
 internal sealed class HardwareAxis
 {
     public required string Name { get; init; }
@@ -18,11 +42,25 @@ internal sealed class HardwareAxis
 
     public int HomeOrder { get; init; }
 
-    public ushort HomeDirection { get; init; }
+    public int HomeMode { get; init; }
 
-    public ushort HomeMode { get; init; }
+    public int HomeDirection { get; init; }
+
+    public double HomeOffset { get; init; }
+
+    public double HomeCoordinate { get; init; }
+
+    public string HomeSpeedName { get; init; } = "";
+
+    public int MotorType { get; init; }
+
+    public bool IsAbsEncoder { get; init; }
+
+    public double MaxVel { get; init; }
 
     public double Equiv { get; init; }
+
+    public double OffsetPos { get; init; }
 
     public AxisInfo ToInfo() => new()
     {
@@ -45,9 +83,19 @@ internal sealed class HardwareConfig
 
     public string Ip { get; init; } = "";
 
+    public uint Baud { get; init; } = 115200;
+
     public ushort CardNo { get; init; }
 
+    public int MaxAxis { get; init; } = 32;
+
+    public int MaxDi { get; init; } = 64;
+
+    public int MaxDo { get; init; } = 64;
+
     public double Equiv { get; init; } = 1;
+
+    public string? EmcConfigPath { get; init; }
 
     public string MachineId { get; init; } = "";
 
@@ -61,7 +109,9 @@ internal sealed class HardwareConfig
 
     public IReadOnlyList<HardwareAxis> Axes { get; init; } = [];
 
-    public IReadOnlyList<SpeedProfile> Speeds { get; init; } = [];
+    public IReadOnlyList<HardwareSpeed> SpeedProfiles { get; init; } = [];
+
+    public IReadOnlyList<SpeedProfile> Speeds => SpeedProfiles.Select(speed => speed.ToProfile()).ToArray();
 
     public IReadOnlyList<DiInfo> DigitalInputs { get; init; } = [];
 
@@ -70,6 +120,9 @@ internal sealed class HardwareConfig
     public IReadOnlyList<CylinderInfo> Cylinders { get; init; } = [];
 
     public IReadOnlyList<AxisGroupInfo> AxisGroups { get; init; } = [];
+
+    public HardwareSpeed? FindSpeed(string name) =>
+        SpeedProfiles.FirstOrDefault(speed => string.Equals(speed.Name, name, StringComparison.Ordinal));
 
     public MotionConfigProjection ToProjection() => new()
     {

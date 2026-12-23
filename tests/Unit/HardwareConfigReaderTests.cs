@@ -136,6 +136,148 @@ public class HardwareConfigReaderTests
     }
 
     [Fact]
+    public void Newtonsoft_type_and_values_layout_loads_production_fields()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-newtonsoft-");
+        try
+        {
+            File.WriteAllText(Path.Combine(directory.FullName, "mc.json"), """
+                {
+                  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+                  "$values": [
+                    {
+                      "$type": "McPlugin.McBAC632E, Plugin.MC.BAC632E",
+                      "CardNo": 0,
+                      "Address": "192.168.0.10",
+                      "Baud": 115200,
+                      "MaxAxis": 32,
+                      "MaxDi": 64,
+                      "MaxDo": 64,
+                      "Equiv": { "$type": "System.Double[], mscorlib", "$values": [ 1000, 2000, 3000 ] },
+                      "Name": "MC",
+                      "PluginName": "BAC632E"
+                    }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "axis.json"), """
+                {
+                  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+                  "$values": [
+                    {
+                      "$type": "AxisPlugin.AxisPulse, Plugin.Axis",
+                      "Name": "PulseAxis",
+                      "Channel": 0,
+                      "ControllerName": "MC",
+                      "MotorType": 0,
+                      "MaxVel": 100,
+                      "IsAbsEncoder": false,
+                      "HomeProperty": { "Mode": 0, "MoveDir": 1, "IndexDir": 0, "HomeOffset": 1.5, "HomeCoordinate": 0, "SpeedName": "WorkSpeed", "HomeOrder": 1 }
+                    },
+                    {
+                      "$type": "AxisPlugin.AxisEtherCat, Plugin.Axis",
+                      "Name": "EcAxis",
+                      "Channel": 1,
+                      "MotorType": 2,
+                      "IsAbsEncoder": false,
+                      "HomeProperty": { "Mode": 3, "MoveDir": 1, "HomeOffset": 0, "HomeCoordinate": 2.5, "SpeedName": "WorkSpeed", "HomeOrder": 2 }
+                    },
+                    {
+                      "$type": "AxisPlugin.AxisPulse, Plugin.Axis",
+                      "Name": "AbsAxis",
+                      "Channel": 2,
+                      "MotorType": 1,
+                      "IsAbsEncoder": true,
+                      "HomeProperty": { "Mode": 0, "MoveDir": 0, "HomeOffset": 0, "HomeCoordinate": 4, "SpeedName": "WorkSpeed", "HomeOrder": 3 }
+                    }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "speed.json"), """
+                {
+                  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+                  "$values": [
+                    { "$type": "SpeedPlugin.SpeedItem, Plugin", "Name": "WorkSpeed", "Remark": "", "Speed": { "MoveVel": 20, "StartVel": 2, "StopVel": 1, "Acc": 0.2, "Dec": 0.3 } }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "di.json"), """
+                {
+                  "$values": [
+                    { "Name": "EStop", "Channel": 0, "ControllerName": "MC", "ValueNegation": false, "DiFuncType": 3, "PressDuration": 0, "Remark": "" },
+                    { "Name": "SafetyCircuitStatus", "Channel": 1, "ValueNegation": false, "DiFuncType": 0 }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "do.json"), """
+                {
+                  "$values": [
+                    { "Name": "SafetyDoorShielding", "Channel": 0, "ValueNegation": false },
+                    { "Name": "GratingShielding", "Channel": 1, "ValueNegation": false }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "cylinder.json"), """
+                {
+                  "$values": [
+                    {
+                      "Name": "Clamp",
+                      "DiZero": { "Name": "ClampRetracted", "Channel": 8, "ValueNegation": false, "Controller": {} },
+                      "DiPosi": { "Name": "ClampExtended", "Channel": 7, "ValueNegation": false, "Controller": {} },
+                      "DoPush": { "Name": "ClampExtend", "Channel": 6, "ValueNegation": false, "Controller": {} },
+                      "DoPull": { "Name": "ClampRetract", "Channel": 7, "ValueNegation": false, "Controller": {} }
+                    }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "axisgroup.json"), """
+                {
+                  "$values": [
+                    { "Name": "Holder", "AxisNum": 2, "McName": "MC", "AxisNameList": { "$values": [ "PulseAxis", "EcAxis", null, "" ] } }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "MachineSetting.Json"), """
+                { "MachineId": "1045-001", "MachineName": "1045-001", "IsDoorEnable": false, "IsGratingEnable": false, "IsFoldingDoorEnable": false, "FlickerFrequency": 1, "BuzzerFrequency": 1 }
+                """);
+            File.WriteAllText(Path.Combine(directory.FullName, "MachineType.json"), "EPIQC");
+
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var config = loaded.Config!;
+            Assert.Equal("McBAC632E", config.ControllerType);
+            Assert.Equal(LeadshineCardKind.Smc, config.CardKind);
+            Assert.Equal("192.168.0.10", config.Ip);
+            Assert.Equal(115200u, config.Baud);
+            Assert.Equal(64, config.MaxDi);
+            Assert.Equal(1000, config.Axes.Single(axis => axis.Channel == 0).Equiv);
+            Assert.Equal(2000, config.Axes.Single(axis => axis.Channel == 1).Equiv);
+            Assert.Equal(3000, config.Axes.Single(axis => axis.Channel == 2).Equiv);
+            var pulse = config.Axes.Single(axis => axis.Name == "PulseAxis");
+            Assert.Equal(0, pulse.HomeMode);
+            Assert.Equal(1, pulse.HomeDirection);
+            Assert.Equal(1.5, pulse.HomeOffset);
+            Assert.Equal("WorkSpeed", pulse.HomeSpeedName);
+            Assert.Equal(AxisHomeKind.EtherCatServo, config.Axes.Single(axis => axis.Name == "EcAxis").HomeKind);
+            Assert.Equal(2, config.Axes.Single(axis => axis.Name == "EcAxis").MotorType);
+            Assert.True(config.Axes.Single(axis => axis.Name == "AbsAxis").IsAbsEncoder);
+            var speed = Assert.Single(config.SpeedProfiles);
+            Assert.Equal(20, speed.MoveVel);
+            Assert.Equal(2, speed.StartVel);
+            Assert.Equal(0.2, speed.Acc);
+            Assert.Equal(0.3, speed.Dec);
+            Assert.Equal("ClampRetracted", Assert.Single(config.Cylinders).RetractInput);
+            Assert.Equal("ClampExtend", config.Cylinders[0].ExtendOutput);
+            Assert.Equal(["PulseAxis", "EcAxis"], Assert.Single(config.AxisGroups).Axes);
+            Assert.Equal(10, LeadshineHomeMode.ForPulse(0));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void Missing_required_file_fails_without_a_config()
     {
         var directory = Directory.CreateTempSubdirectory("agingtool-missing-");

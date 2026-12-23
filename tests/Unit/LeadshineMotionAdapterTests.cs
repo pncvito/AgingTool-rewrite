@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AgingTool.Modules.Motion;
 using AgingTool.Shared.Contracts.Motion;
 using AgingTool.Tests.Fakes;
@@ -19,6 +20,9 @@ public class LeadshineMotionAdapterTests
         Assert.Equal("McBAC632E", adapter.Config.Machine.ControllerType);
         Assert.Contains(driver.Calls, call => call.StartsWith("BoardInit:0:192.168.0.10", StringComparison.Ordinal));
         Assert.Contains(driver.Calls, call => call.StartsWith("SetEquiv:0:1000", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Enable:255", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Version:", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("SetOffset:0:", StringComparison.Ordinal));
 
         Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
         Assert.True(adapter.IsAxisHomed("AbsAxis"));
@@ -30,7 +34,7 @@ public class LeadshineMotionAdapterTests
         Assert.Contains(MotionConnectionState.Resetting, resetSeen);
         Assert.Equal(MotionConnectionState.Connected, adapter.ConnectionState);
         Assert.False(adapter.IsAxisHomed("AbsAxis"));
-        Assert.Contains(driver.Calls, call => call.StartsWith("BoardReset", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("SoftReset", StringComparison.Ordinal));
 
         driver.LinkUp = false;
         adapter.PulseHeartbeat();
@@ -44,26 +48,25 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
-    public async Task Three_home_kinds_use_distinct_driver_sequences()
+    public async Task Three_home_kinds_use_mapped_driver_sequences()
     {
         var (adapter, driver, _, _) = Create();
         Assert.True((await adapter.ConnectAsync()).Success);
 
         Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
-        Assert.Contains(driver.Calls, call => call.StartsWith("SetPos:0:0", StringComparison.Ordinal));
         Assert.DoesNotContain(driver.Calls, call => call.StartsWith("HomeMove:0", StringComparison.Ordinal));
-        Assert.DoesNotContain(driver.Calls, call => call.StartsWith("BusHomeMove:0", StringComparison.Ordinal));
+        Assert.DoesNotContain(driver.Calls, call => call.StartsWith("SetPos:0:0", StringComparison.Ordinal));
 
         Assert.True((await adapter.HomeAxisAsync("EcAxis")).Success);
-        Assert.Contains(driver.Calls, call => call.StartsWith("BusHomeProfile:1", StringComparison.Ordinal));
-        Assert.Contains(driver.Calls, call => call.StartsWith("BusHomeMove:1", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("HomeMode:1:0:", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("HomeMove:1", StringComparison.Ordinal));
 
         Assert.True((await adapter.HomeAxisAsync("PulseAxis")).Success);
-        Assert.Contains(driver.Calls, call => call.StartsWith("HomeMode:2", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("HomeMode:2:", StringComparison.Ordinal));
         Assert.Contains(driver.Calls, call => call.StartsWith("HomeMove:2", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("HomeProfile:2:", StringComparison.Ordinal));
 
         driver.FailHome = true;
-        driver.Calls.Clear();
         var failed = await adapter.HomeAxisAsync("PulseAxis");
         Assert.False(failed.Success);
         Assert.False(adapter.IsAxisHomed("PulseAxis"));
@@ -75,7 +78,6 @@ public class LeadshineMotionAdapterTests
         var (adapter, driver, clock, _) = Create();
         Assert.True((await adapter.ConnectAsync()).Success);
 
-        // 低电平有效：0 为到位。
         driver.SetPhysicalInput(7, high: false);
         driver.SetPhysicalInput(8, high: true);
         var extended = await adapter.CylinderExtendAsync("Clamp", waitForSensor: true);
@@ -96,24 +98,19 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
-    public async Task Masked_output_write_leaves_the_other_bits_unchanged()
+    public async Task Output_write_uses_single_bit_and_leaves_other_bits_unchanged()
     {
         var (adapter, driver, _, _) = Create();
         Assert.True((await adapter.ConnectAsync()).Success);
 
         driver.SetPhysicalOutput(2, high: true);
         driver.SetPhysicalOutput(3, high: false);
-        var beforePort = driver.ReadOutPort(0, 0);
 
         var written = await adapter.WriteDoAsync("TriColorGreenLight", true);
         Assert.True(written.Success, written.Message);
-        Assert.Contains(driver.Calls, call => call.StartsWith("Masked:", StringComparison.Ordinal));
-
-        var afterPort = driver.ReadOutPort(0, 0);
-        var greenBit = 1u << 2;
-        Assert.Equal(beforePort & ~greenBit, afterPort & ~greenBit);
+        Assert.Contains(driver.Calls, call => call.StartsWith("WriteBit:2:", StringComparison.Ordinal));
         Assert.Equal(true, adapter.ReadDo("TriColorGreenLight"));
-        Assert.Equal(driver.PhysicalOutputHigh(3), ((beforePort >> 3) & 1u) == 1u);
+        Assert.False(driver.PhysicalOutputHigh(3));
     }
 
     [Fact(Timeout = 5000)]
@@ -122,7 +119,6 @@ public class LeadshineMotionAdapterTests
         var (adapter, driver, _, _) = Create();
         Assert.True((await adapter.ConnectAsync()).Success);
 
-        // 门/光栅检测关闭时，打开板卡写入屏蔽为开。低电平有效，逻辑开对应物理低。
         Assert.Equal(true, adapter.ReadDo(ShieldOutputs.SafetyDoorShielding));
         Assert.Equal(true, adapter.ReadDo(ShieldOutputs.GratingShielding));
         Assert.False(driver.PhysicalOutputHigh(0));
@@ -146,13 +142,45 @@ public class LeadshineMotionAdapterTests
         await Task.Delay(50);
         Assert.False(second.IsCompleted);
         Assert.Equal(1, adapter.MaxConcurrentDriverCalls);
-        Assert.Equal(1, driver.MaxConcurrent);
 
         release.TrySetResult();
         Assert.True((await first).Success);
         Assert.True((await second).Success);
         Assert.Equal(1, adapter.MaxConcurrentDriverCalls);
-        Assert.Equal(1, driver.MaxConcurrent);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Waiting_does_not_block_estop_safety_or_connection_state()
+    {
+        var loaded = HardwareConfigReader.Load(ConfigHardwareFixture.Location);
+        Assert.True(loaded.Success, loaded.Error);
+        var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adapter = new LeadshineMotionAdapter(
+            loaded.Config,
+            driver,
+            TimeProvider.System,
+            async (_, token) => await hold.Task.WaitAsync(token).ConfigureAwait(false));
+        Assert.True((await adapter.ConnectAsync()).Success);
+
+        driver.SetPhysicalInput(7, high: true);
+        driver.SetPhysicalInput(8, high: true);
+        var waiting = adapter.CylinderExtendAsync("Clamp", waitForSensor: true);
+        await Task.Delay(30);
+
+        var clock = Stopwatch.StartNew();
+        var state = adapter.ConnectionState;
+        var safety = adapter.ReadSafetySample();
+        var estop = await adapter.EmergencyStopAllAsync();
+        clock.Stop();
+
+        Assert.Equal(MotionConnectionState.Connected, state);
+        Assert.False(safety.ReadFailed);
+        Assert.True(estop.Success, estop.Message);
+        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(200), clock.Elapsed.ToString());
+
+        hold.TrySetResult();
+        await waiting;
     }
 
     [Fact(Timeout = 5000)]
@@ -161,11 +189,36 @@ public class LeadshineMotionAdapterTests
         var (adapter, driver, _, _) = Create();
         Assert.True((await adapter.ConnectAsync()).Success);
 
-        // Stop 配置了 ValueNegation。低电平有效且取反后，物理高电平才是逻辑 true。
         driver.SetPhysicalInput(3, high: true);
         Assert.Equal(true, adapter.ReadDi("Stop"));
         driver.SetPhysicalInput(3, high: false);
         Assert.Equal(false, adapter.ReadDi("Stop"));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Failed_safety_read_sets_read_failed_instead_of_false()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        driver.FailDiRead = true;
+
+        var sample = adapter.ReadSafetySample();
+        Assert.True(sample.ReadFailed);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Axis_io_bits_match_leadshine_masks()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        driver.SetAxisIo(0, 0x01 | 0x02 | 0x04 | 0x10);
+
+        var status = adapter.GetAxisStatus("AbsAxis");
+        Assert.NotNull(status);
+        Assert.True(status.Alarm);
+        Assert.True(status.PositiveLimit);
+        Assert.True(status.NegativeLimit);
+        Assert.True(status.Origin);
     }
 
     private static (LeadshineMotionAdapter Adapter, FakeLeadshineDriver Driver, ManualClock Clock, HardwareConfig Config) Create()

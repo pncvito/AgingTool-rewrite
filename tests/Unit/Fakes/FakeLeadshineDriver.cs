@@ -24,9 +24,11 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public short InitResult { get; set; }
 
-    public short ResetResult { get; set; }
-
     public bool FailHome { get; set; }
+
+    public bool FailDiRead { get; set; }
+
+    public ushort BusError { get; set; }
 
     public List<string> Calls { get; } = [];
 
@@ -51,23 +53,53 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
         return Loaded;
     }
 
-    public short BoardInit(ushort cardNo, string ip) => Record($"BoardInit:{cardNo}:{ip}", InitResult);
+    public short BoardInit(ushort cardNo, string ip, uint baud) => Record($"BoardInit:{cardNo}:{ip}:{baud}", InitResult);
 
     public short BoardClose(ushort cardNo) => Record($"BoardClose:{cardNo}", 0);
 
-    public short BoardReset(ushort cardNo) => Record($"BoardReset:{cardNo}", ResetResult);
+    public short SoftReset(ushort cardNo) => Record($"SoftReset:{cardNo}", 0);
 
-    public bool ProbeLink(ushort cardNo)
+    public short ClearBusError(ushort cardNo)
     {
-        Record($"ProbeLink:{cardNo}", 0);
-        return LinkUp;
+        BusError = 0;
+        return Record($"ClearBus:{cardNo}", 0);
     }
+
+    public short GetBusError(ushort cardNo, ushort channel, out ushort code)
+    {
+        code = BusError;
+        return Record($"GetBus:{cardNo}:{channel}", 0);
+    }
+
+    public short GetCardVersion(ushort cardNo, out uint version)
+    {
+        version = LinkUp ? 1u : 0u;
+        return Record($"Version:{cardNo}", LinkUp ? (short)0 : (short)7);
+    }
+
+    public short DownloadConfigFile(ushort cardNo, string fileName) =>
+        Record($"Download:{cardNo}:{Path.GetFileName(fileName)}", 0);
 
     public short SetEquiv(ushort cardNo, ushort axis, double equiv) =>
         Record($"SetEquiv:{axis}:{equiv}", 0);
 
+    public short SetOffsetPos(ushort cardNo, ushort axis, double offset) =>
+        Record($"SetOffset:{axis}:{offset}", 0);
+
+    public short SetSProfile(ushort cardNo, ushort axis, ushort mode, double para) =>
+        Record($"SProfile:{axis}:{mode}:{para}", 0);
+
     public short SetProfileUnit(ushort cardNo, ushort axis, double minVel, double maxVel, double tacc, double tdec, double stopVel) =>
-        Record($"SetProfile:{axis}:{maxVel}", 0);
+        Record($"SetProfile:{axis}:{minVel}:{maxVel}:{tacc}:{tdec}:{stopVel}", 0);
+
+    public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
+        Record($"DecStop:{axis}:{stopTime}", 0);
+
+    public short ReadCurrentSpeedUnit(ushort cardNo, ushort axis, out double speed)
+    {
+        speed = Axis(axis).Done ? 0 : 10;
+        return Record($"Speed:{axis}", 0);
+    }
 
     public short PmoveUnit(ushort cardNo, ushort axis, double dist, ushort posiMode)
     {
@@ -130,31 +162,45 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public uint AxisIoStatus(ushort cardNo, ushort axis) => (uint)Record($"AxisIo:{axis}", (short)Axis(axis).Io);
 
-    public short WriteServo(ushort cardNo, ushort axis, ushort onOff)
+    public short EnableAxis(ushort cardNo, ushort axis)
     {
-        Axis(axis).Servo = onOff;
-        return Record($"Servo:{axis}:{onOff}", 0);
+        if (axis == 255)
+        {
+            foreach (var state in _axes.Values)
+            {
+                state.ServoOn = true;
+            }
+        }
+        else
+        {
+            Axis(axis).ServoOn = true;
+        }
+
+        return Record($"Enable:{axis}", 0);
     }
 
-    public short ReadServo(ushort cardNo, ushort axis) => (short)Axis(axis).Servo;
+    public short DisableAxis(ushort cardNo, ushort axis)
+    {
+        Axis(axis).ServoOn = false;
+        return Record($"Disable:{axis}", 0);
+    }
+
+    public short ClearAxisError(ushort cardNo, ushort axis) => Record($"ClearAxis:{axis}", 0);
+
+    public bool IsServoOn(ushort cardNo, ushort axis) => Axis(axis).ServoOn;
 
     public short SetHomeProfileUnit(ushort cardNo, ushort axis, double lowVel, double highVel, double tacc, double tdec) =>
-        Record($"HomeProfile:{axis}", 0);
+        Record($"HomeProfile:{axis}:{lowVel}:{highVel}:{tacc}:{tdec}", 0);
 
     public short SetHomeMode(ushort cardNo, ushort axis, ushort homeDir, double velMode, ushort mode, ushort posSource) =>
-        Record($"HomeMode:{axis}:{mode}", 0);
+        Record($"HomeMode:{axis}:{homeDir}:{mode}", 0);
+
+    public short SetHomePositionUnit(ushort cardNo, ushort axis, ushort enable, double position) =>
+        Record($"HomePos:{axis}:{enable}:{position}", 0);
 
     public short HomeMove(ushort cardNo, ushort axis)
     {
-        var state = Axis(axis);
-        state.Done = true;
-        state.HomeState = FailHome ? (ushort)1 : (ushort)0;
-        if (!FailHome)
-        {
-            state.Command = 0;
-            state.Encoder = 0;
-        }
-
+        FinishHome(axis);
         return Record($"HomeMove:{axis}", 0);
     }
 
@@ -165,24 +211,23 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     }
 
     public short SetBusHomeProfile(ushort cardNo, ushort axis, ushort homeMode, double lowVel, double highVel, double tacc, double tdec, double offset) =>
-        Record($"BusHomeProfile:{axis}:{homeMode}", 0);
+        Record($"BusHomeProfile:{axis}:{homeMode}:{offset}", 0);
 
-    public short BusHomeMove(ushort cardNo, ushort axis)
+    public short BusHomeMove(ushort cardNo, ushort axis, bool etherCat)
     {
-        var state = Axis(axis);
-        state.Done = true;
-        state.HomeState = FailHome ? (ushort)1 : (ushort)0;
-        if (!FailHome)
-        {
-            state.Command = 0;
-            state.Encoder = 0;
-        }
-
-        return Record($"BusHomeMove:{axis}", 0);
+        FinishHome(axis);
+        return Record($"BusHomeMove:{axis}:{etherCat}", 0);
     }
 
-    public short ReadInBit(ushort cardNo, ushort bitNo) =>
-        _inputs.TryGetValue(bitNo, out var value) ? value : (short)1;
+    public short ReadInBit(ushort cardNo, ushort bitNo)
+    {
+        if (FailDiRead)
+        {
+            return -1;
+        }
+
+        return _inputs.TryGetValue(bitNo, out var value) ? value : (short)1;
+    }
 
     public short ReadOutBit(ushort cardNo, ushort bitNo) =>
         _outputs.TryGetValue(bitNo, out var value) ? value : (short)1;
@@ -191,40 +236,6 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     {
         _outputs[bitNo] = (short)onOff;
         return Record($"WriteBit:{bitNo}:{onOff}", 0);
-    }
-
-    public uint ReadOutPort(ushort cardNo, ushort portNo)
-    {
-        uint value = 0;
-        for (var bit = 0; bit < 32; bit++)
-        {
-            var channel = (ushort)(portNo * 32 + bit);
-            if (ReadOutBit(cardNo, channel) == 1)
-            {
-                value |= 1u << bit;
-            }
-        }
-
-        return value;
-    }
-
-    public short WriteOutPort(ushort cardNo, ushort portNo, uint value)
-    {
-        for (var bit = 0; bit < 32; bit++)
-        {
-            var channel = (ushort)(portNo * 32 + bit);
-            _outputs[channel] = (short)(((value >> bit) & 1u) == 1 ? 1 : 0);
-        }
-
-        return Record($"WritePort:{portNo}:{value}", 0);
-    }
-
-    public short WriteOutPortMasked(ushort cardNo, ushort portNo, uint mask, uint value)
-    {
-        var current = ReadOutPort(cardNo, portNo);
-        var next = (current & ~mask) | (value & mask);
-        Record($"Masked:{portNo}:{mask}:{value}", 0);
-        return WriteOutPort(cardNo, portNo, next);
     }
 
     public void SetPhysicalInput(ushort channel, bool high) => _inputs[channel] = (short)(high ? 1 : 0);
@@ -236,6 +247,20 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     public void SetAxisIo(ushort axis, uint io) => Axis(axis).Io = io;
 
     public void SetDone(ushort axis, bool done) => Axis(axis).Done = done;
+
+    public void HoldNextMove(ushort axis) => Axis(axis).Done = false;
+
+    private void FinishHome(ushort axis)
+    {
+        var state = Axis(axis);
+        state.Done = true;
+        state.HomeState = FailHome ? (ushort)0 : (ushort)1;
+        if (!FailHome)
+        {
+            state.Command = 0;
+            state.Encoder = 0;
+        }
+    }
 
     private short Record(string call, short result)
     {
@@ -287,9 +312,9 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
         public bool Done { get; set; } = true;
 
-        public ushort HomeState { get; set; }
+        public ushort HomeState { get; set; } = 1;
 
-        public ushort Servo { get; set; }
+        public bool ServoOn { get; set; }
 
         public uint Io { get; set; }
     }

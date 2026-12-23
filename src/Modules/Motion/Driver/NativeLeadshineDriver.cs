@@ -49,16 +49,15 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
 
     public bool TryLoad(out string error) => new NativeLeadshineDriverFactory().CanLoad(Kind, out error);
 
-    public short BoardInit(ushort cardNo, string ip)
+    public short BoardInit(ushort cardNo, string ip, uint baud)
     {
+        var address = string.IsNullOrWhiteSpace(ip) ? "192.168.5.11" : ip;
         if (Kind == LeadshineCardKind.Dmc)
         {
-            var count = LeadshineNative.dmc_board_init();
-            return count < 1 ? (short)(count == 0 ? 1 : count) : (short)0;
+            return LeadshineNative.dmc_board_init_eth(cardNo, address);
         }
 
-        var address = string.IsNullOrWhiteSpace(ip) ? "192.168.5.11" : ip;
-        return LeadshineNative.smc_board_init(cardNo, 2, address, 115200);
+        return LeadshineNative.smc_board_init(cardNo, 2, address, baud == 0 ? 115200u : baud);
     }
 
     public short BoardClose(ushort cardNo) =>
@@ -66,54 +65,69 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
             ? LeadshineNative.dmc_board_close()
             : LeadshineNative.smc_board_close(cardNo);
 
-    public short BoardReset(ushort cardNo) =>
+    public short SoftReset(ushort cardNo) =>
         Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.dmc_board_reset()
-            : LeadshineNative.smc_board_reset(cardNo);
+            ? LeadshineNative.dmc_soft_reset(cardNo)
+            : LeadshineNative.smc_soft_reset(cardNo);
 
-    public bool ProbeLink(ushort cardNo)
+    public short ClearBusError(ushort cardNo) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.nmc_clear_errcode(cardNo)
+            : LeadshineNative.nmcs_clear_errcode(cardNo);
+
+    public short GetBusError(ushort cardNo, ushort channel, out ushort code)
     {
-        try
-        {
-            if (Kind == LeadshineCardKind.Dmc)
-            {
-                ushort state = 0;
-                var result = LeadshineNative.dmc_LinkState(cardNo, ref state);
-                return result == 0 && state != 0;
-            }
-
-            var status = LeadshineNative.smc_get_connect_status(cardNo);
-            if (status is 0 or 1)
-            {
-                // 厂商实现里 1 表示已连接；若返回 0 再读轴数确认链路。
-                if (status == 1)
-                {
-                    return true;
-                }
-            }
-            else
-            {
-                return false;
-            }
-
-            uint axes = 0;
-            return LeadshineNative.smc_get_total_axes(cardNo, ref axes) == 0;
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-        {
-            return false;
-        }
+        code = 0;
+        return Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.nmc_get_errcode(cardNo, channel, ref code)
+            : LeadshineNative.nmcs_get_errcode(cardNo, channel, ref code);
     }
+
+    public short GetCardVersion(ushort cardNo, out uint version)
+    {
+        version = 0;
+        return Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.dmc_get_card_version(cardNo, ref version)
+            : LeadshineNative.smc_get_card_version(cardNo, ref version);
+    }
+
+    public short DownloadConfigFile(ushort cardNo, string fileName) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.dmc_download_configfile(cardNo, fileName)
+            : (short)0;
 
     public short SetEquiv(ushort cardNo, ushort axis, double equiv) =>
         Kind == LeadshineCardKind.Dmc
             ? LeadshineNative.dmc_set_equiv(cardNo, axis, equiv)
             : LeadshineNative.smc_set_equiv(cardNo, axis, equiv);
 
+    public short SetOffsetPos(ushort cardNo, ushort axis, double offset) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.nmc_set_offset_pos(cardNo, axis, offset)
+            : LeadshineNative.nmcs_set_offset_pos(cardNo, axis, offset);
+
+    public short SetSProfile(ushort cardNo, ushort axis, ushort mode, double para) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.dmc_set_s_profile(cardNo, axis, mode, para)
+            : LeadshineNative.smc_set_s_profile(cardNo, axis, mode, para);
+
     public short SetProfileUnit(ushort cardNo, ushort axis, double minVel, double maxVel, double tacc, double tdec, double stopVel) =>
         Kind == LeadshineCardKind.Dmc
             ? LeadshineNative.dmc_set_profile_unit(cardNo, axis, minVel, maxVel, tacc, tdec, stopVel)
             : LeadshineNative.smc_set_profile_unit(cardNo, axis, minVel, maxVel, tacc, tdec, stopVel);
+
+    public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.dmc_set_dec_stop_time(cardNo, axis, stopTime)
+            : LeadshineNative.smc_set_dec_stop_time(cardNo, axis, stopTime);
+
+    public short ReadCurrentSpeedUnit(ushort cardNo, ushort axis, out double speed)
+    {
+        speed = 0;
+        return Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.dmc_read_current_speed_unit(cardNo, axis, ref speed)
+            : LeadshineNative.smc_read_current_speed_unit(cardNo, axis, ref speed);
+    }
 
     public short PmoveUnit(ushort cardNo, ushort axis, double dist, ushort posiMode) =>
         Kind == LeadshineCardKind.Dmc
@@ -171,15 +185,31 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
             ? LeadshineNative.dmc_axis_io_status(cardNo, axis)
             : LeadshineNative.smc_axis_io_status(cardNo, axis);
 
-    public short WriteServo(ushort cardNo, ushort axis, ushort onOff) =>
+    public short EnableAxis(ushort cardNo, ushort axis) =>
         Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.dmc_write_sevon_pin(cardNo, axis, onOff)
-            : LeadshineNative.smc_write_sevon_pin(cardNo, axis, onOff);
+            ? LeadshineNative.nmc_set_axis_enable(cardNo, axis)
+            : LeadshineNative.nmcs_set_axis_enable(cardNo, axis);
 
-    public short ReadServo(ushort cardNo, ushort axis) =>
+    public short DisableAxis(ushort cardNo, ushort axis) =>
         Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.dmc_read_sevon_pin(cardNo, axis)
-            : LeadshineNative.smc_read_sevon_pin(cardNo, axis);
+            ? LeadshineNative.nmc_set_axis_disable(cardNo, axis)
+            : LeadshineNative.nmcs_set_axis_disable(cardNo, axis);
+
+    public short ClearAxisError(ushort cardNo, ushort axis) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.nmc_clear_axis_errcode(cardNo, axis)
+            : LeadshineNative.nmcs_clear_axis_errcode(cardNo, axis);
+
+    public bool IsServoOn(ushort cardNo, ushort axis)
+    {
+        if (Kind == LeadshineCardKind.Dmc)
+        {
+            ushort state = 0;
+            return LeadshineNative.nmc_get_axis_state_machine(cardNo, axis, ref state) == 0 && state == 4;
+        }
+
+        return LeadshineNative.smc_read_sevon_pin(cardNo, axis) == 0;
+    }
 
     public short SetHomeProfileUnit(ushort cardNo, ushort axis, double lowVel, double highVel, double tacc, double tdec) =>
         Kind == LeadshineCardKind.Dmc
@@ -190,6 +220,11 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
         Kind == LeadshineCardKind.Dmc
             ? LeadshineNative.dmc_set_homemode(cardNo, axis, homeDir, velMode, mode, posSource)
             : LeadshineNative.smc_set_homemode(cardNo, axis, homeDir, velMode, mode, posSource);
+
+    public short SetHomePositionUnit(ushort cardNo, ushort axis, ushort enable, double position) =>
+        Kind == LeadshineCardKind.Dmc
+            ? LeadshineNative.dmc_set_home_position_unit(cardNo, axis, enable, position)
+            : LeadshineNative.smc_set_home_position_unit(cardNo, axis, enable, position);
 
     public short HomeMove(ushort cardNo, ushort axis) =>
         Kind == LeadshineCardKind.Dmc
@@ -209,10 +244,17 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
             ? LeadshineNative.nmc_set_home_profile(cardNo, axis, homeMode, lowVel, highVel, tacc, tdec, offset)
             : LeadshineNative.nmcs_set_home_profile(cardNo, axis, homeMode, lowVel, highVel, tacc, tdec, offset);
 
-    public short BusHomeMove(ushort cardNo, ushort axis) =>
-        Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.nmc_home_move(cardNo, axis)
-            : LeadshineNative.nmcs_home_move(cardNo, axis);
+    public short BusHomeMove(ushort cardNo, ushort axis, bool etherCat)
+    {
+        if (Kind == LeadshineCardKind.Dmc)
+        {
+            return etherCat
+                ? LeadshineNative.dmc_home_move(cardNo, axis)
+                : LeadshineNative.nmc_home_move(cardNo, axis);
+        }
+
+        return LeadshineNative.smc_home_move(cardNo, axis);
+    }
 
     public short ReadInBit(ushort cardNo, ushort bitNo) =>
         Kind == LeadshineCardKind.Dmc
@@ -228,21 +270,4 @@ internal sealed class NativeLeadshineDriver : ILeadshineDriver
         Kind == LeadshineCardKind.Dmc
             ? LeadshineNative.dmc_write_outbit(cardNo, bitNo, onOff)
             : LeadshineNative.smc_write_outbit(cardNo, bitNo, onOff);
-
-    public uint ReadOutPort(ushort cardNo, ushort portNo) =>
-        Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.dmc_read_outport(cardNo, portNo)
-            : LeadshineNative.smc_read_outport(cardNo, portNo);
-
-    public short WriteOutPort(ushort cardNo, ushort portNo, uint value) =>
-        Kind == LeadshineCardKind.Dmc
-            ? LeadshineNative.dmc_write_outport(cardNo, portNo, value)
-            : LeadshineNative.smc_write_outport(cardNo, portNo, value);
-
-    public short WriteOutPortMasked(ushort cardNo, ushort portNo, uint mask, uint value)
-    {
-        var current = ReadOutPort(cardNo, portNo);
-        var next = (current & ~mask) | (value & mask);
-        return WriteOutPort(cardNo, portNo, next);
-    }
 }
