@@ -1,5 +1,7 @@
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Aging;
+using AgingTool.Shared.Contracts.Alarm;
+using AgingTool.Shared.Contracts.Motion;
 using AgingTool.Shared.Kernel;
 using Prism.Ioc;
 using Prism.Modularity;
@@ -11,7 +13,17 @@ public sealed class AgingModule : IModule
     public void RegisterTypes(IContainerRegistry containerRegistry)
     {
         containerRegistry.RegisterSingleton<IAgingEngine, AgingEngine>();
-        containerRegistry.RegisterSingleton<SafetyMonitor>();
+        containerRegistry.RegisterSingleton<TowerLightService>(provider =>
+            new TowerLightService(
+                provider.Resolve<IMotionAdapter>(),
+                provider.Resolve<IAlarmService>(),
+                provider.Resolve<IAgingEngine>()));
+        containerRegistry.RegisterSingleton<SafetyMonitor>(provider =>
+            new SafetyMonitor(
+                provider.Resolve<IMotionAdapter>(),
+                provider.Resolve<IAgingEngine>(),
+                provider.Resolve<IAlarmService>(),
+                provider.Resolve<TowerLightService>()));
     }
 
     public void OnInitialized(IContainerProvider containerProvider)
@@ -19,14 +31,6 @@ public sealed class AgingModule : IModule
         containerProvider.Resolve<IBackgroundServiceRegistry>()
             .Register(containerProvider.Resolve<SafetyMonitor>());
     }
-}
-
-/// <summary>安全扫描的后台服务占位。排在历史记录之后启动，板卡连接后的扫描逻辑在后续任务实现。</summary>
-public sealed class SafetyMonitor : IBackgroundService
-{
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
 /// <summary>组合根占位。老化状态机在后续任务实现前，调用会抛出 <see cref="NotImplementedException"/>。</summary>

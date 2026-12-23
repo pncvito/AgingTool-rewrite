@@ -1,0 +1,655 @@
+using AgingTool.Modules.Aging;
+using AgingTool.Modules.Alarm;
+using AgingTool.Shared.Contracts.Aging;
+using AgingTool.Shared.Contracts.Alarm;
+using AgingTool.Shared.Contracts.Motion;
+using AgingTool.Shared.Contracts.Safety;
+using AgingTool.Tests.Fakes;
+
+namespace AgingTool.Tests.Unit;
+
+public class SafetyMonitorTests
+{
+    [Fact]
+    public async Task Scan_does_nothing_until_the_card_is_connected()
+    {
+        await using var world = await SafetyWorld.CreateAsync(connect: false);
+        world.Motion.EmergencyStop = true;
+
+        await world.ScanAsync();
+
+        Assert.Empty(world.Engine.Calls);
+        Assert.Empty(world.Alarms.Active);
+        Assert.False(world.Motion.IsConnected);
+    }
+
+    [Fact]
+    public async Task StartAsync_begins_scanning_after_connect_and_StopAsync_turns_outputs_off()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        await world.Monitor.StartAsync(CancellationToken.None);
+
+        await WaitUntilAsync(() => world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight) == true);
+
+        await world.Monitor.StopAsync(CancellationToken.None);
+
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorYellowLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
+    }
+
+    [Fact]
+    public async Task Emergency_stop_acts_on_the_first_scan_without_debounce()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.EmergencyStop = true;
+
+        await world.ScanAsync();
+
+        Assert.Contains(nameof(FakeAgingEngine.AbortAsync), world.Engine.Calls);
+        Assert.Equal(["急停"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.EmergencyStop));
+        Assert.Equal(AlarmSeverity.Critical, SeverityOf(world.Alarms, AlarmCode.EmergencyStop));
+        Assert.False(AxisMoving(world.Motion));
+    }
+
+    [Fact]
+    public async Task Other_signals_need_three_identical_samples()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.SafetyStop = true;
+
+        await world.ScanAsync();
+        await world.ScanAsync();
+        Assert.DoesNotContain(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+
+        await world.ScanAsync();
+        Assert.Contains(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Debounce_resets_when_the_sample_jitters()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.SafetyStop = true;
+        await world.ScanAsync();
+        await world.ScanAsync();
+
+        world.Motion.SafetyStop = false;
+        await world.ScanAsync();
+
+        world.Motion.SafetyStop = true;
+        await world.ScanAsync();
+        await world.ScanAsync();
+        Assert.DoesNotContain(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+
+        await world.ScanAsync();
+        Assert.Contains(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Safety_circuit_open_aborts_estops_and_raises_after_debounce()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.SafetyCircuitOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount - 1);
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyInterlock));
+
+        await world.ScanAsync();
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyInterlock));
+        Assert.Equal(["安全回路断开"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Missing_safety_circuit_input_is_not_monitored()
+    {
+        await using var world = await SafetyWorld.CreateAsync(includeCircuit: false);
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.SafetyCircuitOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyInterlock));
+        Assert.Empty(world.Engine.AbortReasons);
+        Assert.Equal(AgingEngineState.Running, world.Engine.State);
+    }
+
+    [Theory]
+    [InlineData(AgingEngineState.Idle)]
+    [InlineData(AgingEngineState.Running)]
+    [InlineData(AgingEngineState.Stopped)]
+    [InlineData(AgingEngineState.Faulted)]
+    [InlineData(AgingEngineState.Prechecking)]
+    public async Task Start_button_does_not_resume_unless_paused(AgingEngineState state)
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = state;
+        world.Motion.SafetyStart = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.DoesNotContain(nameof(FakeAgingEngine.ResumeAsync), world.Engine.Calls);
+        Assert.DoesNotContain(nameof(FakeAgingEngine.StartAsync), world.Engine.Calls);
+        Assert.Equal(state, world.Engine.State);
+    }
+
+    [Fact]
+    public async Task Start_button_resumes_only_when_paused()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Paused;
+        world.Motion.SafetyStart = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount - 1);
+        Assert.DoesNotContain(nameof(FakeAgingEngine.ResumeAsync), world.Engine.Calls);
+
+        await world.ScanAsync();
+        Assert.Equal([nameof(FakeAgingEngine.ResumeAsync)], world.Engine.Calls);
+        Assert.Equal(AgingEngineState.Running, world.Engine.State);
+    }
+
+    [Fact]
+    public async Task Stop_button_stops_aging_after_debounce()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.SafetyStop = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Contains(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+        Assert.DoesNotContain(nameof(FakeAgingEngine.AbortAsync), world.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Reset_button_clears_alarms_after_debounce()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Alarms.Raise(AlarmCode.AxisAlarm, AlarmSeverity.Error, "轴报警");
+        world.Motion.SafetyReset = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount - 1);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+
+        await world.ScanAsync();
+        Assert.False(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.Empty(world.Alarms.Active);
+    }
+
+    [Fact]
+    public async Task Reset_then_held_estop_raises_the_alarm_again()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Motion.EmergencyStop = true;
+        await world.ScanAsync();
+        Assert.True(world.Alarms.IsActive(AlarmCode.EmergencyStop));
+
+        world.Alarms.ClearAll();
+        Assert.False(world.Alarms.IsActive(AlarmCode.EmergencyStop));
+
+        await world.ScanAsync();
+        Assert.True(world.Alarms.IsActive(AlarmCode.EmergencyStop));
+    }
+
+    [Theory]
+    [InlineData(AgingEngineState.Running)]
+    [InlineData(AgingEngineState.Paused)]
+    [InlineData(AgingEngineState.Prechecking)]
+    public async Task Door_open_aborts_while_aging(AgingEngineState state)
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = state;
+        world.Motion.DoorOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+        Assert.DoesNotContain(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Door_open_while_idle_decelerates_axes_and_raises()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        await world.Motion.JogAsync("AbsAxis", JogDirection.Positive, 10);
+        Assert.True(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+        world.Motion.DoorOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Empty(world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+    }
+
+    [Fact]
+    public async Task Shielded_door_does_not_trip()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.DoorOpen = true;
+        world.Motion.DoorShield = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Empty(world.Engine.AbortReasons);
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+    }
+
+    [Fact]
+    public async Task Disabled_door_detection_does_not_trip()
+    {
+        await using var world = await SafetyWorld.CreateAsync(doorEnable: false);
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.DoorOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Empty(world.Engine.AbortReasons);
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+    }
+
+    [Theory]
+    [InlineData(AgingEngineState.Running)]
+    [InlineData(AgingEngineState.Paused)]
+    public async Task Grating_blocked_aborts_while_aging(AgingEngineState state)
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = state;
+        world.Motion.GratingBlocked = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Equal(["安全光栅被遮挡"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
+    }
+
+    [Fact]
+    public async Task Grating_blocked_while_idle_decelerates_axes_and_raises()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        await world.Motion.JogAsync("AbsAxis", JogDirection.Positive, 10);
+        world.Motion.GratingBlocked = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Empty(world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
+        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+    }
+
+    [Fact]
+    public async Task Shielded_grating_does_not_trip()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.GratingBlocked = true;
+        world.Motion.GratingShield = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Empty(world.Engine.AbortReasons);
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
+    }
+
+    [Fact]
+    public async Task Entering_running_with_a_held_door_aborts()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.DoorOpen = true;
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+        Assert.Empty(world.Engine.AbortReasons);
+
+        world.Engine.State = AgingEngineState.Running;
+        await world.ScanAsync();
+
+        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Five_read_failures_abort_and_raise_critical_then_five_successes_clear()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.FailSafetyRead = true;
+
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit - 1);
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyReadFailed));
+        Assert.Empty(world.Engine.AbortReasons);
+
+        await world.ScanAsync();
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyReadFailed));
+        Assert.Equal(AlarmSeverity.Critical, SeverityOf(world.Alarms, AlarmCode.SafetyReadFailed));
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+
+        world.Motion.FailSafetyRead = false;
+        world.Engine.State = AgingEngineState.Faulted;
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadRecoveryCount - 1);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyReadFailed));
+
+        await world.ScanAsync();
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyReadFailed));
+    }
+
+    [Fact]
+    public async Task Failed_reads_while_idle_abort_when_precheck_starts_and_reads_still_fail()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.FailSafetyRead = true;
+
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit + 2);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyReadFailed));
+        Assert.Empty(world.Engine.AbortReasons);
+
+        world.Engine.State = AgingEngineState.Prechecking;
+        await world.ScanAsync();
+
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+
+        await world.ScanAsync();
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Reconnect_clears_the_read_failure_latch_so_a_later_session_can_abort()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.FailSafetyRead = true;
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit);
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        await world.ScanAsync();
+        Assert.True((await world.Motion.ConnectAsync()).Success);
+
+        world.Engine.State = AgingEngineState.Running;
+        world.Engine.AbortReasons.Clear();
+        world.Engine.Calls.Clear();
+        world.Motion.FailSafetyRead = true;
+
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit - 1);
+        Assert.Empty(world.Engine.AbortReasons);
+
+        await world.ScanAsync();
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Stop_button_is_ignored_while_already_stopping()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Stopping;
+        world.Motion.SafetyStop = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.DoesNotContain(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Reconnect_rewrites_tower_outputs_immediately()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        await world.ScanAsync();
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        await world.ScanAsync();
+        Assert.True((await world.Motion.ConnectAsync()).Success);
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
+
+        await world.ScanAsync();
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+    }
+
+    [Fact]
+    public async Task Disconnect_aborts_aging_and_raises_communication_lost()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        await world.ScanAsync();
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        await world.ScanAsync();
+
+        Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.Equal(AlarmSeverity.Critical, SeverityOf(world.Alarms, AlarmCode.CommunicationLost));
+        Assert.Equal(["运动控制卡通讯中断"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Heartbeat_runs_inside_the_scan_loop_about_once_a_second()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.FailHeartbeat = true;
+
+        await world.ScanTimesAsync(SafetyLimits.LinkCheckEveryScans - 1);
+        Assert.True(world.Motion.IsConnected);
+
+        await world.ScanAsync();
+        Assert.True(world.Motion.IsConnected);
+
+        await world.ScanTimesAsync(SafetyLimits.LinkCheckEveryScans);
+        Assert.True(world.Motion.IsConnected);
+
+        await world.ScanTimesAsync(SafetyLimits.LinkCheckEveryScans);
+        Assert.False(world.Motion.IsConnected);
+        Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+    }
+
+    [Fact]
+    public async Task Disconnect_while_idle_raises_without_abort()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        await world.ScanAsync();
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+
+        await world.ScanAsync();
+
+        Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.Empty(world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Cleared_disconnect_alarm_returns_while_still_disconnected()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        await world.ScanAsync();
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        await world.ScanAsync();
+        world.Alarms.ClearAll();
+
+        await world.ScanAsync();
+
+        Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+    }
+
+    [Fact]
+    public async Task Running_without_critical_alarm_writes_green_light()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+
+        await world.ScanAsync();
+
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorYellowLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
+    }
+
+    [Fact]
+    public async Task Custom_and_none_inputs_are_ignored()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.SetInput("ClampExtended", true);
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.Empty(world.Engine.Calls);
+        Assert.Empty(world.Alarms.Active);
+    }
+
+    private static AlarmSeverity SeverityOf(IAlarmService alarms, AlarmCode code) =>
+        alarms.Active.Single(alarm => alarm.Code == code).Severity;
+
+    private static bool AxisMoving(FakeMotionAdapter motion) =>
+        motion.ReadAxisStatuses().Any(axis => axis.Moving);
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(20);
+        }
+
+        Assert.True(condition());
+    }
+
+    private sealed class SafetyWorld : IAsyncDisposable
+    {
+        private SafetyWorld(
+            FakeMotionAdapter motion,
+            FakeAgingEngine engine,
+            AlarmService alarms,
+            TowerLightService tower,
+            SafetyMonitor monitor,
+            MutableClock clock)
+        {
+            Motion = motion;
+            Engine = engine;
+            Alarms = alarms;
+            Tower = tower;
+            Monitor = monitor;
+            Clock = clock;
+        }
+
+        public FakeMotionAdapter Motion { get; }
+
+        public FakeAgingEngine Engine { get; }
+
+        public AlarmService Alarms { get; }
+
+        public TowerLightService Tower { get; }
+
+        public SafetyMonitor Monitor { get; }
+
+        public MutableClock Clock { get; }
+
+        public static async Task<SafetyWorld> CreateAsync(
+            bool connect = true,
+            bool includeCircuit = true,
+            bool doorEnable = true,
+            bool gratingEnable = true)
+        {
+            var motion = new FakeMotionAdapter(SafetyWorldConfig(includeCircuit, doorEnable, gratingEnable));
+            if (connect)
+            {
+                var connected = await motion.ConnectAsync();
+                Assert.True(connected.Success, connected.Message);
+                await motion.EnableAxisAsync("AbsAxis");
+            }
+
+            var engine = new FakeAgingEngine();
+            var alarms = new AlarmService();
+            var clock = new MutableClock();
+            var tower = new TowerLightService(motion, alarms, engine, clock, logger: null);
+            var monitor = new SafetyMonitor(motion, engine, alarms, tower, clock, logger: null);
+            return new SafetyWorld(motion, engine, alarms, tower, monitor, clock);
+        }
+
+        public Task ScanAsync() => Monitor.ScanOnceAsync();
+
+        public async Task ScanTimesAsync(int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                await ScanAsync();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Monitor.StopAsync(CancellationToken.None);
+        }
+    }
+
+    internal sealed class MutableClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 23, 8, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public void Advance(TimeSpan delta) => Now += delta;
+    }
+
+    private static MotionConfigProjection SafetyWorldConfig(
+        bool includeCircuit,
+        bool doorEnable,
+        bool gratingEnable)
+    {
+        var inputs = new List<DiInfo>
+        {
+            new() { Name = "EStop", Channel = 0, Func = DiFuncType.EStop },
+            new() { Name = "Start", Channel = 2, Func = DiFuncType.Start },
+            new() { Name = "Stop", Channel = 3, Func = DiFuncType.Stop },
+            new() { Name = "Reset", Channel = 4, Func = DiFuncType.Reset },
+            new() { Name = "Door", Channel = 5, Func = DiFuncType.Door },
+            new() { Name = "Grating", Channel = 6, Func = DiFuncType.Grating },
+            new() { Name = "ClampExtended", Channel = 7, Func = DiFuncType.Custom },
+            new() { Name = "Spare", Channel = 8, Func = DiFuncType.None },
+        };
+        if (includeCircuit)
+        {
+            inputs.Insert(1, new DiInfo { Name = SafetyInputNames.SafetyCircuitStatus, Channel = 1 });
+        }
+
+        return new MotionConfigProjection
+        {
+            IsDoorEnable = doorEnable,
+            IsGratingEnable = gratingEnable,
+            Axes =
+            [
+                new AxisInfo { Name = "AbsAxis", Channel = 0, HomeKind = AxisHomeKind.AbsoluteEncoder, HomeOrder = 1 },
+            ],
+            Speeds = [new SpeedProfile { Name = "WorkSpeed", MoveVel = 10, MaxVel = 20 }],
+            DigitalInputs = inputs,
+            DigitalOutputs =
+            [
+                new DoInfo { Name = ShieldOutputs.SafetyDoorShielding, Channel = 0 },
+                new DoInfo { Name = ShieldOutputs.GratingShielding, Channel = 1 },
+                new DoInfo { Name = TowerLightOutputs.TriColorGreenLight, Channel = 2 },
+                new DoInfo { Name = TowerLightOutputs.TriColorYellowLight, Channel = 3 },
+                new DoInfo { Name = TowerLightOutputs.TriColorRedLight, Channel = 4 },
+                new DoInfo { Name = TowerLightOutputs.Buzzer, Channel = 5 },
+            ],
+        };
+    }
+}
