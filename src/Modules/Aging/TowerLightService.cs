@@ -51,6 +51,16 @@ public sealed class TowerLightService
     public Task RefreshAsync(CancellationToken cancellationToken = default) =>
         ApplyAsync(Decide(), force: false, cancellationToken);
 
+    /// <summary>板卡重新连接后立刻重写灯和蜂鸣器，不等待 5 秒重写间隔。</summary>
+    internal void InvalidateOutputs()
+    {
+        lock (_gate)
+        {
+            _lastPattern = null;
+            _outputsOff = true;
+        }
+    }
+
     public Task TurnOffAsync(CancellationToken cancellationToken = default) =>
         ApplyAsync(TowerPattern.Off, force: true, cancellationToken);
 

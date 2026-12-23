@@ -343,6 +343,84 @@ public class SafetyMonitorTests
     }
 
     [Fact]
+    public async Task Failed_reads_while_idle_abort_when_precheck_starts_and_reads_still_fail()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.FailSafetyRead = true;
+
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit + 2);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyReadFailed));
+        Assert.Empty(world.Engine.AbortReasons);
+
+        world.Engine.State = AgingEngineState.Prechecking;
+        await world.ScanAsync();
+
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+
+        await world.ScanAsync();
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Reconnect_clears_the_read_failure_latch_so_a_later_session_can_abort()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.FailSafetyRead = true;
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit);
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        await world.ScanAsync();
+        Assert.True((await world.Motion.ConnectAsync()).Success);
+
+        world.Engine.State = AgingEngineState.Running;
+        world.Engine.AbortReasons.Clear();
+        world.Engine.Calls.Clear();
+        world.Motion.FailSafetyRead = true;
+
+        await world.ScanTimesAsync(SafetyLimits.SafetyReadFailureLimit - 1);
+        Assert.Empty(world.Engine.AbortReasons);
+
+        await world.ScanAsync();
+        Assert.Equal(["安全输入连续读取失败"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Stop_button_is_ignored_while_already_stopping()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Stopping;
+        world.Motion.SafetyStop = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.DoesNotContain(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+    }
+
+    [Fact]
+    public async Task Reconnect_rewrites_tower_outputs_immediately()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        await world.ScanAsync();
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+
+        Assert.True((await world.Motion.DisconnectAsync()).Success);
+        await world.ScanAsync();
+        Assert.True((await world.Motion.ConnectAsync()).Success);
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
+
+        await world.ScanAsync();
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+    }
+
+    [Fact]
     public async Task Disconnect_aborts_aging_and_raises_communication_lost()
     {
         await using var world = await SafetyWorld.CreateAsync();

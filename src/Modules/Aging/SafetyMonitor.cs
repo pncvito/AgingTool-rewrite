@@ -38,6 +38,7 @@ public sealed class SafetyMonitor : IBackgroundService
     private int _readFailures;
     private int _readSuccesses;
     private bool _readFailureLatched;
+    private bool _readFailureAborted;
     private AgingEngineState? _lastEngineState;
     private bool _eStopHandled;
     private bool _circuitHandled;
@@ -162,6 +163,7 @@ public sealed class SafetyMonitor : IBackgroundService
         if (!_wasConnected)
         {
             ResetScanState();
+            _towerLight.InvalidateOutputs();
         }
 
         _wasConnected = true;
@@ -264,7 +266,7 @@ public sealed class SafetyMonitor : IBackgroundService
             _gratingHandled = false;
         }
 
-        if (_stop.Rose && IsAgingActive(state))
+        if (_stop.Rose && IsAgingActive(state) && state != AgingEngineState.Stopping)
         {
             await CallEngineAsync(() => _engine.StopAsync(cancellationToken), "停止老化").ConfigureAwait(false);
         }
@@ -336,19 +338,25 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _alarms.Raise(AlarmCode.SafetyReadFailed, AlarmSeverity.Critical, "安全输入连续读取失败。");
-        if (_readFailureLatched)
+        _readFailureLatched = true;
+
+        var state = ReadEngineState();
+        if (!IsAgingActive(state))
+        {
+            _readFailureAborted = false;
+            return;
+        }
+
+        if (_readFailureAborted)
         {
             return;
         }
 
-        _readFailureLatched = true;
-        if (IsAgingActive(ReadEngineState()))
-        {
-            await CallEngineAsync(
-                    () => _engine.AbortAsync("安全输入连续读取失败", cancellationToken),
-                    "安全输入读取失败中止老化")
-                .ConfigureAwait(false);
-        }
+        _readFailureAborted = true;
+        await CallEngineAsync(
+                () => _engine.AbortAsync("安全输入连续读取失败", cancellationToken),
+                "安全输入读取失败中止老化")
+            .ConfigureAwait(false);
     }
 
     private void HandleReadSuccess()
@@ -367,6 +375,7 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _readFailureLatched = false;
+        _readFailureAborted = false;
         _readSuccesses = 0;
         _alarms.Clear(AlarmCode.SafetyReadFailed);
     }
@@ -582,6 +591,8 @@ public sealed class SafetyMonitor : IBackgroundService
         _scansSinceLinkCheck = 0;
         _readFailures = 0;
         _readSuccesses = 0;
+        _readFailureLatched = false;
+        _readFailureAborted = false;
         ResetDebouncers();
         _eStopHandled = false;
         _circuitHandled = false;
