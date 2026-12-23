@@ -5,6 +5,12 @@ namespace AgingTool.App.Services;
 /// </summary>
 public interface IDialogs
 {
+    /// <summary>
+    /// True while a confirm or inform dialog is showing. IdleLock must not lock
+    /// while this is true (SPEC FR-07 / AC-07.2).
+    /// </summary>
+    bool IsOpen { get; }
+
     /// <summary>Yes/No confirmation. The default button is 否.</summary>
     bool Confirm(string message, string title = ConfirmDialogPolicy.DefaultTitle);
 

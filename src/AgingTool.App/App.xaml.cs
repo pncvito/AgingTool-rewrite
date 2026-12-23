@@ -40,6 +40,14 @@ public partial class App : PrismApplication
     /// </summary>
     protected override Window CreateShell() => new MainWindow();
 
+    protected override void InitializeShell(Window shell)
+    {
+        base.InitializeShell(shell);
+        // AC-01.1: keep the main window hidden until login succeeds.
+        shell.ShowInTaskbar = false;
+        shell.Visibility = Visibility.Hidden;
+    }
+
     protected override void RegisterTypes(IContainerRegistry containerRegistry)
     {
         var orchestrator = new BackgroundServiceOrchestrator();
@@ -65,12 +73,10 @@ public partial class App : PrismApplication
             shell.AttachViewModel(Container.Resolve<ViewModels.MainWindowViewModel>());
         }
 
-        base.OnInitialized();
-
-        var regions = Container.Resolve<IRegionNavigator>();
-        ShellRegionLoader.LoadSidebars(regions);
-        Container.Resolve<IContentNavigator>().NavigateToDefault();
+        // Do not call base.OnInitialized(): Prism would Show() MainWindow before login.
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
         Container.Resolve<ViewModels.MainWindowViewModel>().RefreshFromAuth();
+        Container.Resolve<ISessionCoordinator>().Start();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -79,6 +85,8 @@ public partial class App : PrismApplication
         {
             if (Container is not null)
             {
+                Container.Resolve<ISessionCoordinator>().StopIdleLock();
+
                 RunOrchestrator(static orchestrator => orchestrator.StopAsync());
             }
 

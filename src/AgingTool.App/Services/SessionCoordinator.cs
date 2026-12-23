@@ -1,0 +1,155 @@
+using AgingTool.App.Navigation;
+using AgingTool.Shared.Contracts.Auth;
+
+namespace AgingTool.App.Services;
+
+/// <summary>
+/// Startup shows the login window first. Successful login shows the main window.
+/// Switch user and idle lock sign out, clear <c>ContentRegion</c>, and return to login
+/// without stopping aging (SPEC FR-01, FR-07). Aging-in-progress confirmation is T28.
+/// </summary>
+public sealed class SessionCoordinator : ISessionCoordinator
+{
+    private readonly IAuthService _auth;
+    private readonly IContentNavigator _navigator;
+    private readonly IRegionNavigator _regions;
+    private readonly IDialogs _dialogs;
+    private readonly IShellWindows _windows;
+    private readonly IdleLock _idleLock;
+    private bool _shellLoaded;
+    private bool _busy;
+
+    public SessionCoordinator(
+        IAuthService auth,
+        IContentNavigator navigator,
+        IRegionNavigator regions,
+        IDialogs dialogs,
+        IShellWindows windows,
+        IIdleTimeSource idleTime,
+        IVisibleDialogProbe visibleDialogs,
+        TimeProvider? clock = null,
+        Action<Action>? dispatch = null)
+    {
+        _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+        _navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
+        _regions = regions ?? throw new ArgumentNullException(nameof(regions));
+        _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
+        _windows = windows ?? throw new ArgumentNullException(nameof(windows));
+        _idleLock = new IdleLock(
+            auth,
+            dialogs,
+            idleTime ?? throw new ArgumentNullException(nameof(idleTime)),
+            visibleDialogs ?? throw new ArgumentNullException(nameof(visibleDialogs)),
+            LockDueToIdleAsync,
+            clock,
+            dispatch);
+    }
+
+    public IdleLock IdleLock => _idleLock;
+
+    public bool CanEnterMainWindow => _auth.Current is not null && _windows.IsMainVisible;
+
+    public void Start()
+    {
+        _windows.HideMain();
+        _windows.ShowLogin();
+    }
+
+    public async Task CompleteLoginAsync(LoginResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!result.Success || _auth.Current is null)
+        {
+            return;
+        }
+
+        _windows.HideLogin();
+        _windows.ShowMain();
+        EnsureShellLoaded();
+        _navigator.NavigateToDefault();
+        _idleLock.Start();
+
+        if (result.UsesDefaultPassword)
+        {
+            var reminder = string.IsNullOrWhiteSpace(result.Message)
+                ? LoginCopy.DefaultPasswordReminder
+                : result.Message;
+            _dialogs.Inform(reminder);
+        }
+
+        var notice = _auth.AccountFileNotice;
+        if (!string.IsNullOrWhiteSpace(notice))
+        {
+            _dialogs.Inform(notice);
+        }
+
+        await Task.CompletedTask.ConfigureAwait(true);
+    }
+
+    public async Task SwitchUserAsync()
+    {
+        if (_busy || _auth.Current is null)
+        {
+            return;
+        }
+
+        if (!_dialogs.Confirm(LoginCopy.SwitchUserConfirm))
+        {
+            return;
+        }
+
+        await ReturnToLoginAsync().ConfigureAwait(true);
+    }
+
+    public Task LockDueToIdleAsync() => ReturnToLoginAsync();
+
+    public void CancelLogin()
+    {
+        if (_auth.Current is not null)
+        {
+            return;
+        }
+
+        _idleLock.Stop();
+        _windows.Shutdown();
+    }
+
+    public void StopIdleLock() => _idleLock.Stop();
+
+    private async Task ReturnToLoginAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _idleLock.Stop();
+            if (_auth.Current is not null)
+            {
+                await _auth.LogoutAsync().ConfigureAwait(true);
+            }
+
+            _navigator.Clear();
+            _windows.HideMain();
+            _windows.ShowLogin();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void EnsureShellLoaded()
+    {
+        if (_shellLoaded)
+        {
+            return;
+        }
+
+        ShellRegionLoader.LoadSidebars(_regions);
+        _shellLoaded = true;
+    }
+}

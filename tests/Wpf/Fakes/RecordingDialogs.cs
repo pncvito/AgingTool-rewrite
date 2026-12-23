@@ -6,6 +6,8 @@ internal sealed class RecordingDialogs : IDialogs
 {
     public bool NextConfirmResult { get; set; } = ConfirmDialogPolicy.DefaultResult;
 
+    public bool IsOpen { get; set; }
+
     public List<string> Confirms { get; } = [];
 
     public List<string> Informs { get; } = [];

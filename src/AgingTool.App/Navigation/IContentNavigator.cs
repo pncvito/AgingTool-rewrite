@@ -10,4 +10,7 @@ public interface IContentNavigator
     bool Navigate(string viewName);
 
     bool NavigateToDefault();
+
+    /// <summary>Clears <c>ContentRegion</c> after logout, idle lock, or switch user.</summary>
+    void Clear();
 }

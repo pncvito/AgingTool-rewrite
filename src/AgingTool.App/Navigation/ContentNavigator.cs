@@ -50,4 +50,10 @@ public sealed class ContentNavigator : IContentNavigator
         CurrentView = null;
         return false;
     }
+
+    public void Clear()
+    {
+        _regions.Clear(RegionNames.ContentRegion);
+        CurrentView = null;
+    }
 }

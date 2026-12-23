@@ -26,8 +26,29 @@ public static class AppServiceRegistration
         containerRegistry.RegisterSingleton<ToastHostViewModel>();
         containerRegistry.RegisterSingleton<BoardPanelViewModel>();
         containerRegistry.RegisterSingleton<AlarmPanelViewModel>();
+        containerRegistry.RegisterSingleton<IIdleTimeSource, Win32IdleTimeSource>();
+        containerRegistry.RegisterSingleton<IVisibleDialogProbe, WpfVisibleDialogProbe>();
+        containerRegistry.RegisterSingleton<IShellWindows, WpfShellWindows>();
+        containerRegistry.RegisterSingleton<ISessionCoordinator>(provider =>
+            CreateSessionCoordinator(provider, dispatch));
+        containerRegistry.Register<LoginWindowViewModel>(provider =>
+            new LoginWindowViewModel(provider.Resolve<IAuthService>()));
         containerRegistry.RegisterSingleton<MainWindowViewModel>(provider =>
             CreateMainWindowViewModel(provider, dispatch));
+    }
+
+    public static SessionCoordinator CreateSessionCoordinator(IContainerProvider provider, Action<Action>? dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        return new SessionCoordinator(
+            provider.Resolve<IAuthService>(),
+            provider.Resolve<IContentNavigator>(),
+            provider.Resolve<IRegionNavigator>(),
+            provider.Resolve<IDialogs>(),
+            provider.Resolve<IShellWindows>(),
+            provider.Resolve<IIdleTimeSource>(),
+            provider.Resolve<IVisibleDialogProbe>(),
+            dispatch: dispatch);
     }
 
     public static MainWindowViewModel CreateMainWindowViewModel(IContainerProvider provider) =>
@@ -42,6 +63,7 @@ public static class AppServiceRegistration
             provider.Resolve<IDialogs>(),
             provider.Resolve<IToastService>(),
             provider.Resolve<ToastHostViewModel>(),
-            dispatch);
+            dispatch,
+            provider.Resolve<ISessionCoordinator>());
     }
 }

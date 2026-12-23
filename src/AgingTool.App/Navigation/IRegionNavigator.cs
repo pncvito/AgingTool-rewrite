@@ -4,4 +4,7 @@ namespace AgingTool.App.Navigation;
 public interface IRegionNavigator
 {
     void RequestNavigate(string regionName, string viewName);
+
+    /// <summary>Removes every view from the region. Used when signing out so ContentRegion is empty.</summary>
+    void Clear(string regionName);
 }

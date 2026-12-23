@@ -5,9 +5,15 @@ namespace AgingTool.Tests.Wpf.Fakes;
 
 internal sealed class FakeAuthService : IAuthService
 {
+    private readonly Dictionary<string, (string Password, UserRole Role)> _accounts =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            [AuthConstants.BuiltInAdmin] = (AuthConstants.DefaultAdminPassword, UserRole.Admin),
+        };
+
     public AccountInfo? Current { get; set; }
 
-    public string? AccountFileNotice => null;
+    public string? AccountFileNotice { get; set; }
 
     public event Action? CurrentChanged;
 
@@ -20,11 +26,31 @@ internal sealed class FakeAuthService : IAuthService
         CurrentChanged?.Invoke();
     }
 
-    public Task<LoginResult> LoginAsync(string userName, string password, CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException();
+    public void AddUser(string userName, string password, UserRole role) =>
+        _accounts[userName] = (password, role);
 
-    public Task<LoginResult> LoginWithoutPasswordAsync(CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException();
+    public Task<LoginResult> LoginAsync(string userName, string password, CancellationToken cancellationToken = default)
+    {
+        if (!_accounts.TryGetValue(userName ?? "", out var account) || account.Password != password)
+        {
+            return Task.FromResult(LoginResult.Failed("用户名或密码错误。"));
+        }
+
+        var usesDefault = string.Equals(userName, AuthConstants.BuiltInAdmin, StringComparison.OrdinalIgnoreCase)
+            && password == AuthConstants.DefaultAdminPassword;
+        Current = new AccountInfo { UserName = userName!, Role = account.Role };
+        CurrentChanged?.Invoke();
+        var message = usesDefault ? "当前仍是初始密码，请尽快修改。" : "";
+        return Task.FromResult(LoginResult.Succeeded(Current, usesDefault, message));
+    }
+
+    public Task<LoginResult> LoginWithoutPasswordAsync(CancellationToken cancellationToken = default)
+    {
+        Current = new AccountInfo { UserName = AuthConstants.BuiltInAdmin, Role = UserRole.Admin };
+        CurrentChanged?.Invoke();
+        var usesDefault = _accounts[AuthConstants.BuiltInAdmin].Password == AuthConstants.DefaultAdminPassword;
+        return Task.FromResult(LoginResult.Succeeded(Current, usesDefault));
+    }
 
     public Task LogoutAsync(CancellationToken cancellationToken = default)
     {
@@ -38,8 +64,21 @@ internal sealed class FakeAuthService : IAuthService
     public Task<OperationResult> ChangeOwnPasswordAsync(
         string oldPassword,
         string newPassword,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException();
+        CancellationToken cancellationToken = default)
+    {
+        if (Current is null)
+        {
+            return Task.FromResult(OperationResult.Fail("未登录。"));
+        }
+
+        if (!_accounts.TryGetValue(Current.UserName, out var account) || account.Password != oldPassword)
+        {
+            return Task.FromResult(OperationResult.Fail("旧密码不正确。"));
+        }
+
+        _accounts[Current.UserName] = (newPassword, account.Role);
+        return Task.FromResult(OperationResult.Ok("密码已修改。"));
+    }
 
     public Task<OperationResult> AddAccountAsync(
         string userName,
