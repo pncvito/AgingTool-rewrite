@@ -1,0 +1,66 @@
+<mah:MetroWindow x:Class="AgingTool.App.Views.LoginWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:mah="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
+                 Title="登录"
+                 Height="420"
+                 Width="460"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterScreen"
+                 WindowTitleBrush="{DynamicResource Brush.TitleBar}"
+                 TitleForeground="{DynamicResource Brush.TitleBarText}"
+                 Background="{DynamicResource Brush.ContentBackground}"
+                 PreviewKeyDown="OnPreviewKeyDown">
+    <Grid Margin="32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="AgingTool"
+                   FontSize="28"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource Brush.Accent}"
+                   HorizontalAlignment="Center" />
+        <TextBlock Grid.Row="1"
+                   Text="登录"
+                   Margin="0,8,0,24"
+                   FontSize="16"
+                   Foreground="{DynamicResource Brush.TextSecondary}"
+                   HorizontalAlignment="Center" />
+
+        <StackPanel Grid.Row="2" Margin="0,0,0,12">
+            <TextBlock Text="用户名"
+                       Margin="0,0,0,6"
+                       Foreground="{DynamicResource Brush.TextPrimary}" />
+            <TextBox Text="{Binding UserName, UpdateSourceTrigger=PropertyChanged}"
+                     mah:TextBoxHelper.Watermark="用户名" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="3" Margin="0,0,0,12">
+            <TextBlock Text="密码"
+                       Margin="0,0,0,6"
+                       Foreground="{DynamicResource Brush.TextPrimary}" />
+            <PasswordBox x:Name="PasswordInput"
+                         PasswordChanged="OnPasswordChanged" />
+        </StackPanel>
+
+        <TextBlock Grid.Row="4"
+                   Text="{Binding ErrorText}"
+                   TextWrapping="Wrap"
+                   MinHeight="40"
+                   Foreground="{DynamicResource Brush.ToastError}" />
+
+        <Button Grid.Row="6"
+                Content="登录"
+                Height="36"
+                IsDefault="True"
+                Command="{Binding LoginCommand}" />
+    </Grid>
+</mah:MetroWindow>

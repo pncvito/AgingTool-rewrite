@@ -17,4 +17,15 @@ public sealed class PrismRegionNavigator : IRegionNavigator
         ArgumentException.ThrowIfNullOrWhiteSpace(viewName);
         _regionManager.RequestNavigate(regionName, viewName);
     }
+
+    public void Clear(string regionName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(regionName);
+        if (!_regionManager.Regions.ContainsRegionWithName(regionName))
+        {
+            return;
+        }
+
+        _regionManager.Regions[regionName].RemoveAll();
+    }
 }

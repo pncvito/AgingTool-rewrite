@@ -13,6 +13,7 @@ public sealed class MainWindowViewModel : BindableBase
     private readonly IContentNavigator _navigator;
     private readonly IDialogs _dialogs;
     private readonly IToastService _toasts;
+    private readonly ISessionCoordinator? _session;
     private readonly Action<Action> _dispatch;
     private readonly Action _currentChangedHandler;
     private string _userDisplay = Navigation.RoleDisplay.SignedOut;
@@ -26,13 +27,15 @@ public sealed class MainWindowViewModel : BindableBase
         IDialogs dialogs,
         IToastService toasts,
         ToastHostViewModel toastHost,
-        Action<Action>? dispatch = null)
+        Action<Action>? dispatch = null,
+        ISessionCoordinator? session = null)
     {
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
         _dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         _toasts = toasts ?? throw new ArgumentNullException(nameof(toasts));
         ToastHost = toastHost ?? throw new ArgumentNullException(nameof(toastHost));
+        _session = session;
         _dispatch = dispatch ?? (action => action());
 
         foreach (var definition in NavigationCatalog.Items)
@@ -145,7 +148,7 @@ public sealed class MainWindowViewModel : BindableBase
 
     /// <summary>
     /// Prism 8 has no AsyncDelegateCommand. Exceptions stay inside this method (ARCH §1.2).
-    /// Login window itself is T19; this only signs the current user out.
+    /// Switch user signs out, clears ContentRegion, and returns to the login window.
     /// </summary>
     private async Task SwitchUserAsync()
     {
@@ -158,17 +161,23 @@ public sealed class MainWindowViewModel : BindableBase
         SwitchUserCommand.RaiseCanExecuteChanged();
         try
         {
-            if (!_dialogs.Confirm("确定要切换用户吗？"))
+            if (_session is not null)
+            {
+                await _session.SwitchUserAsync().ConfigureAwait(true);
+                return;
+            }
+
+            if (!_dialogs.Confirm(LoginCopy.SwitchUserConfirm))
             {
                 return;
             }
 
             await _auth.LogoutAsync().ConfigureAwait(true);
-            _toasts.Show("已退出当前用户。", ToastKind.Info);
+            _navigator.Clear();
         }
         catch (Exception ex)
         {
-            _dialogs.Inform("切换用户失败：" + ex.Message);
+            _dialogs.Inform(LoginCopy.SwitchUserFailedPrefix + ex.Message);
         }
         finally
         {
