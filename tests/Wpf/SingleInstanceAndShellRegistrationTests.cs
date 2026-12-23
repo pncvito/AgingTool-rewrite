@@ -56,11 +56,25 @@ public class SingleInstanceAndShellRegistrationTests
             var acquired = guard.TryAcquire(SingleInstanceGuard.MutexName);
             Assert.True(acquired || !guard.IsOwner);
         }
-        catch (Exception ex) when (ex is PlatformNotSupportedException or UnauthorizedAccessException or System.IO.IOException)
+        catch (Exception ex) when (ex is PlatformNotSupportedException or System.IO.IOException)
         {
             // Linux agents may not support the Global\ prefix; the unique-name tests still cover the guard.
             Assert.False(OperatingSystem.IsWindows());
         }
+    }
+
+    [Fact]
+    public void Unauthorized_access_is_treated_as_already_running()
+    {
+        var guard = new SingleInstanceGuard((_, _, out createdNew) =>
+        {
+            createdNew = false;
+            throw new UnauthorizedAccessException("Global mutex is owned by another user.");
+        });
+
+        Assert.False(guard.TryAcquire(SingleInstanceGuard.MutexName));
+        Assert.False(guard.IsOwner);
+        guard.Dispose();
     }
 
     [Fact]
@@ -147,7 +161,8 @@ public class SingleInstanceAndShellRegistrationTests
         Assert.Equal("AlarmPanelView", ViewNames.AlarmPanel);
         Assert.NotNull(typeof(AppShellRegistration).GetMethod(nameof(AppShellRegistration.Register)));
 
-        var registration = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"));
+        var registration = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"))
+            + File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppServiceRegistration.cs"));
         Assert.Contains("RegisterForNavigation<MonitorView, MonitorViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<BoardPanelView, BoardPanelViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>", registration, StringComparison.Ordinal);

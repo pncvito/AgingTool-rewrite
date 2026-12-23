@@ -3,6 +3,8 @@ namespace AgingTool.App.Services;
 /// <summary>
 /// Process-wide mutex <c>Global\AgingTool.App</c> (SPEC FR-14, ARCH §2.6).
 /// The second instance must show a prompt and exit (AC-14.1).
+/// If another Windows user already holds the mutex, opening it throws
+/// <see cref="UnauthorizedAccessException"/>; that is treated as already running.
 /// </summary>
 public sealed class SingleInstanceGuard : IDisposable
 {
@@ -10,8 +12,19 @@ public sealed class SingleInstanceGuard : IDisposable
 
     public const string AlreadyRunningMessage = "AgingTool 已在运行。";
 
+    private readonly NamedMutexFactory _mutexFactory;
     private Mutex? _mutex;
     private bool _owned;
+
+    public SingleInstanceGuard()
+        : this(CreateNamedMutex)
+    {
+    }
+
+    internal SingleInstanceGuard(NamedMutexFactory mutexFactory)
+    {
+        _mutexFactory = mutexFactory ?? throw new ArgumentNullException(nameof(mutexFactory));
+    }
 
     public bool IsOwner => _owned;
 
@@ -22,23 +35,33 @@ public sealed class SingleInstanceGuard : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(mutexName);
         ObjectDisposedException.ThrowIf(_mutex is not null, this);
 
-        _mutex = new Mutex(initiallyOwned: true, name: mutexName, createdNew: out var createdNew);
-        if (createdNew)
-        {
-            _owned = true;
-            return true;
-        }
-
         try
         {
-            _owned = _mutex.WaitOne(TimeSpan.Zero);
-        }
-        catch (AbandonedMutexException)
-        {
-            _owned = true;
-        }
+            _mutex = _mutexFactory(initiallyOwned: true, mutexName, out var createdNew);
+            if (createdNew)
+            {
+                _owned = true;
+                return true;
+            }
 
-        return _owned;
+            try
+            {
+                _owned = _mutex.WaitOne(TimeSpan.Zero);
+            }
+            catch (AbandonedMutexException)
+            {
+                _owned = true;
+            }
+
+            return _owned;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _owned = false;
+            _mutex?.Dispose();
+            _mutex = null;
+            return false;
+        }
     }
 
     public void Dispose()
@@ -65,4 +88,9 @@ public sealed class SingleInstanceGuard : IDisposable
         _mutex.Dispose();
         _mutex = null;
     }
+
+    private static Mutex CreateNamedMutex(bool initiallyOwned, string name, out bool createdNew) =>
+        new(initiallyOwned, name, out createdNew);
+
+    internal delegate Mutex NamedMutexFactory(bool initiallyOwned, string name, out bool createdNew);
 }

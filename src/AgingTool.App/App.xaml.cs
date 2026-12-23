@@ -34,7 +34,11 @@ public partial class App : PrismApplication
         base.OnStartup(e);
     }
 
-    protected override Window CreateShell() => Container.Resolve<MainWindow>();
+    /// <summary>
+    /// Prism 8.1.97 calls CreateShell before InitializeModules, so this must not resolve
+    /// module services such as IAuthService. The shell ViewModel is attached in OnInitialized.
+    /// </summary>
+    protected override Window CreateShell() => new MainWindow();
 
     protected override void RegisterTypes(IContainerRegistry containerRegistry)
     {
@@ -55,6 +59,12 @@ public partial class App : PrismApplication
     protected override void OnInitialized()
     {
         RunOrchestrator(static orchestrator => orchestrator.StartAsync());
+
+        if (MainWindow is MainWindow shell)
+        {
+            shell.AttachViewModel(Container.Resolve<ViewModels.MainWindowViewModel>());
+        }
+
         base.OnInitialized();
 
         var regions = Container.Resolve<IRegionNavigator>();

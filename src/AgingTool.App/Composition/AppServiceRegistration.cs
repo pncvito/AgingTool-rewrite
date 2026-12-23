@@ -1,0 +1,47 @@
+using AgingTool.App.Navigation;
+using AgingTool.App.Services;
+using AgingTool.App.ViewModels;
+using AgingTool.Shared.Contracts.Auth;
+using Prism.Ioc;
+
+namespace AgingTool.App.Composition;
+
+/// <summary>
+/// App-layer services and shell ViewModels. These registrations must not resolve
+/// module services such as <see cref="IAuthService"/>; Prism creates the shell
+/// before <c>InitializeModules</c>.
+/// </summary>
+public static class AppServiceRegistration
+{
+    public static void Register(IContainerRegistry containerRegistry) =>
+        Register(containerRegistry, dispatch: null);
+
+    public static void Register(IContainerRegistry containerRegistry, Action<Action>? dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(containerRegistry);
+
+        containerRegistry.RegisterSingleton<IDialogs, AppDialogs>();
+        containerRegistry.RegisterSingleton<IToastService, ToastService>();
+        containerRegistry.RegisterSingleton<IContentNavigator, ContentNavigator>();
+        containerRegistry.RegisterSingleton<ToastHostViewModel>();
+        containerRegistry.RegisterSingleton<BoardPanelViewModel>();
+        containerRegistry.RegisterSingleton<AlarmPanelViewModel>();
+        containerRegistry.RegisterSingleton<MainWindowViewModel>(provider =>
+            CreateMainWindowViewModel(provider, dispatch));
+    }
+
+    public static MainWindowViewModel CreateMainWindowViewModel(IContainerProvider provider) =>
+        CreateMainWindowViewModel(provider, dispatch: null);
+
+    public static MainWindowViewModel CreateMainWindowViewModel(IContainerProvider provider, Action<Action>? dispatch)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        return new MainWindowViewModel(
+            provider.Resolve<IAuthService>(),
+            provider.Resolve<IContentNavigator>(),
+            provider.Resolve<IDialogs>(),
+            provider.Resolve<IToastService>(),
+            provider.Resolve<ToastHostViewModel>(),
+            dispatch);
+    }
+}

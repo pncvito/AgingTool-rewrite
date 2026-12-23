@@ -33,4 +33,8 @@
   <ItemGroup>
     <Content Include="Assets\AppIcon.svg" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Wpf" />
+  </ItemGroup>
 </Project>

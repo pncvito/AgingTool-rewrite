@@ -2,12 +2,11 @@ using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.App.ViewModels;
 using AgingTool.App.Views;
-using AgingTool.Shared.Contracts.Auth;
 using Prism.Ioc;
 
 namespace AgingTool.App.Composition;
 
-/// <summary>Registers App-layer shell services, views, and navigation targets.</summary>
+/// <summary>Registers WPF shell adapters, views, and navigation targets.</summary>
 public static class AppShellRegistration
 {
     public static void Register(IContainerRegistry containerRegistry)
@@ -15,32 +14,20 @@ public static class AppShellRegistration
         ArgumentNullException.ThrowIfNull(containerRegistry);
 
         containerRegistry.RegisterSingleton<IConfirmPresenter, WpfConfirmPresenter>();
-        containerRegistry.RegisterSingleton<IDialogs, AppDialogs>();
-        containerRegistry.RegisterSingleton<IToastService, ToastService>();
         containerRegistry.RegisterSingleton<IRegionNavigator, PrismRegionNavigator>();
-        containerRegistry.RegisterSingleton<IContentNavigator, ContentNavigator>();
-
-        containerRegistry.RegisterSingleton<ToastHostViewModel>();
-        containerRegistry.RegisterSingleton<BoardPanelViewModel>();
-        containerRegistry.RegisterSingleton<AlarmPanelViewModel>();
-        containerRegistry.RegisterSingleton<MainWindowViewModel>(provider =>
-            new MainWindowViewModel(
-                provider.Resolve<IAuthService>(),
-                provider.Resolve<IContentNavigator>(),
-                provider.Resolve<IDialogs>(),
-                provider.Resolve<IToastService>(),
-                provider.Resolve<ToastHostViewModel>(),
-                action =>
+        AppServiceRegistration.Register(
+            containerRegistry,
+            action =>
+            {
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher is null || dispatcher.CheckAccess())
                 {
-                    var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                    if (dispatcher is null || dispatcher.CheckAccess())
-                    {
-                        action();
-                        return;
-                    }
+                    action();
+                    return;
+                }
 
-                    dispatcher.Invoke(action);
-                }));
+                dispatcher.Invoke(action);
+            });
 
         containerRegistry.Register<MainWindow>();
 
