@@ -8,7 +8,7 @@ namespace AgingTool.Modules.Motion;
 
 /// <summary>
 /// 读写 <c>Data/AxisTravel.json</c>。文件是以轴名为键的对象，每轴必须同时有有限的 Min 与 Max，且 Min 不大于 Max。
-/// 读取跳过 <c>//</c> 与 <c>/* */</c> 注释，属性名大小写不敏感。缺少文件时返回空字典，不创建文件。
+/// 读取跳过 <c>//</c> 与 <c>/* */</c> 注释，允许尾随逗号，属性名大小写不敏感。缺少文件时返回空字典，不创建文件。
 /// 损坏或无法读取时抛出 <see cref="InvalidDataException"/> 或 IO 异常，不把损坏文件当成空行程。
 /// 保存按轴更新或追加，不删除其他轴；写出缩进 JSON，注释不会保留。写入走 <see cref="AtomicFile"/>。
 /// </summary>
@@ -19,7 +19,7 @@ public sealed class AxisTravelStore : IAxisTravelStore
     private static readonly JsonDocumentOptions DocumentOptions = new()
     {
         CommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = false,
+        AllowTrailingCommas = true,
     };
 
     private readonly string _filePath;
@@ -317,6 +317,7 @@ public sealed class AxisTravelStore : IAxisTravelStore
             WriteIndented = true,
             PropertyNameCaseInsensitive = true,
             ReadCommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
         options.MakeReadOnly(populateMissingResolver: true);

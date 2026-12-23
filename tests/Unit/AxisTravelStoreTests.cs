@@ -100,6 +100,37 @@ public class AxisTravelStoreTests
         Assert.Equal(18, axis.Max);
     }
 
+    [Theory]
+    [InlineData("""{ "X": { "Min": 0, "Max": 1, }, }""")]
+    [InlineData("""{ "X": { "Min": 0, "Max": 1, } }""")]
+    [InlineData("""{ "X": { "Min": 0, "Max": 1 }, }""")]
+    [InlineData("""
+        {
+          // 手改
+          "X": {
+            /* 寻限位 */
+            "Min": 0,
+            "Max": 1,
+          },
+          "Y": { "Min": 2, "Max": 3, },
+        }
+        """)]
+    public void Trailing_commas_are_readable(string json)
+    {
+        using var program = new TempProgram();
+        Write(program.Path, json);
+
+        var loaded = Store(program.Path).Load();
+
+        Assert.Equal(0, loaded["X"].Min);
+        Assert.Equal(1, loaded["X"].Max);
+        if (loaded.Count == 2)
+        {
+            Assert.Equal(2, loaded["Y"].Min);
+            Assert.Equal(3, loaded["Y"].Max);
+        }
+    }
+
     [Fact]
     public void Utf8_bom_still_loads()
     {
