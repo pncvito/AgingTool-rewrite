@@ -2,9 +2,9 @@ using System.Windows.Controls;
 
 namespace AgingTool.App.Views;
 
-public partial class AuditView : UserControl
+public partial class OperationLogView : UserControl
 {
-    public AuditView()
+    public OperationLogView()
     {
         InitializeComponent();
     }

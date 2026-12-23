@@ -155,7 +155,8 @@ public class SingleInstanceAndShellRegistrationTests
         Assert.Equal("DebugView", ViewNames.Debug);
         Assert.Equal("RecipeView", ViewNames.Recipe);
         Assert.Equal("HistoryView", ViewNames.History);
-        Assert.Equal("AuditView", ViewNames.Audit);
+        Assert.Equal("OperationLogView", ViewNames.OperationLog);
+        Assert.Equal(ViewNames.OperationLog, ViewNames.Audit);
         Assert.Equal("AccountsView", ViewNames.Accounts);
         Assert.Equal("BoardPanelView", ViewNames.BoardPanel);
         Assert.Equal("AlarmPanelView", ViewNames.AlarmPanel);
@@ -164,6 +165,7 @@ public class SingleInstanceAndShellRegistrationTests
         var registration = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"))
             + File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppServiceRegistration.cs"));
         Assert.Contains("RegisterForNavigation<MonitorView, MonitorViewModel>", registration, StringComparison.Ordinal);
+        Assert.Contains("RegisterForNavigation<OperationLogView, OperationLogViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<BoardPanelView, BoardPanelViewModel>", registration, StringComparison.Ordinal);
         Assert.Contains("RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>", registration, StringComparison.Ordinal);
         Assert.DoesNotContain("IDialogService", registration, StringComparison.Ordinal);

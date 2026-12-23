@@ -17,7 +17,7 @@ public static class NavigationCatalog
         new("手动调试", ViewNames.Debug, Permission.ManualDebug, IsFooter: false),
         new("老化配置", ViewNames.Recipe, Permission.EditRecipe, IsFooter: false),
         new("历史记录", ViewNames.History, Permission.ViewStatus, IsFooter: false),
-        new("操作日志", ViewNames.Audit, Permission.ViewAuditLog, IsFooter: false),
+        new("操作日志", ViewNames.OperationLog, Permission.ViewAuditLog, IsFooter: false),
         new("账号管理", ViewNames.Accounts, Permission.ViewStatus, IsFooter: true),
     ];
 

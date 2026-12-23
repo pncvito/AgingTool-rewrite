@@ -32,14 +32,6 @@ public sealed class HistoryViewModel : PlaceholderPageViewModel
     }
 }
 
-public sealed class AuditViewModel : PlaceholderPageViewModel
-{
-    public AuditViewModel()
-        : base("操作日志", "操作日志页将在后续任务实现。")
-    {
-    }
-}
-
 public sealed class AccountsViewModel : PlaceholderPageViewModel
 {
     public AccountsViewModel()
