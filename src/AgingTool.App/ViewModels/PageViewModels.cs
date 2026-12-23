@@ -24,14 +24,6 @@ public sealed class RecipeViewModel : PlaceholderPageViewModel
     }
 }
 
-public sealed class HistoryViewModel : PlaceholderPageViewModel
-{
-    public HistoryViewModel()
-        : base("历史记录", "历史记录页将在后续任务实现。")
-    {
-    }
-}
-
 public sealed class AccountsViewModel : PlaceholderPageViewModel
 {
     public AccountsViewModel()
