@@ -32,6 +32,9 @@
 
   <ItemGroup>
     <Content Include="Assets\AppIcon.svg" />
+    <None Include="..\Modules\Report\Templates\BurnInReportTemplate.xlsx" Link="Burnin\Report\BurnInReportTemplate.xlsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
   <ItemGroup>

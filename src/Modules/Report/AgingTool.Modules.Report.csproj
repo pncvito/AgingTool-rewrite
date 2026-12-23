@@ -9,9 +9,23 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Shared\Contracts\AgingTool.Shared.Contracts.csproj" />
     <ProjectReference Include="..\..\Shared\Kernel\AgingTool.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\Shared\Infrastructure\AgingTool.Shared.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Prism.Core" />
+    <PackageReference Include="ClosedXML" />
+    <PackageReference Include="System.IO.Packaging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgingTool.Tests.Unit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Templates\BurnInReportTemplate.xlsx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>Burnin\Report\BurnInReportTemplate.xlsx</TargetPath>
+    </None>
   </ItemGroup>
 </Project>

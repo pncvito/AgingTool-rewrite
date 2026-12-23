@@ -33,6 +33,7 @@
 
   <ItemGroup>
     <PackageReference Include="Serilog" />
+    <PackageReference Include="ClosedXML" />
   </ItemGroup>
 
   <Import Project="..\TestPackages.props" />
