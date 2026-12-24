@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AgingTool.App\AgingTool.App.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Alarm\AgingTool.Modules.Alarm.csproj" />
   </ItemGroup>
 
   <ItemGroup>

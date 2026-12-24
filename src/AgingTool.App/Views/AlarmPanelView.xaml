@@ -3,21 +3,97 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:prism="http://prismlibrary.com/"
              prism:ViewModelLocator.AutoWireViewModel="True"
-             Background="{DynamicResource Brush.SidebarBackground}">
+             Background="{DynamicResource Brush.SidebarBackground}"
+             Loaded="OnLoaded"
+             Unloaded="OnUnloaded">
     <DockPanel Margin="12">
-        <TextBlock DockPanel.Dock="Top"
-                   Text="{Binding Title}"
-                   FontWeight="SemiBold"
-                   Foreground="{DynamicResource Brush.TextPrimary}" />
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <Border DockPanel.Dock="Right"
+                    MinWidth="22"
+                    Height="22"
+                    CornerRadius="11"
+                    Padding="6,0"
+                    Background="{DynamicResource Brush.Accent}"
+                    VerticalAlignment="Center">
+                <TextBlock Text="{Binding BadgeText}"
+                           Foreground="{DynamicResource Brush.TextOnAccent}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           FontWeight="SemiBold" />
+            </Border>
+            <TextBlock Text="{Binding Title}"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource Brush.TextPrimary}" />
+        </DockPanel>
+
         <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <TextBlock Text="{Binding MuteStatusText}"
+                       Margin="0,0,0,8"
+                       Foreground="{DynamicResource Brush.ToastWarning}" />
             <Button Content="消音"
-                    IsEnabled="False"
+                    Command="{Binding MuteCommand}"
                     Margin="0,0,0,8" />
             <Button Content="清除全部告警"
-                    IsEnabled="False" />
+                    Command="{Binding ClearAllCommand}" />
         </StackPanel>
-        <TextBlock Text="{Binding EmptyText}"
-                   Margin="0,12,0,0"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
+
+        <DockPanel>
+            <TextBlock DockPanel.Dock="Top"
+                       Text="{Binding StatusText}"
+                       Margin="0,0,0,8"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.TextSecondary}" />
+            <Grid>
+                <DataGrid ItemsSource="{Binding Alarms}"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="Horizontal"
+                          BorderBrush="{DynamicResource Brush.Border}"
+                          Background="{DynamicResource Brush.NavBackground}"
+                          RowBackground="{DynamicResource Brush.NavBackground}"
+                          AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
+                          Visibility="{Binding HasAlarms, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <DataGrid.RowStyle>
+                        <Style TargetType="DataGridRow"
+                               BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsSevere}" Value="True" />
+                                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}"
+                                                   Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.Failure}" />
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsWarning}" Value="True" />
+                                        <Condition Binding="{Binding RelativeSource={RelativeSource Self}, Path=IsSelected}"
+                                                   Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Foreground" Value="{DynamicResource Brush.ToastWarning}" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.RowStyle>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="级别" Binding="{Binding SeverityText}" Width="48" />
+                        <DataGridTextColumn Header="代码" Binding="{Binding CodeText}" Width="48" />
+                        <DataGridTextColumn Header="内容" Binding="{Binding Message}" Width="*" />
+                        <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="72" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock Text="{Binding EmptyText}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource Brush.TextSecondary}"
+                           Visibility="{Binding IsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}" />
+            </Grid>
+        </DockPanel>
     </DockPanel>
 </UserControl>
