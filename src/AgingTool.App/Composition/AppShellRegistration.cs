@@ -2,7 +2,9 @@ using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.App.ViewModels;
 using AgingTool.App.Views;
+using AgingTool.Shared.Contracts.Alarm;
 using AgingTool.Shared.Contracts.Auth;
+using Prism.Events;
 using Prism.Ioc;
 
 namespace AgingTool.App.Composition;
@@ -47,5 +49,11 @@ public static class AppShellRegistration
                 AccountManagementViewModel.DispatchToUi));
         containerRegistry.RegisterForNavigation<BoardPanelView, BoardPanelViewModel>(ViewNames.BoardPanel);
         containerRegistry.RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>(ViewNames.AlarmPanel);
+        containerRegistry.Register<AlarmPanelViewModel>(provider =>
+            new AlarmPanelViewModel(
+                provider.Resolve<IAlarmService>(),
+                provider.Resolve<IToastService>(),
+                provider.Resolve<IEventAggregator>(),
+                AlarmPanelViewModel.DispatchToUi));
     }
 }

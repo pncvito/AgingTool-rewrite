@@ -28,7 +28,6 @@ public static class AppServiceRegistration
         containerRegistry.RegisterSingleton<IContentNavigator, ContentNavigator>();
         containerRegistry.RegisterSingleton<ToastHostViewModel>();
         containerRegistry.RegisterSingleton<BoardPanelViewModel>();
-        containerRegistry.RegisterSingleton<AlarmPanelViewModel>();
         containerRegistry.RegisterSingleton<IIdleTimeSource, Win32IdleTimeSource>();
         containerRegistry.RegisterSingleton<IVisibleDialogProbe, WpfVisibleDialogProbe>();
         containerRegistry.RegisterSingleton<IShellWindows, WpfShellWindows>();
