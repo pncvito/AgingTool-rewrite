@@ -1,15 +1,467 @@
 <UserControl x:Class="AgingTool.App.Views.RecipeView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mah="clr-namespace:MahApps.Metro.Controls;assembly=MahApps.Metro"
              xmlns:prism="http://prismlibrary.com/"
              prism:ViewModelLocator.AutoWireViewModel="True"
              Background="{DynamicResource Brush.ContentBackground}">
-    <StackPanel Margin="24">
-        <TextBlock Text="{Binding Title}"
-                   FontSize="22"
-                   Foreground="{DynamicResource Brush.TextPrimary}" />
-        <TextBlock Text="{Binding Detail}"
-                   Margin="0,8,0,0"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-    </StackPanel>
+    <UserControl.Resources>
+        <Style x:Key="RecipeCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Brush.NavBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Margin" Value="0,0,0,12" />
+        </Style>
+        <Style x:Key="RecipeLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+        </Style>
+    </UserControl.Resources>
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="{Binding Title}"
+                       FontSize="22"
+                       Foreground="{DynamicResource Brush.TextPrimary}" />
+            <TextBlock Text="编辑 BurnIn.json 的运行设置和步骤。保存前会校验；老化进行中整页只读。"
+                       Margin="0,8,0,12"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.TextSecondary}" />
+
+            <Border Padding="10,6"
+                    Margin="0,0,0,8"
+                    Background="{DynamicResource Brush.IntegrityBannerBackground}"
+                    BorderBrush="{DynamicResource Brush.Failure}"
+                    BorderThickness="1"
+                    Visibility="{Binding ShowReadOnlyBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="老化进行中，配置页只读。"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource Brush.Failure}" />
+            </Border>
+
+            <Border Padding="10,6"
+                    Margin="0,0,0,8"
+                    Background="{DynamicResource Brush.NavItemSelected}"
+                    BorderBrush="{DynamicResource Brush.Accent}"
+                    BorderThickness="1"
+                    Visibility="{Binding HasUnsavedHint, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="有未保存的修改。"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource Brush.Accent}" />
+            </Border>
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <Button Content="保存"
+                        Command="{Binding SaveCommand}"
+                        MinWidth="72"
+                        Margin="0,0,8,0" />
+                <Button Content="加载"
+                        Command="{Binding LoadCommand}"
+                        MinWidth="72"
+                        Margin="0,0,8,0" />
+                <Button Content="添加步骤"
+                        Command="{Binding AddStepCommand}"
+                        MinWidth="88"
+                        Margin="0,0,8,0" />
+                <Button Content="全部轴寻限位"
+                        Command="{Binding FindAllTravelCommand}"
+                        MinWidth="120"
+                        Margin="0,0,8,0" />
+                <Button Content="停止寻限位"
+                        Command="{Binding StopFindTravelCommand}"
+                        MinWidth="108" />
+            </StackPanel>
+        </StackPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border Style="{StaticResource RecipeCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="运行设置"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,8" />
+                        <WrapPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="模式" Style="{StaticResource RecipeLabelStyle}" />
+                                <ComboBox Width="120"
+                                          ItemsSource="{Binding RunModeOptions}"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectedValuePath="Mode"
+                                          SelectedValue="{Binding RunMode, Mode=TwoWay}"
+                                          IsEnabled="{Binding CanEditControls}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="循环次数" Style="{StaticResource RecipeLabelStyle}" />
+                                <TextBox Width="80"
+                                         Text="{Binding RepeatTimes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="{Binding IsReadOnly}"
+                                         mah:TextBoxHelper.Watermark="循环次数" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="时长(小时)" Style="{StaticResource RecipeLabelStyle}" />
+                                <TextBox Width="80"
+                                         Text="{Binding DurationHours, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="{Binding IsReadOnly}"
+                                         mah:TextBoxHelper.Watermark="时长" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="定位容差" Style="{StaticResource RecipeLabelStyle}" />
+                                <TextBox Width="80"
+                                         Text="{Binding AccuracyTolerance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="{Binding IsReadOnly}"
+                                         mah:TextBoxHelper.Watermark="定位容差" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="抽检间隔" Style="{StaticResource RecipeLabelStyle}" />
+                                <TextBox Width="80"
+                                         Text="{Binding AccuracySampleInterval, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="{Binding IsReadOnly}"
+                                         mah:TextBoxHelper.Watermark="抽检间隔" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="寻限位安全距离" Style="{StaticResource RecipeLabelStyle}" />
+                                <TextBox Width="80"
+                                         Text="{Binding FindTravelSafetyDistance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="{Binding IsReadOnly}"
+                                         mah:TextBoxHelper.Watermark="2" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
+                                <TextBlock Text="最大寻找行程" Style="{StaticResource RecipeLabelStyle}" />
+                                <TextBox Width="80"
+                                         Text="{Binding FindTravelMaxDistance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         IsReadOnly="{Binding IsReadOnly}"
+                                         mah:TextBoxHelper.Watermark="1000" />
+                            </StackPanel>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <ItemsControl ItemsSource="{Binding DocumentErrors}"
+                              Visibility="{Binding HasDocumentErrors, Converter={StaticResource BooleanToVisibilityConverter}}"
+                              Margin="0,0,0,8">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}"
+                                       Foreground="{DynamicResource Brush.Failure}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,0,4" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="{Binding ValidationSummary}"
+                           Foreground="{DynamicResource Brush.Failure}"
+                           Margin="0,0,0,8"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="{Binding StatusText}"
+                           Foreground="{DynamicResource Brush.TextSecondary}"
+                           Margin="0,0,0,8"
+                           TextWrapping="Wrap" />
+                <TextBlock Text="暂无步骤。请添加步骤。"
+                           Foreground="{DynamicResource Brush.TextSecondary}"
+                           Margin="0,0,0,8"
+                           Visibility="{Binding HasSteps, Converter={StaticResource InverseBooleanToVisibilityConverter}}" />
+
+                <ItemsControl ItemsSource="{Binding Steps}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource RecipeCardStyle}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button Content="{Binding ExpandButtonText}"
+                                                    Command="{Binding ToggleExpandCommand}"
+                                                    MinWidth="64"
+                                                    Margin="0,0,8,0" />
+                                            <Button Content="上移"
+                                                    Command="{Binding DataContext.MoveStepUpCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    MinWidth="56"
+                                                    Margin="0,0,8,0" />
+                                            <Button Content="下移"
+                                                    Command="{Binding DataContext.MoveStepDownCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    MinWidth="56"
+                                                    Margin="0,0,8,0" />
+                                            <Button Content="删除步骤"
+                                                    Command="{Binding DataContext.DeleteStepCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    MinWidth="80" />
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBox Width="180"
+                                                     Text="{Binding TaskName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                     IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                     mah:TextBoxHelper.Watermark="步骤名称"
+                                                     Margin="0,0,12,0" />
+                                            <CheckBox Content="启用"
+                                                      IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                      IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <TextBlock Text="{Binding ErrorText}"
+                                               Foreground="{DynamicResource Brush.Failure}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,8"
+                                               Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}" />
+
+                                    <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="添加轴"
+                                                    Command="{Binding AddAxisCommand}"
+                                                    MinWidth="72" />
+                                            <TextBlock Text="往复轴"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <DataGrid ItemsSource="{Binding Axes}"
+                                                  AutoGenerateColumns="False"
+                                                  CanUserAddRows="False"
+                                                  HeadersVisibility="Column"
+                                                  GridLinesVisibility="Horizontal"
+                                                  BorderBrush="{DynamicResource Brush.Border}"
+                                                  Background="{DynamicResource Brush.NavBackground}"
+                                                  RowBackground="{DynamicResource Brush.NavBackground}"
+                                                  AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
+                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  Margin="0,0,0,8"
+                                                  MaxHeight="220">
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow"
+                                                       BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="轴组" Binding="{Binding AxisGroup, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTextColumn Header="索引" Binding="{Binding AxisIndex, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="轴名" Binding="{Binding AxisName, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTextColumn Header="起点" Binding="{Binding StartPos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                                <DataGridTextColumn Header="终点" Binding="{Binding EndPos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                                <DataGridTextColumn Header="安全位" Binding="{Binding SafePos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                                <DataGridTextColumn Header="速度档" Binding="{Binding SpeedName, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                                <DataGridTemplateColumn Header="寻限位" Width="80">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="寻限位"
+                                                                    Command="{Binding DataContext.FindTravelCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                                <DataGridTemplateColumn Header="" Width="56">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="删除"
+                                                                    Command="{Binding DataContext.DeleteAxisCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="添加安全轴"
+                                                    Command="{Binding AddSafeAxisCommand}"
+                                                    MinWidth="88" />
+                                            <TextBlock Text="安全轴"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <DataGrid ItemsSource="{Binding SafeAxes}"
+                                                  AutoGenerateColumns="False"
+                                                  CanUserAddRows="False"
+                                                  HeadersVisibility="Column"
+                                                  GridLinesVisibility="Horizontal"
+                                                  BorderBrush="{DynamicResource Brush.Border}"
+                                                  Background="{DynamicResource Brush.NavBackground}"
+                                                  RowBackground="{DynamicResource Brush.NavBackground}"
+                                                  AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
+                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  Margin="0,0,0,8"
+                                                  MaxHeight="180">
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow"
+                                                       BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="轴组" Binding="{Binding AxisGroup, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTextColumn Header="索引" Binding="{Binding AxisIndex, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="轴名" Binding="{Binding AxisName, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTextColumn Header="起点" Binding="{Binding StartPos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                                <DataGridTextColumn Header="终点" Binding="{Binding EndPos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                                <DataGridTextColumn Header="安全位" Binding="{Binding SafePos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                                                <DataGridTextColumn Header="速度档" Binding="{Binding SpeedName, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                                <DataGridTemplateColumn Header="" Width="56">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="删除"
+                                                                    Command="{Binding DataContext.DeleteSafeAxisCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="添加气缸"
+                                                    Command="{Binding AddCylinderCommand}"
+                                                    MinWidth="80" />
+                                            <TextBlock Text="气缸"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <DataGrid ItemsSource="{Binding Cylinders}"
+                                                  AutoGenerateColumns="False"
+                                                  CanUserAddRows="False"
+                                                  HeadersVisibility="Column"
+                                                  GridLinesVisibility="Horizontal"
+                                                  BorderBrush="{DynamicResource Brush.Border}"
+                                                  Background="{DynamicResource Brush.NavBackground}"
+                                                  RowBackground="{DynamicResource Brush.NavBackground}"
+                                                  AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
+                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  Margin="0,0,0,8"
+                                                  MaxHeight="160">
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow"
+                                                       BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="气缸" Binding="{Binding CylinderName, UpdateSourceTrigger=PropertyChanged}" Width="140" />
+                                                <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="延时(ms)" Binding="{Binding DelayMs, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                                <DataGridTemplateColumn Header="" Width="56">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="删除"
+                                                                    Command="{Binding DataContext.DeleteCylinderCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="添加 DO"
+                                                    Command="{Binding AddDoCommand}"
+                                                    MinWidth="80" />
+                                            <TextBlock Text="DO"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <DataGrid ItemsSource="{Binding DoSignals}"
+                                                  AutoGenerateColumns="False"
+                                                  CanUserAddRows="False"
+                                                  HeadersVisibility="Column"
+                                                  GridLinesVisibility="Horizontal"
+                                                  BorderBrush="{DynamicResource Brush.Border}"
+                                                  Background="{DynamicResource Brush.NavBackground}"
+                                                  RowBackground="{DynamicResource Brush.NavBackground}"
+                                                  AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
+                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  Margin="0,0,0,8"
+                                                  MaxHeight="160">
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow"
+                                                       BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="DO" Binding="{Binding DoName, UpdateSourceTrigger=PropertyChanged}" Width="140" />
+                                                <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="延时(ms)" Binding="{Binding DelayMs, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                                <DataGridTemplateColumn Header="" Width="56">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="删除"
+                                                                    Command="{Binding DataContext.DeleteDoCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button DockPanel.Dock="Right"
+                                                    Content="添加 DI"
+                                                    Command="{Binding AddDiCommand}"
+                                                    MinWidth="80" />
+                                            <TextBlock Text="DI"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                                       VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <DataGrid ItemsSource="{Binding DiSignals}"
+                                                  AutoGenerateColumns="False"
+                                                  CanUserAddRows="False"
+                                                  HeadersVisibility="Column"
+                                                  GridLinesVisibility="Horizontal"
+                                                  BorderBrush="{DynamicResource Brush.Border}"
+                                                  Background="{DynamicResource Brush.NavBackground}"
+                                                  RowBackground="{DynamicResource Brush.NavBackground}"
+                                                  AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
+                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  MaxHeight="160">
+                                            <DataGrid.RowStyle>
+                                                <Style TargetType="DataGridRow"
+                                                       BasedOn="{StaticResource MahApps.Styles.DataGridRow}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                                                </Style>
+                                            </DataGrid.RowStyle>
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="DI" Binding="{Binding DiName, UpdateSourceTrigger=PropertyChanged}" Width="140" />
+                                                <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
+                                                <DataGridTextColumn Header="采样(秒)" Binding="{Binding SampleSeconds, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                                                <DataGridTextColumn Header="最少翻转" Binding="{Binding MinToggleCount, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                                                <DataGridTextColumn Header="期望电平" Binding="{Binding ExpectedLevel, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                                                <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
+                                                <DataGridTemplateColumn Header="" Width="56">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <Button Content="删除"
+                                                                    Command="{Binding DataContext.DeleteDiCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                    CommandParameter="{Binding}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 </UserControl>
