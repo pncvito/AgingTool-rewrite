@@ -1,7 +1,11 @@
 using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.App.ViewModels;
+using AgingTool.Shared.Contracts.Aging;
+using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Contracts.Auth;
+using AgingTool.Shared.Contracts.Debug;
+using AgingTool.Shared.Contracts.Motion;
 using Prism.Ioc;
 
 namespace AgingTool.App.Composition;
@@ -32,6 +36,18 @@ public static class AppServiceRegistration
         containerRegistry.RegisterSingleton<IIdleTimeSource, Win32IdleTimeSource>();
         containerRegistry.RegisterSingleton<IVisibleDialogProbe, WpfVisibleDialogProbe>();
         containerRegistry.RegisterSingleton<IShellWindows, WpfShellWindows>();
+        containerRegistry.RegisterSingleton<IMachineBusyProbe>(provider =>
+            new MachineBusyProbe(
+                provider.Resolve<IAgingEngine>(),
+                provider.Resolve<IMotionAdapter>(),
+                provider.Resolve<IDebugService>()));
+        containerRegistry.RegisterSingleton<IExitProtection>(provider =>
+            new ExitProtection(
+                provider.Resolve<IAgingEngine>(),
+                provider.Resolve<IMachineBusyProbe>(),
+                provider.Resolve<IDialogs>(),
+                provider.Resolve<IOperationLog>(),
+                provider.Resolve<IAuthService>()));
         containerRegistry.RegisterSingleton<ISessionCoordinator>(provider =>
             CreateSessionCoordinator(provider, dispatch));
         containerRegistry.Register<LoginWindowViewModel>(provider =>
@@ -51,6 +67,7 @@ public static class AppServiceRegistration
             provider.Resolve<IShellWindows>(),
             provider.Resolve<IIdleTimeSource>(),
             provider.Resolve<IVisibleDialogProbe>(),
+            provider.Resolve<IExitProtection>(),
             dispatch: dispatch);
     }
 

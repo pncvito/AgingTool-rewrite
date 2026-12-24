@@ -16,6 +16,7 @@ public sealed class WpfShellWindows : IShellWindows
     private bool _hidingMain;
     private bool _mainCloseHooked;
     private bool _loginClosed;
+    private bool _exitCloseInProgress;
 
     public WpfShellWindows(IContainerProvider container)
     {
@@ -62,6 +63,7 @@ public sealed class WpfShellWindows : IShellWindows
         _login = null;
         _loginViewModel = null;
         _loginClosed = true;
+        login.Closing -= OnLoginClosing;
         login.Closed -= OnLoginClosed;
         login.Close();
     }
@@ -78,6 +80,18 @@ public sealed class WpfShellWindows : IShellWindows
         {
             Application.Current.MainWindow = main;
         }
+    }
+
+    public void CloseMain()
+    {
+        var main = Main;
+        if (main is null)
+        {
+            return;
+        }
+
+        HookMainClosed(main);
+        main.Close();
     }
 
     public void HideMain()
@@ -121,6 +135,7 @@ public sealed class WpfShellWindows : IShellWindows
         viewModel.LoginSucceeded += result => _ = OnLoginSucceededAsync(result);
         var login = new LoginWindow();
         login.AttachViewModel(viewModel);
+        login.Closing += OnLoginClosing;
         login.Closed += OnLoginClosed;
         _loginViewModel = viewModel;
         _login = login;
@@ -172,8 +187,70 @@ public sealed class WpfShellWindows : IShellWindows
             return;
         }
 
+        main.Closing += OnMainClosing;
         main.Closed += OnMainClosed;
         _mainCloseHooked = true;
+    }
+
+    private void OnMainClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_hidingMain || _exitCloseInProgress)
+        {
+            return;
+        }
+
+        var session = _container.Resolve<ISessionCoordinator>();
+        if (session.CanCloseImmediately())
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        _ = ConfirmThenCloseAsync(session);
+    }
+
+    private void OnLoginClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_loginAccepted || _exitCloseInProgress)
+        {
+            return;
+        }
+
+        ISessionCoordinator session;
+        try
+        {
+            session = _container.Resolve<ISessionCoordinator>();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        if (session.CanCloseImmediately())
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        _ = ConfirmThenCloseAsync(session);
+    }
+
+    private async Task ConfirmThenCloseAsync(ISessionCoordinator session)
+    {
+        if (_exitCloseInProgress)
+        {
+            return;
+        }
+
+        _exitCloseInProgress = true;
+        try
+        {
+            await session.RequestExitAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _exitCloseInProgress = false;
+        }
     }
 
     private void OnMainClosed(object? sender, EventArgs e)

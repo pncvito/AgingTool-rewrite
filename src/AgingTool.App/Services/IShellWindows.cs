@@ -18,6 +18,8 @@ public interface IShellWindows
 
     void HideMain();
 
+    void CloseMain();
+
     void CloseLogin();
 
     void Shutdown();

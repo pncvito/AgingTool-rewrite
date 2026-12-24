@@ -11,6 +11,9 @@ public interface IAgingEngine
 {
     AgingEngineState State { get; }
 
+    /// <summary>老化轴回零进行中。关机拦截需要查询该状态（SPEC FR-14）。</summary>
+    bool IsHoming { get; }
+
     string? ActiveRunId { get; }
 
     AgingRunData Current { get; }

@@ -38,6 +38,7 @@ public sealed class AgingEngine : IAgingEngine
     private CancellationTokenSource? _runCts;
     private CancellationTokenSource? _finishCts;
     private CancellationTokenSource? _homeCts;
+    private int _homing;
     private Task? _loop;
     private TaskCompletionSource? _sessionDone;
     private bool _stopRequested;
@@ -90,6 +91,8 @@ public sealed class AgingEngine : IAgingEngine
             }
         }
     }
+
+    public bool IsHoming => Volatile.Read(ref _homing) != 0;
 
     public string? ActiveRunId
     {
@@ -319,70 +322,78 @@ public sealed class AgingEngine : IAgingEngine
             return OperationResult.Fail("老化进行中，不能回零。");
         }
 
-        if (!_motion.IsConnected)
-        {
-            var connected = await _motion.ConnectAsync(cancellationToken).ConfigureAwait(false);
-            if (!connected.Success || !_motion.IsConnected)
-            {
-                return OperationResult.Fail(string.IsNullOrWhiteSpace(connected.Message)
-                    ? "板卡未连接，不能回零。"
-                    : connected.Message);
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(_motion.SafetyConfigWarning))
-        {
-            return OperationResult.Fail(_motion.SafetyConfigWarning);
-        }
-
-        var sample = _motion.ReadSafetySample();
-        if (sample.ReadFailed)
-        {
-            return OperationResult.Fail("安全信号读取失败。");
-        }
-
-        if (!string.IsNullOrWhiteSpace(sample.BlockingReason))
-        {
-            return OperationResult.Fail(sample.BlockingReason);
-        }
-
-        _homeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var token = _homeCts.Token;
+        Volatile.Write(ref _homing, 1);
         try
         {
-            var batches = _motion.Config.Axes
-                .Where(axis => axis.HomeOrder is >= 1 and <= 4)
-                .GroupBy(axis => axis.HomeOrder)
-                .OrderBy(group => group.Key);
-            foreach (var batch in batches)
+            if (!_motion.IsConnected)
             {
-                token.ThrowIfCancellationRequested();
-                var blocked = HomeBlocked();
-                if (blocked is not null)
+                var connected = await _motion.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                if (!connected.Success || !_motion.IsConnected)
                 {
-                    return OperationResult.Fail(blocked);
-                }
-
-                var names = batch.Select(axis => axis.Name).ToArray();
-                var homes = names.Select(name => HomeOneAsync(name, token)).ToArray();
-                var results = await Task.WhenAll(homes).ConfigureAwait(false);
-                var failed = results.FirstOrDefault(result => !result.Success);
-                if (failed is not null)
-                {
-                    return failed;
+                    return OperationResult.Fail(string.IsNullOrWhiteSpace(connected.Message)
+                        ? "板卡未连接，不能回零。"
+                        : connected.Message);
                 }
             }
 
-            return OperationResult.Ok();
-        }
-        catch (OperationCanceledException)
-        {
-            return OperationResult.Fail("回零已停止。");
+            if (!string.IsNullOrWhiteSpace(_motion.SafetyConfigWarning))
+            {
+                return OperationResult.Fail(_motion.SafetyConfigWarning);
+            }
+
+            var sample = _motion.ReadSafetySample();
+            if (sample.ReadFailed)
+            {
+                return OperationResult.Fail("安全信号读取失败。");
+            }
+
+            if (!string.IsNullOrWhiteSpace(sample.BlockingReason))
+            {
+                return OperationResult.Fail(sample.BlockingReason);
+            }
+
+            _homeCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var token = _homeCts.Token;
+            try
+            {
+                var batches = _motion.Config.Axes
+                    .Where(axis => axis.HomeOrder is >= 1 and <= 4)
+                    .GroupBy(axis => axis.HomeOrder)
+                    .OrderBy(group => group.Key);
+                foreach (var batch in batches)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var blocked = HomeBlocked();
+                    if (blocked is not null)
+                    {
+                        return OperationResult.Fail(blocked);
+                    }
+
+                    var names = batch.Select(axis => axis.Name).ToArray();
+                    var homes = names.Select(name => HomeOneAsync(name, token)).ToArray();
+                    var results = await Task.WhenAll(homes).ConfigureAwait(false);
+                    var failed = results.FirstOrDefault(result => !result.Success);
+                    if (failed is not null)
+                    {
+                        return failed;
+                    }
+                }
+
+                return OperationResult.Ok();
+            }
+            catch (OperationCanceledException)
+            {
+                return OperationResult.Fail("回零已停止。");
+            }
+            finally
+            {
+                _homeCts.Dispose();
+                _homeCts = null;
+            }
         }
         finally
         {
-            _homeCts.Dispose();
-            _homeCts = null;
+            Volatile.Write(ref _homing, 0);
         }
     }
 

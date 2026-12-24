@@ -535,6 +535,8 @@ public class LoginAndIdleLockTests
             var probe = new FakeVisibleDialogProbe();
             var clock = new ManualTimeProvider();
             var engine = new FakeAgingEngine();
+            var busy = new FakeMachineBusyProbe(engine);
+            var protection = new ExitProtection(engine, busy, dialogs, auth: auth);
             var session = new SessionCoordinator(
                 auth,
                 navigator,
@@ -543,6 +545,7 @@ public class LoginAndIdleLockTests
                 windows,
                 idle,
                 probe,
+                protection,
                 clock);
             return new SessionWorld(auth, regions, navigator, dialogs, windows, idle, probe, clock, engine, session);
         }

@@ -64,6 +64,28 @@ public sealed class DebugService : IDebugService
         _log = logger ?? Log.Logger;
     }
 
+    public bool IsHoming
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _exclusive == ExclusiveKind.Homing;
+            }
+        }
+    }
+
+    public bool IsFindingTravel
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _exclusive == ExclusiveKind.FindingTravel;
+            }
+        }
+    }
+
     public DebugGate GetGate()
     {
         var snapshot = ReadGate();
