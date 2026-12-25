@@ -59,6 +59,8 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
     private bool _busy;
     private bool _issuingMove;
     private string? _joggingAxis;
+    private int _jogToken;
+    private bool _jogStarting;
     private string _selectedGroupName = "";
     private string _selectedSpeedName = "";
     private string _speedValueText = "10";
@@ -411,9 +413,15 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
         try
         {
+            // Cancel an in-flight jog before the stop returns, so a start that finishes later still sends its stop.
+            if (_joggingAxis is not null || _jogStarting)
+            {
+                _joggingAxis = null;
+                _jogToken++;
+                RaisePropertyChanged(nameof(JoggingAxis));
+            }
+
             var stopped = await _debug.StopAllMotorsAsync().ConfigureAwait(true);
-            _joggingAxis = null;
-            RaisePropertyChanged(nameof(JoggingAxis));
             ReportResult(stopped, "已停止所有电机。", "停止所有电机失败。");
             RefreshAfterAction();
         }
@@ -604,24 +612,53 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         }
 
         SelectAxisByName(button.AxisName);
+
+        // Record the jog before the start command returns, so a release, unload, or stop during the await can cancel it.
+        var axisName = button.AxisName;
+        _joggingAxis = axisName;
+        var token = ++_jogToken;
+        _jogStarting = true;
+        RaisePropertyChanged(nameof(JoggingAxis));
+        var started = false;
         try
         {
-            var started = await _debug.JogStartAsync(button.AxisName, button.Direction, speed).ConfigureAwait(true);
-            if (!started.Success)
+            var result = await _debug.JogStartAsync(axisName, button.Direction, speed).ConfigureAwait(true);
+            started = result.Success;
+            if (!started)
             {
-                _dialogs.Inform(string.IsNullOrWhiteSpace(started.Message) ? "点动失败。" : started.Message);
-                StatusText = started.Message;
+                _dialogs.Inform(string.IsNullOrWhiteSpace(result.Message) ? "点动失败。" : result.Message);
+                StatusText = result.Message;
                 RefreshGate();
-                return;
             }
-
-            _joggingAxis = button.AxisName;
-            RaisePropertyChanged(nameof(JoggingAxis));
-            StatusText = "点动 " + button.Label;
+            else if (string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) && _jogToken == token)
+            {
+                StatusText = "点动 " + button.Label;
+            }
         }
         catch (Exception ex)
         {
             _dialogs.Inform("点动失败：" + ex.Message);
+        }
+        finally
+        {
+            _jogStarting = false;
+        }
+
+        if (!started)
+        {
+            if (_jogToken == token)
+            {
+                _joggingAxis = null;
+                RaisePropertyChanged(nameof(JoggingAxis));
+            }
+
+            return;
+        }
+
+        if (!string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) || _jogToken != token)
+        {
+            // Released or stopped while the start command was still in flight. Stop now, after the start has reached the board.
+            await StopAxisJogAsync(axisName).ConfigureAwait(true);
         }
     }
 
@@ -908,7 +945,19 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         }
 
         _joggingAxis = null;
+        _jogToken++;
         RaisePropertyChanged(nameof(JoggingAxis));
+        if (_jogStarting)
+        {
+            // Start is still in flight. JogPressAsync sends the stop after the start returns.
+            return;
+        }
+
+        await StopAxisJogAsync(axisName).ConfigureAwait(true);
+    }
+
+    private async Task StopAxisJogAsync(string axisName)
+    {
         try
         {
             var stopped = await _debug.JogStopAsync(axisName).ConfigureAwait(true);

@@ -385,6 +385,51 @@ public class DebugViewModelTests
     }
 
     [Fact]
+    public async Task Release_while_jog_start_is_in_flight_stops_after_start_returns()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.ConnectBoard();
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.Debug.JogStartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handle = harness.ViewModel.HandleButtons.First(button => button.IsPositive);
+        var press = harness.ViewModel.JogPressAsync(handle);
+        await WaitUntilAsync(() => harness.Debug.JogStartCalls.Count == 1);
+
+        await harness.ViewModel.JogReleaseAsync(handle);
+        Assert.Empty(harness.Debug.JogStopCalls);
+
+        harness.Debug.JogStartGate.SetResult();
+        await press;
+
+        Assert.Equal(["AbsAxis"], harness.Debug.JogStopCalls);
+        Assert.Null(harness.ViewModel.JoggingAxis);
+    }
+
+    [Fact]
+    public async Task Leaving_the_page_while_jog_start_is_in_flight_stops_after_start_returns()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.ConnectBoard();
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.Debug.JogStartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var handle = harness.ViewModel.HandleButtons.First(button => button.IsPositive);
+        var press = harness.ViewModel.JogPressAsync(handle);
+        await WaitUntilAsync(() => harness.Debug.JogStartCalls.Count == 1);
+
+        harness.ViewModel.OnNavigatedFrom(null!);
+        Assert.Empty(harness.Debug.JogStopCalls);
+
+        harness.Debug.JogStartGate.SetResult();
+        await press;
+        await harness.ViewModel.StopActiveJogAsync();
+
+        Assert.Equal(["AbsAxis"], harness.Debug.JogStopCalls);
+        Assert.Null(harness.ViewModel.JoggingAxis);
+    }
+
+    [Fact]
     public async Task Repeated_direction_press_is_ignored_while_a_move_is_issued()
     {
         using var harness = Harness.Create(UserRole.Engineer);

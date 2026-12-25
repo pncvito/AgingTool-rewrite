@@ -105,14 +105,21 @@ internal sealed class FakeDebugService : IDebugService
         return Task.FromResult(NextResult);
     }
 
-    public Task<OperationResult> JogStartAsync(
+    public TaskCompletionSource? JogStartGate { get; set; }
+
+    public async Task<OperationResult> JogStartAsync(
         string axisName,
         JogDirection direction,
         double velocity,
         CancellationToken cancellationToken = default)
     {
         JogStartCalls.Add((axisName, direction, velocity));
-        return Task.FromResult(NextResult);
+        if (JogStartGate is not null)
+        {
+            await JogStartGate.Task.ConfigureAwait(true);
+        }
+
+        return NextResult;
     }
 
     public Task<OperationResult> JogStopAsync(string axisName, CancellationToken cancellationToken = default)
