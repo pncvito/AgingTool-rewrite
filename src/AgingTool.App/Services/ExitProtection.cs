@@ -65,8 +65,17 @@ public sealed class ExitProtection : IExitProtection
             Success = false,
             UserName = _auth?.Current?.UserName,
         });
-        _dialogs.Inform(reason);
         return true;
+    }
+
+    public void ShowSessionEndNotice()
+    {
+        if (string.IsNullOrWhiteSpace(LastSessionEndReason))
+        {
+            return;
+        }
+
+        _dialogs.Inform(LastSessionEndReason);
     }
 
     internal bool TryGetSessionEndBlockReason(out string reason)

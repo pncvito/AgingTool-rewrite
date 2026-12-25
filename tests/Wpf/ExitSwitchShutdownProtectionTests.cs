@@ -148,6 +148,8 @@ public class ExitSwitchShutdownProtectionTests
 
         Assert.True(cancelled);
         Assert.Equal(ExitProtectionCopy.AgingBlocksSessionEnd, world.Protection.LastSessionEndReason);
+        Assert.Empty(world.Dialogs.Informs);
+        world.Protection.ShowSessionEndNotice();
         Assert.Contains(ExitProtectionCopy.AgingBlocksSessionEnd, world.Dialogs.Informs);
         Assert.Contains("仍要关机", world.Protection.LastSessionEndReason, StringComparison.Ordinal);
         Assert.Contains("拦截", world.Protection.LastSessionEndReason, StringComparison.Ordinal);
@@ -289,6 +291,10 @@ public class ExitSwitchShutdownProtectionTests
         Assert.Contains("e.Cancel = true", app, StringComparison.Ordinal);
         Assert.Contains("TryCancelSessionEnding", app, StringComparison.Ordinal);
         Assert.Contains("ShutdownBlockReasonCreate", app, StringComparison.Ordinal);
+        Assert.Contains("ShutdownBlockReasonDestroy", app, StringComparison.Ordinal);
+        Assert.Contains("ReleaseShutdownBlockReason", app, StringComparison.Ordinal);
+        Assert.Contains("BeginInvoke", app, StringComparison.Ordinal);
+        Assert.Contains("ShowSessionEndNotice", app, StringComparison.Ordinal);
         Assert.DoesNotContain("AsyncDelegateCommand", app, StringComparison.Ordinal);
         Assert.DoesNotContain("IDialogService", app, StringComparison.Ordinal);
 

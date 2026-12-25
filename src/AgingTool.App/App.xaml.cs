@@ -97,6 +97,12 @@ public partial class App : PrismApplication
                 {
                     e.Cancel = true;
                     TrySetShutdownBlockReason(protection.LastSessionEndReason);
+                    QueueSessionEndPrompt(protection);
+                }
+                else
+                {
+                    // A leftover reason makes later idle shutdowns wait on this app.
+                    ReleaseShutdownBlockReason();
                 }
             }
         }
@@ -134,7 +140,31 @@ public partial class App : PrismApplication
         Task.Run(() => call(orchestrator)).GetAwaiter().GetResult();
     }
 
-    private static void TrySetShutdownBlockReason(string? reason)
+    private IntPtr _shutdownBlockHwnd;
+    private bool _sessionEndPromptPending;
+
+    private void QueueSessionEndPrompt(IExitProtection protection)
+    {
+        if (_sessionEndPromptPending)
+        {
+            return;
+        }
+
+        _sessionEndPromptPending = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                protection.ShowSessionEndNotice();
+            }
+            finally
+            {
+                _sessionEndPromptPending = false;
+            }
+        });
+    }
+
+    private void TrySetShutdownBlockReason(string? reason)
     {
         if (string.IsNullOrWhiteSpace(reason) || Current is null)
         {
@@ -149,14 +179,39 @@ public partial class App : PrismApplication
             }
 
             var handle = new WindowInteropHelper(window).Handle;
-            if (handle != IntPtr.Zero)
+            if (handle == IntPtr.Zero)
             {
-                _ = ShutdownBlockReasonCreate(handle, reason);
-                return;
+                continue;
             }
+
+            if (_shutdownBlockHwnd != IntPtr.Zero && _shutdownBlockHwnd != handle)
+            {
+                ReleaseShutdownBlockReason();
+            }
+
+            if (ShutdownBlockReasonCreate(handle, reason))
+            {
+                _shutdownBlockHwnd = handle;
+            }
+
+            return;
         }
+    }
+
+    private void ReleaseShutdownBlockReason()
+    {
+        if (_shutdownBlockHwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _ = ShutdownBlockReasonDestroy(_shutdownBlockHwnd);
+        _shutdownBlockHwnd = IntPtr.Zero;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool ShutdownBlockReasonCreate(IntPtr hWnd, string reason);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ShutdownBlockReasonDestroy(IntPtr hWnd);
 }

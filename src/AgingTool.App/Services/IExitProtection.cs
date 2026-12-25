@@ -26,7 +26,13 @@ public interface IExitProtection
 
     /// <summary>
     /// Intercepts Windows shutdown or logoff while aging, board reset, homing, or travel search
-    /// is in progress. Shows the Chinese reason and records the audit entry.
+    /// is in progress. Records the audit entry and stores the Chinese reason.
+    /// Does not show a modal dialog: the system shutdown flow is waiting for this reply.
     /// </summary>
     bool TryCancelSessionEnding();
+
+    /// <summary>
+    /// Shows the last session-end reason. Call after SessionEnding returns, not while it is handling the system message.
+    /// </summary>
+    void ShowSessionEndNotice();
 }
