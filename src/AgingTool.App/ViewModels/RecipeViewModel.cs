@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
+using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Contracts.Auth;
 using AgingTool.Shared.Contracts.Debug;
@@ -56,6 +57,8 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
     private bool _disposed;
     private bool _busy;
     private bool _findingTravel;
+    private bool _findTravelStopRequested;
+    private CancellationTokenSource? _findTravelCts;
     private bool _isDirty;
     private bool _isReadOnly;
     private RunMode _runMode = RunMode.Cycle;
@@ -220,6 +223,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             if (SetProperty(ref _isReadOnly, value))
             {
                 RaisePropertyChanged(nameof(CanEditControls));
+                RaisePropertyChanged(nameof(IsEditingLocked));
                 RaisePropertyChanged(nameof(ShowReadOnlyBanner));
             }
         }
@@ -229,6 +233,9 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
 
     public bool CanEditControls => CanEdit();
 
+    /// <summary>True while aging locks the page, the user cannot edit, or seek-limit is running.</summary>
+    public bool IsEditingLocked => !CanEditControls;
+
     public bool IsFindingTravel
     {
         get => _findingTravel;
@@ -237,6 +244,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             if (SetProperty(ref _findingTravel, value))
             {
                 RaisePropertyChanged(nameof(CanEditControls));
+                RaisePropertyChanged(nameof(IsEditingLocked));
             }
         }
     }
@@ -522,7 +530,13 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             return;
         }
 
-        await RunFindTravelAsync([row]).ConfigureAwait(true);
+        var step = Steps.FirstOrDefault(candidate => candidate.Axes.Contains(row));
+        if (step is null)
+        {
+            return;
+        }
+
+        await RunFindTravelAsync([new FindTravelStep(step, [row])]).ConfigureAwait(true);
     }
 
     public async Task FindAllTravelAsync()
@@ -537,16 +551,20 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             return;
         }
 
-        var rows = ReciprocatingAxes()
-            .Where(row => !string.IsNullOrWhiteSpace(row.AxisName))
+        var steps = Steps
+            .Where(step => step.Enabled)
+            .Select(step => new FindTravelStep(
+                step,
+                step.Axes.Where(row => row.Enabled && !row.IsSafeAxis && !string.IsNullOrWhiteSpace(row.AxisName)).ToList()))
+            .Where(item => item.Rows.Count > 0)
             .ToList();
-        if (rows.Count == 0)
+        if (steps.Count == 0)
         {
             _dialogs.Inform("没有可寻限位的往复轴。");
             return;
         }
 
-        await RunFindTravelAsync(rows).ConfigureAwait(true);
+        await RunFindTravelAsync(steps).ConfigureAwait(true);
     }
 
     public async Task StopFindTravelAsync()
@@ -556,6 +574,8 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             return;
         }
 
+        _findTravelStopRequested = true;
+        _findTravelCts?.Cancel();
         try
         {
             var stopped = await _debug.StopAllMotorsAsync().ConfigureAwait(true);
@@ -665,81 +685,237 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
         RaiseCommands();
     }
 
-    private async Task RunFindTravelAsync(IReadOnlyList<RecipeAxisRowViewModel> rows)
+    private sealed record FindTravelStep(RecipeStepViewModel Step, IReadOnlyList<RecipeAxisRowViewModel> Rows);
+
+    private async Task RunFindTravelAsync(IReadOnlyList<FindTravelStep> steps)
     {
+        _findTravelStopRequested = false;
+        _findTravelCts?.Dispose();
+        _findTravelCts = new CancellationTokenSource();
+        var token = _findTravelCts.Token;
         IsFindingTravel = true;
         RaiseCommands();
         var updated = 0;
+        var aborted = false;
         try
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var row in rows)
+            var done = new Dictionary<string, (double Min, double Max)>(StringComparer.Ordinal);
+            foreach (var item in steps)
             {
-                var axisName = row.AxisName.Trim();
-                if (axisName.Length == 0)
+                if (StopRequested(token))
                 {
-                    _dialogs.Inform("轴名不能为空。");
-                    continue;
+                    aborted = true;
+                    ReportFindTravelStopped(updated);
+                    break;
                 }
 
-                if (row.IsSafeAxis)
+                var pending = item.Rows.Any(row =>
                 {
-                    _dialogs.Inform($"轴 {axisName} 是安全轴，不寻限位。");
-                    continue;
+                    var name = row.AxisName.Trim();
+                    return name.Length > 0 && !row.IsSafeAxis && !done.ContainsKey(name);
+                });
+                if (pending && !await MoveStepSafetyAxesAsync(item.Step, token).ConfigureAwait(true))
+                {
+                    aborted = true;
+                    if (StopRequested(token))
+                    {
+                        ReportFindTravelStopped(updated);
+                    }
+
+                    break;
                 }
 
-                if (!seen.Add(axisName))
+                foreach (var row in item.Rows)
                 {
-                    ApplyTravelToMatchingRows(axisName, row.StartPos, row.EndPos);
-                    continue;
+                    if (StopRequested(token))
+                    {
+                        aborted = true;
+                        ReportFindTravelStopped(updated);
+                        break;
+                    }
+
+                    var axisName = row.AxisName.Trim();
+                    if (axisName.Length == 0)
+                    {
+                        aborted = true;
+                        _dialogs.Inform("轴名不能为空。");
+                        StatusText = "轴名不能为空。";
+                        break;
+                    }
+
+                    if (row.IsSafeAxis)
+                    {
+                        aborted = true;
+                        _dialogs.Inform($"轴 {axisName} 是安全轴，不寻限位。");
+                        break;
+                    }
+
+                    if (done.TryGetValue(axisName, out var previous))
+                    {
+                        ApplyTravelToMatchingRows(axisName, previous.Min, previous.Max);
+                        continue;
+                    }
+
+                    if (_motion.IsConnected && !_motion.IsAxisHomed(axisName))
+                    {
+                        aborted = true;
+                        var message = $"轴 {axisName} 未回零，请先回零。";
+                        StatusText = message;
+                        _dialogs.Inform(message);
+                        break;
+                    }
+
+                    FindTravelResult result;
+                    try
+                    {
+                        result = await _debug.FindAxisTravelAsync(
+                                axisName,
+                                FindTravelSafetyDistance,
+                                FindTravelMaxDistance,
+                                token)
+                            .ConfigureAwait(true);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        aborted = true;
+                        ReportFindTravelStopped(updated);
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        result = FindTravelResult.Fail("寻限位失败：" + ex.Message);
+                    }
+
+                    if (StopRequested(token))
+                    {
+                        aborted = true;
+                        if (result.Success && result.Min is not null && result.Max is not null)
+                        {
+                            done[axisName] = (result.Min.Value, result.Max.Value);
+                            ApplyTravelToMatchingRows(axisName, result.Min.Value, result.Max.Value);
+                            updated++;
+                        }
+
+                        ReportFindTravelStopped(updated);
+                        break;
+                    }
+
+                    if (!result.Success || result.Min is null || result.Max is null)
+                    {
+                        aborted = true;
+                        var message = string.IsNullOrWhiteSpace(result.Message) ? "寻限位失败。" : result.Message;
+                        StatusText = message;
+                        _dialogs.Inform(message);
+                        break;
+                    }
+
+                    done[axisName] = (result.Min.Value, result.Max.Value);
+                    ApplyTravelToMatchingRows(axisName, result.Min.Value, result.Max.Value);
+                    updated++;
                 }
 
-                if (_motion.IsConnected && !_motion.IsAxisHomed(axisName))
+                if (aborted)
                 {
-                    var message = $"轴 {axisName} 未回零，请先回零。";
-                    StatusText = message;
-                    _dialogs.Inform(message);
-                    continue;
+                    break;
                 }
-
-                FindTravelResult result;
-                try
-                {
-                    result = await _debug.FindAxisTravelAsync(
-                            axisName,
-                            FindTravelSafetyDistance,
-                            FindTravelMaxDistance)
-                        .ConfigureAwait(true);
-                }
-                catch (Exception ex)
-                {
-                    result = FindTravelResult.Fail("寻限位失败：" + ex.Message);
-                }
-
-                if (!result.Success || result.Min is null || result.Max is null)
-                {
-                    var message = string.IsNullOrWhiteSpace(result.Message) ? "寻限位失败。" : result.Message;
-                    StatusText = message;
-                    _dialogs.Inform(message);
-                    continue;
-                }
-
-                ApplyTravelToMatchingRows(axisName, result.Min.Value, result.Max.Value);
-                updated++;
             }
 
-            if (updated > 0)
+            if (!aborted && updated > 0)
             {
                 SetDirty(true);
                 StatusText = "寻限位完成，结果尚未保存。";
                 _toasts.Show("寻限位完成，结果尚未保存。", ToastKind.Warning);
             }
+            else if (updated > 0)
+            {
+                SetDirty(true);
+            }
         }
         finally
         {
             IsFindingTravel = false;
+            _findTravelStopRequested = false;
+            _findTravelCts?.Dispose();
+            _findTravelCts = null;
             RefreshLockState();
         }
+    }
+
+    private bool StopRequested(CancellationToken token) =>
+        _findTravelStopRequested || token.IsCancellationRequested;
+
+    private void ReportFindTravelStopped(int updated)
+    {
+        var message = updated > 0
+            ? $"寻限位已停止，已完成的 {updated} 根轴结果尚未保存。"
+            : "寻限位已停止。";
+        StatusText = message;
+        _toasts.Show(message, ToastKind.Warning);
+    }
+
+    private async Task<bool> MoveStepSafetyAxesAsync(RecipeStepViewModel step, CancellationToken token)
+    {
+        foreach (var safe in step.SafeAxes.Where(axis => axis.Enabled))
+        {
+            if (StopRequested(token))
+            {
+                return false;
+            }
+
+            var axisName = safe.AxisName.Trim();
+            if (axisName.Length == 0)
+            {
+                const string message = "安全轴轴名不能为空，已停止寻限位。";
+                StatusText = message;
+                _dialogs.Inform(message);
+                return false;
+            }
+
+            if (_motion.IsConnected && !_motion.IsAxisHomed(axisName))
+            {
+                var message = $"安全轴 {axisName} 未回零，请先回零。";
+                StatusText = message;
+                _dialogs.Inform(message);
+                return false;
+            }
+
+            OperationResult moved;
+            try
+            {
+                moved = await _motion.MoveAbsoluteAsync(
+                        axisName,
+                        safe.SafePos,
+                        safe.SpeedName,
+                        waitForInPosition: true,
+                        token)
+                    .ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                moved = OperationResult.Fail("安全轴移动失败：" + ex.Message);
+            }
+
+            if (StopRequested(token))
+            {
+                return false;
+            }
+
+            if (!moved.Success)
+            {
+                var message = string.IsNullOrWhiteSpace(moved.Message)
+                    ? $"安全轴 {axisName} 移到安全位失败。"
+                    : $"安全轴 {axisName} 移到安全位失败：{moved.Message}";
+                StatusText = message;
+                _dialogs.Inform(message);
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void ApplyTravelToMatchingRows(string axisName, double min, double max)
@@ -908,6 +1084,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
 
         IsReadOnly = IsAgingActive(_engine.State) || !_auth.HasPermission(Permission.EditRecipe);
         RaisePropertyChanged(nameof(CanEditControls));
+                RaisePropertyChanged(nameof(IsEditingLocked));
         foreach (var step in Steps)
         {
             step.RaiseEditCommands();
@@ -984,6 +1161,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
         FindAllTravelCommand.RaiseCanExecuteChanged();
         StopFindTravelCommand.RaiseCanExecuteChanged();
         RaisePropertyChanged(nameof(CanEditControls));
+                RaisePropertyChanged(nameof(IsEditingLocked));
     }
 
     private void Dispatch(Action action)

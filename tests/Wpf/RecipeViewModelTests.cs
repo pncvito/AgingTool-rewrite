@@ -264,7 +264,9 @@ public class RecipeViewModelTests
     {
         using var harness = Harness.Create();
         harness.Motion.Connect();
-        harness.Motion.SetAxes(new AxisStatus { Name = "X", IsHomed = true });
+        harness.Motion.SetAxes(
+            new AxisStatus { Name = "X", IsHomed = true },
+            new AxisStatus { Name = "Z", IsHomed = true });
         harness.ViewModel.OnNavigatedTo(null!);
         harness.ViewModel.Steps[0].AddSafeAxis();
         harness.ViewModel.Steps[0].SafeAxes[0].AxisName = "Z";
@@ -329,6 +331,125 @@ public class RecipeViewModelTests
         harness.Debug.FindTravelGate.TrySetResult();
         await find;
         Assert.False(harness.ViewModel.IsFindingTravel);
+    }
+
+    [Fact]
+    public async Task Find_all_travel_stops_the_batch_when_stop_is_requested()
+    {
+        using var harness = Harness.Create();
+        harness.Motion.Connect();
+        harness.Motion.SetAxes(
+            new AxisStatus { Name = "X", IsHomed = true },
+            new AxisStatus { Name = "Y", IsHomed = true });
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.ViewModel.Steps[0].AddAxis();
+        harness.ViewModel.Steps[0].Axes[1].AxisName = "Y";
+        harness.Dialogs.NextConfirmResult = true;
+        harness.Debug.FindTravelResults["X"] = FindTravelResult.Ok(0, 10);
+        harness.Debug.FindTravelResults["Y"] = FindTravelResult.Ok(1, 20);
+        harness.Debug.FindTravelGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var find = harness.ViewModel.FindAllTravelAsync();
+        await WaitUntilAsync(() => harness.Debug.FindTravelCalls.Count == 1);
+        await harness.ViewModel.StopFindTravelAsync();
+        harness.Debug.FindTravelGate.TrySetResult();
+        await find;
+
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.DoesNotContain("寻限位完成", harness.ViewModel.StatusText, StringComparison.Ordinal);
+        Assert.Contains("已停止", harness.ViewModel.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Find_all_travel_stops_the_batch_after_an_axis_fails()
+    {
+        using var harness = Harness.Create();
+        harness.Motion.Connect();
+        harness.Motion.SetAxes(
+            new AxisStatus { Name = "X", IsHomed = true },
+            new AxisStatus { Name = "Y", IsHomed = true });
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.ViewModel.Steps[0].AddAxis();
+        harness.ViewModel.Steps[0].Axes[1].AxisName = "Y";
+        harness.Dialogs.NextConfirmResult = true;
+        harness.Debug.FindTravelResults["X"] = FindTravelResult.Fail("轴 X 寻限位失败。");
+        harness.Debug.FindTravelResults["Y"] = FindTravelResult.Ok(1, 20);
+
+        await harness.ViewModel.FindAllTravelAsync();
+
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.DoesNotContain("寻限位完成", harness.ViewModel.StatusText, StringComparison.Ordinal);
+        Assert.Contains("失败", harness.ViewModel.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Find_all_travel_skips_disabled_steps_and_disabled_axes()
+    {
+        using var harness = Harness.Create();
+        harness.Motion.Connect();
+        harness.Motion.SetAxes(
+            new AxisStatus { Name = "X", IsHomed = true },
+            new AxisStatus { Name = "Y", IsHomed = true },
+            new AxisStatus { Name = "Z", IsHomed = true });
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.ViewModel.Steps[0].AddAxis();
+        harness.ViewModel.Steps[0].Axes[1].AxisName = "Y";
+        harness.ViewModel.Steps[0].Axes[1].Enabled = false;
+        harness.ViewModel.AddStep();
+        harness.ViewModel.Steps[1].AddAxis();
+        harness.ViewModel.Steps[1].Axes[0].AxisName = "Z";
+        harness.ViewModel.Steps[1].Enabled = false;
+        harness.Dialogs.NextConfirmResult = true;
+        harness.Debug.FindTravelResults["X"] = FindTravelResult.Ok(0, 10);
+
+        await harness.ViewModel.FindAllTravelAsync();
+
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+    }
+
+    [Fact]
+    public async Task Find_travel_moves_enabled_safety_axes_to_the_safe_position_first()
+    {
+        using var harness = Harness.Create();
+        harness.Motion.Connect();
+        harness.Motion.SetAxes(
+            new AxisStatus { Name = "X", IsHomed = true },
+            new AxisStatus { Name = "Z", IsHomed = true });
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.ViewModel.Steps[0].AddSafeAxis();
+        harness.ViewModel.Steps[0].SafeAxes[0].AxisName = "Z";
+        harness.ViewModel.Steps[0].SafeAxes[0].SafePos = 6;
+        harness.ViewModel.Steps[0].SafeAxes[0].SpeedName = "WorkSpeed";
+        harness.Dialogs.NextConfirmResult = true;
+        harness.Debug.NextFindTravelResult = FindTravelResult.Ok(-1, 8);
+
+        await harness.ViewModel.FindTravelAsync(harness.ViewModel.Steps[0].Axes[0]);
+
+        var move = Assert.Single(harness.Motion.MoveAbsoluteCalls);
+        Assert.Equal("Z", move.AxisName);
+        Assert.Equal(6, move.Position);
+        Assert.True(move.WaitForInPosition);
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+    }
+
+    [Fact]
+    public async Task Seek_limit_locks_editors_until_it_finishes()
+    {
+        using var harness = Harness.Create();
+        harness.Motion.Connect();
+        harness.Motion.SetAxes(new AxisStatus { Name = "X", IsHomed = true });
+        harness.ViewModel.OnNavigatedTo(null!);
+        harness.Dialogs.NextConfirmResult = true;
+        harness.Debug.FindTravelGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var find = harness.ViewModel.FindTravelAsync(harness.ViewModel.Steps[0].Axes[0]);
+        await WaitUntilAsync(() => harness.ViewModel.IsFindingTravel);
+        Assert.True(harness.ViewModel.IsEditingLocked);
+        Assert.False(harness.ViewModel.CanEditControls);
+
+        harness.Debug.FindTravelGate.TrySetResult();
+        await find;
+        Assert.False(harness.ViewModel.IsEditingLocked);
     }
 
     [Fact]

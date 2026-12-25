@@ -30,6 +30,10 @@ public class RecipeViewTests
         Assert.Contains("老化进行中，配置页只读。", xaml, StringComparison.Ordinal);
         Assert.Contains("有未保存的修改。", xaml, StringComparison.Ordinal);
         Assert.Contains("BasedOn=\"{StaticResource MahApps.Styles.DataGridRow}\"", xaml, StringComparison.Ordinal);
+        Assert.Equal(5, xaml.Split("CanUserDeleteRows=\"False\"", StringSplitOptions.None).Length - 1);
+        Assert.Contains("Header=\"负载\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsEditingLocked", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsReadOnly=\"{Binding IsReadOnly}\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("暂停", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("急停", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("#0B63CE", xaml, StringComparison.OrdinalIgnoreCase);

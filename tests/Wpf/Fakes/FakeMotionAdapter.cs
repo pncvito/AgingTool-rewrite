@@ -92,13 +92,20 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
         CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());
 
+    public List<(string AxisName, double Position, string SpeedName, bool WaitForInPosition)> MoveAbsoluteCalls { get; } = [];
+
+    public OperationResult NextMoveAbsoluteResult { get; set; } = OperationResult.Ok();
+
     public Task<OperationResult> MoveAbsoluteAsync(
         string axisName,
         double position,
         string speedName,
         bool waitForInPosition,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+        CancellationToken cancellationToken = default)
+    {
+        MoveAbsoluteCalls.Add((axisName, position, speedName, waitForInPosition));
+        return Task.FromResult(NextMoveAbsoluteResult);
+    }
 
     public Task<OperationResult> MoveAbsoluteAtVelocityAsync(
         string axisName,

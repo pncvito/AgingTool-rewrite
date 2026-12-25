@@ -97,42 +97,42 @@
                                 <TextBlock Text="循环次数" Style="{StaticResource RecipeLabelStyle}" />
                                 <TextBox Width="80"
                                          Text="{Binding RepeatTimes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         IsReadOnly="{Binding IsReadOnly}"
+                                         IsReadOnly="{Binding IsEditingLocked}"
                                          mah:TextBoxHelper.Watermark="循环次数" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
                                 <TextBlock Text="时长(小时)" Style="{StaticResource RecipeLabelStyle}" />
                                 <TextBox Width="80"
                                          Text="{Binding DurationHours, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         IsReadOnly="{Binding IsReadOnly}"
+                                         IsReadOnly="{Binding IsEditingLocked}"
                                          mah:TextBoxHelper.Watermark="时长" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
                                 <TextBlock Text="定位容差" Style="{StaticResource RecipeLabelStyle}" />
                                 <TextBox Width="80"
                                          Text="{Binding AccuracyTolerance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         IsReadOnly="{Binding IsReadOnly}"
+                                         IsReadOnly="{Binding IsEditingLocked}"
                                          mah:TextBoxHelper.Watermark="定位容差" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
                                 <TextBlock Text="抽检间隔" Style="{StaticResource RecipeLabelStyle}" />
                                 <TextBox Width="80"
                                          Text="{Binding AccuracySampleInterval, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         IsReadOnly="{Binding IsReadOnly}"
+                                         IsReadOnly="{Binding IsEditingLocked}"
                                          mah:TextBoxHelper.Watermark="抽检间隔" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
                                 <TextBlock Text="寻限位安全距离" Style="{StaticResource RecipeLabelStyle}" />
                                 <TextBox Width="80"
                                          Text="{Binding FindTravelSafetyDistance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         IsReadOnly="{Binding IsReadOnly}"
+                                         IsReadOnly="{Binding IsEditingLocked}"
                                          mah:TextBoxHelper.Watermark="2" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,8">
                                 <TextBlock Text="最大寻找行程" Style="{StaticResource RecipeLabelStyle}" />
                                 <TextBox Width="80"
                                          Text="{Binding FindTravelMaxDistance, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                         IsReadOnly="{Binding IsReadOnly}"
+                                         IsReadOnly="{Binding IsEditingLocked}"
                                          mah:TextBoxHelper.Watermark="1000" />
                             </StackPanel>
                         </WrapPanel>
@@ -194,7 +194,7 @@
                                         <StackPanel Orientation="Horizontal">
                                             <TextBox Width="180"
                                                      Text="{Binding TaskName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                     IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                     IsReadOnly="{Binding DataContext.IsEditingLocked, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                      mah:TextBoxHelper.Watermark="步骤名称"
                                                      Margin="0,0,12,0" />
                                             <CheckBox Content="启用"
@@ -221,7 +221,7 @@
                                                        Foreground="{DynamicResource Brush.TextPrimary}"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DataGrid ItemsSource="{Binding Axes}"
+                                        <DataGrid CanUserDeleteRows="False" ItemsSource="{Binding Axes}"
                                                   AutoGenerateColumns="False"
                                                   CanUserAddRows="False"
                                                   HeadersVisibility="Column"
@@ -230,7 +230,7 @@
                                                   Background="{DynamicResource Brush.NavBackground}"
                                                   RowBackground="{DynamicResource Brush.NavBackground}"
                                                   AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
-                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  IsReadOnly="{Binding DataContext.IsEditingLocked, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                   Margin="0,0,0,8"
                                                   MaxHeight="220">
                                             <DataGrid.RowStyle>
@@ -247,6 +247,16 @@
                                                 <DataGridTextColumn Header="终点" Binding="{Binding EndPos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
                                                 <DataGridTextColumn Header="安全位" Binding="{Binding SafePos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
                                                 <DataGridTextColumn Header="速度档" Binding="{Binding SpeedName, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTemplateColumn Header="负载" Width="80">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <ComboBox ItemsSource="{Binding DataContext.LoadStatusOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                      DisplayMemberPath="DisplayName"
+                                                                      SelectedValuePath="Status"
+                                                                      SelectedValue="{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
                                                 <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
                                                 <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
                                                 <DataGridTemplateColumn Header="寻限位" Width="80">
@@ -280,7 +290,7 @@
                                                        Foreground="{DynamicResource Brush.TextPrimary}"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DataGrid ItemsSource="{Binding SafeAxes}"
+                                        <DataGrid CanUserDeleteRows="False" ItemsSource="{Binding SafeAxes}"
                                                   AutoGenerateColumns="False"
                                                   CanUserAddRows="False"
                                                   HeadersVisibility="Column"
@@ -289,7 +299,7 @@
                                                   Background="{DynamicResource Brush.NavBackground}"
                                                   RowBackground="{DynamicResource Brush.NavBackground}"
                                                   AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
-                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  IsReadOnly="{Binding DataContext.IsEditingLocked, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                   Margin="0,0,0,8"
                                                   MaxHeight="180">
                                             <DataGrid.RowStyle>
@@ -306,6 +316,16 @@
                                                 <DataGridTextColumn Header="终点" Binding="{Binding EndPos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
                                                 <DataGridTextColumn Header="安全位" Binding="{Binding SafePos, UpdateSourceTrigger=PropertyChanged}" Width="70" />
                                                 <DataGridTextColumn Header="速度档" Binding="{Binding SpeedName, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                                                <DataGridTemplateColumn Header="负载" Width="80">
+                                                    <DataGridTemplateColumn.CellTemplate>
+                                                        <DataTemplate>
+                                                            <ComboBox ItemsSource="{Binding DataContext.LoadStatusOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                      DisplayMemberPath="DisplayName"
+                                                                      SelectedValuePath="Status"
+                                                                      SelectedValue="{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                                        </DataTemplate>
+                                                    </DataGridTemplateColumn.CellTemplate>
+                                                </DataGridTemplateColumn>
                                                 <DataGridCheckBoxColumn Header="启用" Binding="{Binding Enabled, UpdateSourceTrigger=PropertyChanged}" Width="50" />
                                                 <DataGridTextColumn Header="备注" Binding="{Binding Remark, UpdateSourceTrigger=PropertyChanged}" Width="*" />
                                                 <DataGridTemplateColumn Header="" Width="56">
@@ -330,7 +350,7 @@
                                                        Foreground="{DynamicResource Brush.TextPrimary}"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DataGrid ItemsSource="{Binding Cylinders}"
+                                        <DataGrid CanUserDeleteRows="False" ItemsSource="{Binding Cylinders}"
                                                   AutoGenerateColumns="False"
                                                   CanUserAddRows="False"
                                                   HeadersVisibility="Column"
@@ -339,7 +359,7 @@
                                                   Background="{DynamicResource Brush.NavBackground}"
                                                   RowBackground="{DynamicResource Brush.NavBackground}"
                                                   AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
-                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  IsReadOnly="{Binding DataContext.IsEditingLocked, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                   Margin="0,0,0,8"
                                                   MaxHeight="160">
                                             <DataGrid.RowStyle>
@@ -375,7 +395,7 @@
                                                        Foreground="{DynamicResource Brush.TextPrimary}"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DataGrid ItemsSource="{Binding DoSignals}"
+                                        <DataGrid CanUserDeleteRows="False" ItemsSource="{Binding DoSignals}"
                                                   AutoGenerateColumns="False"
                                                   CanUserAddRows="False"
                                                   HeadersVisibility="Column"
@@ -384,7 +404,7 @@
                                                   Background="{DynamicResource Brush.NavBackground}"
                                                   RowBackground="{DynamicResource Brush.NavBackground}"
                                                   AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
-                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  IsReadOnly="{Binding DataContext.IsEditingLocked, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                   Margin="0,0,0,8"
                                                   MaxHeight="160">
                                             <DataGrid.RowStyle>
@@ -420,7 +440,7 @@
                                                        Foreground="{DynamicResource Brush.TextPrimary}"
                                                        VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DataGrid ItemsSource="{Binding DiSignals}"
+                                        <DataGrid CanUserDeleteRows="False" ItemsSource="{Binding DiSignals}"
                                                   AutoGenerateColumns="False"
                                                   CanUserAddRows="False"
                                                   HeadersVisibility="Column"
@@ -429,7 +449,7 @@
                                                   Background="{DynamicResource Brush.NavBackground}"
                                                   RowBackground="{DynamicResource Brush.NavBackground}"
                                                   AlternatingRowBackground="{DynamicResource Brush.ContentBackground}"
-                                                  IsReadOnly="{Binding DataContext.IsReadOnly, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                  IsReadOnly="{Binding DataContext.IsEditingLocked, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                   MaxHeight="160">
                                             <DataGrid.RowStyle>
                                                 <Style TargetType="DataGridRow"
