@@ -384,6 +384,71 @@ public class DebugViewModelTests
         Assert.False(harness.Timer.IsRunning);
     }
 
+
+
+
+
+
+    [Fact]
+    public async Task Repress_while_previous_start_is_in_flight_does_not_stop_the_held_jog()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.ConnectBoard();
+        harness.ViewModel.OnNavigatedTo(null!);
+        var firstGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Debug.JogStartGates.Enqueue(firstGate);
+        harness.Debug.JogStartGates.Enqueue(secondGate);
+
+        var handle = harness.ViewModel.HandleButtons.First(button => button.IsPositive);
+        var firstPress = harness.ViewModel.JogPressAsync(handle);
+        await WaitUntilAsync(() => harness.Debug.JogStartCalls.Count == 1);
+        await harness.ViewModel.JogReleaseAsync(handle);
+
+        var secondPress = harness.ViewModel.JogPressAsync(handle);
+        Assert.Single(harness.Debug.JogStartCalls);
+
+        firstGate.SetResult();
+        await firstPress;
+        await WaitUntilAsync(() => harness.Debug.JogStartCalls.Count == 2);
+        Assert.Equal(["AbsAxis"], harness.Debug.JogStopCalls);
+
+        secondGate.SetResult();
+        await secondPress;
+        Assert.Equal(["AbsAxis"], harness.Debug.JogStopCalls);
+        Assert.Equal("AbsAxis", harness.ViewModel.JoggingAxis);
+
+        await harness.ViewModel.JogReleaseAsync(handle);
+        Assert.Equal(["AbsAxis", "AbsAxis"], harness.Debug.JogStopCalls);
+        Assert.Null(harness.ViewModel.JoggingAxis);
+    }
+
+    [Fact]
+    public async Task Repress_released_before_previous_start_returns_does_not_start_again()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.ConnectBoard();
+        harness.ViewModel.OnNavigatedTo(null!);
+        var firstGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Debug.JogStartGates.Enqueue(firstGate);
+
+        var handle = harness.ViewModel.HandleButtons.First(button => button.IsPositive);
+        var firstPress = harness.ViewModel.JogPressAsync(handle);
+        await WaitUntilAsync(() => harness.Debug.JogStartCalls.Count == 1);
+        await harness.ViewModel.JogReleaseAsync(handle);
+
+        var secondPress = harness.ViewModel.JogPressAsync(handle);
+        await harness.ViewModel.JogReleaseAsync(handle);
+
+        firstGate.SetResult();
+        await firstPress;
+        await secondPress;
+
+        Assert.Single(harness.Debug.JogStartCalls);
+        Assert.Equal(["AbsAxis"], harness.Debug.JogStopCalls);
+        Assert.Null(harness.ViewModel.JoggingAxis);
+    }
+
     [Fact]
     public async Task Release_while_jog_start_is_in_flight_stops_after_start_returns()
     {

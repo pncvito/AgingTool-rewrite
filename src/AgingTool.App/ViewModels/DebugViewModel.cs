@@ -61,6 +61,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
     private string? _joggingAxis;
     private int _jogToken;
     private bool _jogStarting;
+    private Task _jogSequence = Task.CompletedTask;
     private string _selectedGroupName = "";
     private string _selectedSpeedName = "";
     private string _speedValueText = "10";
@@ -617,48 +618,69 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         var axisName = button.AxisName;
         _joggingAxis = axisName;
         var token = ++_jogToken;
-        _jogStarting = true;
         RaisePropertyChanged(nameof(JoggingAxis));
-        var started = false;
+
+        // Keep starts and their deferred stops in order. A new press waits until the previous start has finished,
+        // including a stop owed because that press was released while its start was still in flight.
+        var previous = _jogSequence;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _jogSequence = finished.Task;
         try
         {
-            var result = await _debug.JogStartAsync(axisName, button.Direction, speed).ConfigureAwait(true);
-            started = result.Success;
+            await previous.ConfigureAwait(true);
+
+            if (!string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) || _jogToken != token)
+            {
+                // Released or stopped before this start was issued.
+                return;
+            }
+
+            _jogStarting = true;
+            var started = false;
+            try
+            {
+                var result = await _debug.JogStartAsync(axisName, button.Direction, speed).ConfigureAwait(true);
+                started = result.Success;
+                if (!started)
+                {
+                    _dialogs.Inform(string.IsNullOrWhiteSpace(result.Message) ? "点动失败。" : result.Message);
+                    StatusText = result.Message;
+                    RefreshGate();
+                }
+                else if (string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) && _jogToken == token)
+                {
+                    StatusText = "点动 " + button.Label;
+                }
+            }
+            catch (Exception ex)
+            {
+                _dialogs.Inform("点动失败：" + ex.Message);
+            }
+            finally
+            {
+                _jogStarting = false;
+            }
+
             if (!started)
             {
-                _dialogs.Inform(string.IsNullOrWhiteSpace(result.Message) ? "点动失败。" : result.Message);
-                StatusText = result.Message;
-                RefreshGate();
+                if (_jogToken == token)
+                {
+                    _joggingAxis = null;
+                    RaisePropertyChanged(nameof(JoggingAxis));
+                }
+
+                return;
             }
-            else if (string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) && _jogToken == token)
+
+            if (!string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) || _jogToken != token)
             {
-                StatusText = "点动 " + button.Label;
+                // Released or stopped while the start command was still in flight. Stop now, after the start has reached the board.
+                await StopAxisJogAsync(axisName).ConfigureAwait(true);
             }
-        }
-        catch (Exception ex)
-        {
-            _dialogs.Inform("点动失败：" + ex.Message);
         }
         finally
         {
-            _jogStarting = false;
-        }
-
-        if (!started)
-        {
-            if (_jogToken == token)
-            {
-                _joggingAxis = null;
-                RaisePropertyChanged(nameof(JoggingAxis));
-            }
-
-            return;
-        }
-
-        if (!string.Equals(_joggingAxis, axisName, StringComparison.Ordinal) || _jogToken != token)
-        {
-            // Released or stopped while the start command was still in flight. Stop now, after the start has reached the board.
-            await StopAxisJogAsync(axisName).ConfigureAwait(true);
+            finished.TrySetResult();
         }
     }
 

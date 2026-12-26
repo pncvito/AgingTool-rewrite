@@ -107,6 +107,8 @@ internal sealed class FakeDebugService : IDebugService
 
     public TaskCompletionSource? JogStartGate { get; set; }
 
+    public Queue<TaskCompletionSource> JogStartGates { get; } = new();
+
     public async Task<OperationResult> JogStartAsync(
         string axisName,
         JogDirection direction,
@@ -114,7 +116,11 @@ internal sealed class FakeDebugService : IDebugService
         CancellationToken cancellationToken = default)
     {
         JogStartCalls.Add((axisName, direction, velocity));
-        if (JogStartGate is not null)
+        if (JogStartGates.Count > 0)
+        {
+            await JogStartGates.Dequeue().Task.ConfigureAwait(true);
+        }
+        else if (JogStartGate is not null)
         {
             await JogStartGate.Task.ConfigureAwait(true);
         }
