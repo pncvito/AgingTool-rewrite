@@ -1798,7 +1798,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 || !TryAggregate(DiFuncType.Reset, any: true, out var reset)
                 || !TryAggregate(DiFuncType.Start, any: false, out var start)
                 || !TryReadCircuit(out var circuitConfigured, out var circuitOpen)
-                || !TryDoor(out var doorOpen)
+                || !TryDoor(out var doorOpen, out var openDoors)
                 || !TryGrating(out var gratingBlocked))
             {
                 return new SafetySample { ReadFailed = true };
@@ -1839,6 +1839,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 Stop = stop,
                 Reset = reset,
                 DoorOpen = doorOpen,
+                OpenDoors = openDoors,
                 GratingBlocked = gratingBlocked,
                 DoorShield = ReadNamedDo(ShieldOutputs.SafetyDoorShielding) ?? false,
                 GratingShield = ReadNamedDo(ShieldOutputs.GratingShielding) ?? false,
@@ -1920,9 +1921,10 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         return true;
     }
 
-    private bool TryDoor(out bool? doorOpen)
+    private bool TryDoor(out bool? doorOpen, out IReadOnlyList<string> openDoors)
     {
         doorOpen = false;
+        openDoors = [];
         if (!_hardware.IsDoorEnable)
         {
             return true;
@@ -1935,7 +1937,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return true;
         }
 
-        var open = false;
+        List<string>? opened = null;
         foreach (var door in doors)
         {
             var sample = ReadDiCore(door.Name);
@@ -1946,11 +1948,16 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
             if (sample != true)
             {
-                open = true;
+                (opened ??= []).Add(door.Name);
             }
         }
 
-        doorOpen = open;
+        if (opened is not null)
+        {
+            doorOpen = true;
+            openDoors = opened;
+        }
+
         return true;
     }
 

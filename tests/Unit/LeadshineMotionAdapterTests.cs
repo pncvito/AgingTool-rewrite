@@ -234,6 +234,7 @@ public class LeadshineMotionAdapterTests
             driver.SetPhysicalInput(5, high: true);
             var door = adapter.ReadSafetySample();
             Assert.Equal(true, door.DoorOpen);
+            Assert.Contains(door.OpenDoors, name => name.Length > 0);
             Assert.Contains("安全门", door.BlockingReason, StringComparison.Ordinal);
 
             driver.SetPhysicalInput(5, high: false);
@@ -429,56 +430,6 @@ public class LeadshineMotionAdapterTests
         Assert.DoesNotContain("拒绝", thrown.Message, StringComparison.Ordinal);
     }
 
-    [Fact(Timeout = 5000)]
-    public async Task Absolute_encoder_connect_uses_home_offset_not_home_coordinate()
-    {
-        var directory = Directory.CreateTempSubdirectory("agingtool-abs-homeoffset-");
-        try
-        {
-            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
-            {
-                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
-            }
-
-            File.WriteAllText(Path.Combine(directory.FullName, "Axis.Json"), """
-                {
-                  "Axes": [
-                    {
-                      "Name": "AbsAxis",
-                      "Channel": 0,
-                      "HomeKind": "AbsoluteEncoder",
-                      "HomeOrder": 1,
-                      "IsAbsEncoder": true,
-                      "HomeProperty": { "HomeOffset": 1.25, "HomeCoordinate": 9 }
-                    },
-                    { "Name": "EcAxis", "Channel": 1, "HomeKind": "EtherCatServo", "HomeOrder": 2 },
-                    { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
-                  ]
-                }
-                """);
-            var loaded = HardwareConfigReader.Load(directory.FullName);
-            Assert.True(loaded.Success, loaded.Error);
-            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
-            var clock = new ManualClock();
-            var adapter = new LeadshineMotionAdapter(
-                loaded.Config,
-                driver,
-                clock,
-                (delay, _) =>
-                {
-                    clock.Advance(delay);
-                    return Task.CompletedTask;
-                });
-            Assert.True((await adapter.ConnectAsync()).Success);
-            Assert.Contains(driver.Calls, call => call.StartsWith("SetOffset:0:1.25", StringComparison.Ordinal));
-            Assert.DoesNotContain(driver.Calls, call => call.StartsWith("SetOffset:0:9", StringComparison.Ordinal));
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
-
     [Theory(Timeout = 5000)]
     [InlineData(false)]
     [InlineData(true)]
@@ -530,6 +481,56 @@ public class LeadshineMotionAdapterTests
             var moved = await adapter.MoveAbsoluteAsync("AbsAxis", 1, "Move", waitForInPosition: true);
             Assert.True(moved.Success, moved.Message);
             Assert.Contains(driver.Calls, call => call.StartsWith("DecStop:0:0", StringComparison.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Absolute_encoder_connect_uses_home_offset_not_home_coordinate()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-abs-homeoffset-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Axis.Json"), """
+                {
+                  "Axes": [
+                    {
+                      "Name": "AbsAxis",
+                      "Channel": 0,
+                      "HomeKind": "AbsoluteEncoder",
+                      "HomeOrder": 1,
+                      "IsAbsEncoder": true,
+                      "HomeProperty": { "HomeOffset": 1.25, "HomeCoordinate": 9 }
+                    },
+                    { "Name": "EcAxis", "Channel": 1, "HomeKind": "EtherCatServo", "HomeOrder": 2 },
+                    { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            Assert.Contains(driver.Calls, call => call.StartsWith("SetOffset:0:1.25", StringComparison.Ordinal));
+            Assert.DoesNotContain(driver.Calls, call => call.StartsWith("SetOffset:0:9", StringComparison.Ordinal));
         }
         finally
         {

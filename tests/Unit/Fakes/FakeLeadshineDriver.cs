@@ -193,7 +193,9 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     }
 
     public short CheckDone(ushort cardNo, ushort axis) =>
-        Record($"CheckDone:{axis}", CheckDoneResult ?? (Axis(axis).Done ? (short)1 : (short)0));
+        Record(
+            $"CheckDone:{axis}",
+            CheckDoneResult ?? (UnsettledStopAxes.Contains(axis) ? (short)0 : Axis(axis).Done ? (short)1 : (short)0));
 
     public short GetPositionUnit(ushort cardNo, ushort axis, out double position)
     {

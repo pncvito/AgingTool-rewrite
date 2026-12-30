@@ -184,6 +184,9 @@ public sealed record SafetySample
     /// <summary>未配置门输入时为 null。</summary>
     public bool? DoorOpen { get; init; }
 
+    /// <summary>本次采样中打开的门名称。未开门或未配置时为空。</summary>
+    public IReadOnlyList<string> OpenDoors { get; init; } = [];
+
     /// <summary>未配置光栅输入时为 null。</summary>
     public bool? GratingBlocked { get; init; }
 
