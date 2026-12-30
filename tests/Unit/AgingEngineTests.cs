@@ -503,6 +503,41 @@ public class AgingEngineTests
     }
 
     [Fact(Timeout = 8000)]
+    public async Task Start_is_refused_before_precheck_motion_when_enabled_door_is_open()
+    {
+        var projection = ConfigHardwareFixture.ReadProjection() with { IsDoorEnable = true };
+        await using var world = await EngineWorld.ReadyAsync(projection: projection);
+        world.Motion.Inner.DoorOpen = true;
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+
+        Assert.False(started.Success);
+        Assert.Contains("安全门", started.Message, StringComparison.Ordinal);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal));
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Enable:", StringComparison.Ordinal));
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Cylinder:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Start_is_refused_before_precheck_motion_when_enabled_grating_is_blocked()
+    {
+        var projection = ConfigHardwareFixture.ReadProjection() with { IsGratingEnable = true };
+        await using var world = await EngineWorld.ReadyAsync(projection: projection);
+        world.Motion.Inner.GratingBlocked = true;
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+
+        Assert.False(started.Success);
+        Assert.Contains("光栅", started.Message, StringComparison.Ordinal);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal));
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Cylinder:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
     public async Task Corrupt_axis_travel_blocks_start()
     {
         await using var world = await EngineWorld.ReadyAsync();

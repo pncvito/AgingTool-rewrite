@@ -202,6 +202,53 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Blocking_reason_includes_open_door_and_blocked_grating_when_enabled()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-door-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "MachineSetting.Json"), """
+                { "MachineId": "1045-001", "MachineName": "1045-001", "IsDoorEnable": true, "IsGratingEnable": true }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            driver.SetPhysicalInput(1, high: false);
+
+            driver.SetPhysicalInput(5, high: true);
+            var door = adapter.ReadSafetySample();
+            Assert.Equal(true, door.DoorOpen);
+            Assert.Contains("安全门", door.BlockingReason, StringComparison.Ordinal);
+
+            driver.SetPhysicalInput(5, high: false);
+            driver.SetPhysicalInput(6, high: false);
+            var grating = adapter.ReadSafetySample();
+            Assert.Equal(true, grating.GratingBlocked);
+            Assert.Contains("光栅", grating.BlockingReason, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Failed_safety_read_sets_read_failed_instead_of_false()
     {
         var (adapter, driver, _, _) = Create();

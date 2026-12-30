@@ -1745,6 +1745,14 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             {
                 blocking = "安全回路断开";
             }
+            else if (doorOpen == true)
+            {
+                blocking = "安全门未关闭";
+            }
+            else if (gratingBlocked == true)
+            {
+                blocking = "安全光栅被遮挡";
+            }
 
             return new SafetySample
             {

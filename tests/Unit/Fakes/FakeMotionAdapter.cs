@@ -1185,6 +1185,14 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         {
             blocking = "安全回路断开";
         }
+        else if (_config.IsDoorEnable && doorConfigured && DoorOpen)
+        {
+            blocking = "安全门未关闭";
+        }
+        else if (_config.IsGratingEnable && gratingConfigured && GratingBlocked)
+        {
+            blocking = "安全光栅被遮挡";
+        }
 
         return new SafetySample
         {
