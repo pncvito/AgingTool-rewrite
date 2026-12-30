@@ -400,20 +400,24 @@ public sealed class DebugService : IDebugService
                     maxTravel,
                     cancellationToken)
                 .ConfigureAwait(false);
-            Audit("寻限位", axisName, result.Success, result.Message);
+            if (!result.Success)
+            {
+                Audit("寻找限位", axisName, false, result.Message);
+            }
+
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             var cancelled = FindTravelResult.Fail("已取消。");
-            Audit("寻限位", axisName, false, cancelled.Message);
+            Audit("寻找限位", axisName, false, cancelled.Message);
             return cancelled;
         }
         catch (Exception ex)
         {
             _log.Error(ex, "寻限位失败。");
             var failed = FindTravelResult.Fail(string.IsNullOrWhiteSpace(ex.Message) ? "寻限位失败。" : ex.Message);
-            Audit("寻限位", axisName, false, failed.Message);
+            Audit("寻找限位", axisName, false, failed.Message);
             return failed;
         }
     }
@@ -744,12 +748,30 @@ public sealed class DebugService : IDebugService
             message += saveNote;
         }
 
+        // 配方页整批寻限位直接走这里，成功结果也要立刻记操作日志，回起点失败时这条仍保留。
+        AuditFindTravelSuccess(axisName, safetyDistance, maxTravel, negative, positive, start, end, saveNote);
+
         return FindTravelResult.Ok(
             min,
             max,
             Math.Round(start, 3),
             Math.Round(end, 3),
             message);
+    }
+
+    private void AuditFindTravelSuccess(
+        string axisName,
+        double safetyDistance,
+        double maxTravel,
+        double negative,
+        double positive,
+        double start,
+        double end,
+        string? saveNote)
+    {
+        var detail =
+            $"{axisName}，安全距离 {safetyDistance:0.###}，最大寻找行程 {maxTravel:0.###}；负限位 {negative:0.###}，正限位 {positive:0.###}，起点 {start:0.###}，终点 {end:0.###}{saveNote}";
+        Audit("寻找限位", detail, true, null);
     }
 
     /// <summary>

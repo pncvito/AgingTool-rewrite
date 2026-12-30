@@ -61,9 +61,13 @@ public class DebugServiceTests
         Assert.Equal(-38, found.Start);
         Assert.Equal(58, found.End);
         Assert.Contains("软行程保存失败", found.Message, StringComparison.Ordinal);
-        var entry = Assert.Single(log.Entries, item => item.Action == "寻限位");
+        var entry = Assert.Single(log.Entries, item => item.Action == "寻找限位");
+        Assert.Equal("手动调试", entry.Category);
         Assert.True(entry.Success);
         Assert.Contains("软行程保存失败", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("安全距离 2", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("起点 -38", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("终点 58", entry.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -94,6 +98,43 @@ public class DebugServiceTests
         Assert.Equal(-38, reported!.Start);
         Assert.Equal(58, reported.End);
         Assert.Equal(-38, world.Motion.GetAxisStatus("AbsAxis")!.CommandPosition);
+    }
+
+    [Fact]
+    public async Task Batch_find_travel_logs_each_successful_seek_including_the_save_failure_note()
+    {
+        var log = new RecordingOperationLog();
+        await using var world = await DebugWorld.CreateAsync(operationLog: log);
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40, 60);
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Directory.CreateDirectory(world.TravelPath);
+
+        var result = await world.Debug.RunFindTravelBatchAsync(
+            new FindTravelBatchRequest
+            {
+                SafetyDistance = 2,
+                MaxTravel = 1000,
+                Steps =
+                [
+                    new FindTravelBatchStep
+                    {
+                        Targets = [new FindTravelTarget { AxisName = "AbsAxis", SpeedName = "Move" }],
+                    },
+                ],
+            });
+
+        Assert.True(result.Success, result.Message);
+        var entry = Assert.Single(log.Entries, item => item.Action == "寻找限位" && item.Success);
+        Assert.Equal("手动调试", entry.Category);
+        Assert.Contains("AbsAxis", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("安全距离 2", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("最大寻找行程 1000", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("负限位 -40", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("正限位 60", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("起点 -38", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("终点 58", entry.Detail, StringComparison.Ordinal);
+        Assert.Contains("软行程保存失败", entry.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
