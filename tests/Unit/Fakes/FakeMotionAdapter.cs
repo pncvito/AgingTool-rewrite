@@ -138,6 +138,9 @@ public sealed class FakeMotionAdapter : IMotionAdapter
 
     public bool FailCylinderMoves { get; set; }
 
+    /// <summary>只让伸出失败，预检缩回复位仍可通过。</summary>
+    public bool FailCylinderExtend { get; set; }
+
     public bool FailSearch { get; set; }
 
     /// <summary>点动中读取状态时立刻走到行程端并置限位。寻限位测试打开它。</summary>
@@ -1241,7 +1244,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return OperationResult.Fail($"气缸不存在：{cylinderName}");
         }
 
-        if (FailCylinderMoves && waitForSensor)
+        if ((FailCylinderMoves || (FailCylinderExtend && extend)) && waitForSensor)
         {
             cylinder.Error = "气缸动作失败。";
             return OperationResult.Fail(cylinder.Error);
