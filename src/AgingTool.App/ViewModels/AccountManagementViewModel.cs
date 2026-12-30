@@ -222,6 +222,12 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
             return;
         }
 
+        if (_auth.Current is null)
+        {
+            ShowPasswordError("请先登录。");
+            return;
+        }
+
         PasswordErrorText = "";
         if (string.IsNullOrEmpty(CurrentPassword))
         {
@@ -517,8 +523,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
 
     private void RefreshFromAuth()
     {
-        CanManageAccounts = _auth.Current?.Role == UserRole.Admin
-            && _auth.HasPermission(Permission.ManageAccounts);
+        CanManageAccounts = HasManagePermission();
         if (CanManageAccounts)
         {
             ReloadAccounts();
@@ -558,22 +563,28 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
     }
 
+    private bool HasManagePermission() =>
+        _auth.Current?.Role == UserRole.Admin
+        && _auth.HasPermission(Permission.ManageAccounts);
+
     private bool EnsureAdmin()
     {
-        if (CanManageAccounts)
+        if (HasManagePermission())
         {
+            CanManageAccounts = true;
             return true;
         }
 
+        CanManageAccounts = false;
         ShowAdminError(AdminRequiredMessage);
         return false;
     }
 
-    private bool CanManage() => !_busy && CanManageAccounts;
+    private bool CanManage() => !_busy && HasManagePermission();
 
     private bool CanManageSelected() => CanManage() && SelectedAccount is not null;
 
-    private bool CanRun() => !_busy;
+    private bool CanRun() => !_busy && _auth.Current is not null;
 
     private bool IsCurrentUser(string userName) =>
         _auth.Current is not null

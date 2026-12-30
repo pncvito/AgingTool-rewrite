@@ -1,3 +1,4 @@
+using AgingTool.Shared.Contracts.Auth;
 using Prism.Regions;
 
 namespace AgingTool.App.Navigation;
@@ -5,17 +6,28 @@ namespace AgingTool.App.Navigation;
 public sealed class PrismRegionNavigator : IRegionNavigator
 {
     private readonly IRegionManager _regionManager;
+    private readonly IAuthService _auth;
 
-    public PrismRegionNavigator(IRegionManager regionManager)
+    public PrismRegionNavigator(IRegionManager regionManager, IAuthService auth)
     {
         _regionManager = regionManager ?? throw new ArgumentNullException(nameof(regionManager));
+        _auth = auth ?? throw new ArgumentNullException(nameof(auth));
     }
 
-    public void RequestNavigate(string regionName, string viewName)
+    public bool RequestNavigate(string regionName, string viewName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(regionName);
         ArgumentException.ThrowIfNullOrWhiteSpace(viewName);
+
+        // Guard the destination here. Prism ConfirmNavigationRequest is invoked
+        // on the currently active view, and not at all when the region is empty.
+        if (!ContentNavigationGuard.AllowsRegionTarget(_auth, regionName, viewName))
+        {
+            return false;
+        }
+
         _regionManager.RequestNavigate(regionName, viewName);
+        return true;
     }
 
     public void Clear(string regionName)

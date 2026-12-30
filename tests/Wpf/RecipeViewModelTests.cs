@@ -541,7 +541,7 @@ public class RecipeViewModelTests
         var region = new FakeRegion(RegionNames.ContentRegion);
         manager.Regions.Add(region);
         region.Add(new ViewHost { DataContext = harness.ViewModel });
-        new PrismRegionNavigator(manager).Clear(RegionNames.ContentRegion);
+        new PrismRegionNavigator(manager, harness.Auth).Clear(RegionNames.ContentRegion);
 
         Assert.False(harness.ViewModel.IsListening);
         harness.Engine.SetState(AgingEngineState.Idle);

@@ -141,14 +141,15 @@ public class RunMonitorViewModelTests
     }
 
     [Theory]
-    [InlineData(UserRole.Operator, AgingEngineState.Idle, true)]
+    [InlineData(UserRole.Operator, AgingEngineState.Idle, false)]
     [InlineData(UserRole.Engineer, AgingEngineState.Idle, false)]
     [InlineData(UserRole.Admin, AgingEngineState.Stopped, false)]
+    [InlineData(UserRole.Operator, AgingEngineState.Running, true)]
     [InlineData(UserRole.Engineer, AgingEngineState.Running, true)]
     [InlineData(UserRole.Admin, AgingEngineState.Prechecking, true)]
     [InlineData(UserRole.Admin, AgingEngineState.Paused, true)]
     [InlineData(UserRole.Engineer, AgingEngineState.Stopping, true)]
-    public void Line_station_is_read_only_for_operator_or_while_aging(
+    public void Line_station_is_editable_for_every_role_when_not_aging(
         UserRole role,
         AgingEngineState state,
         bool readOnly)
@@ -159,6 +160,19 @@ public class RunMonitorViewModelTests
 
         Assert.Equal(readOnly, harness.ViewModel.IsLineStationReadOnly);
         Assert.Equal(!readOnly, harness.ViewModel.SaveLineStationCommand.CanExecute());
+    }
+
+    [Fact]
+    public async Task Operator_can_save_line_station_when_idle()
+    {
+        using var harness = Harness.Create(UserRole.Operator);
+        harness.Reports.LineStation = "L1";
+        harness.ViewModel.OnNavigatedTo(null!);
+
+        Assert.False(harness.ViewModel.IsLineStationReadOnly);
+        harness.ViewModel.LineStation = "L2-S3";
+        await harness.ViewModel.SaveLineStationAsync();
+        Assert.Equal("L2-S3", harness.Reports.LineStation);
     }
 
     [Fact]

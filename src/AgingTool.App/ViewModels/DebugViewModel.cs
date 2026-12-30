@@ -810,7 +810,15 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
     private void ExecuteClearAllFaults() => _ = ClearAllFaultsAsync();
 
-    private void ExecuteRefresh() => RefreshLive();
+    private void ExecuteRefresh()
+    {
+        if (!EnsurePermission())
+        {
+            return;
+        }
+
+        RefreshLive();
+    }
 
     private void ExecuteHome(DebugAxisRowViewModel axis) => _ = HomeAsync(axis);
 
@@ -834,7 +842,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
     private bool CanStop() => !_disposed && HasManualDebugPermission;
 
-    private bool CanRefresh() => !_disposed;
+    private bool CanRefresh() => !_disposed && HasManualDebugPermission;
 
     private bool CanClearFaults() => CanOperate && !_busy && MotionAllowed;
 

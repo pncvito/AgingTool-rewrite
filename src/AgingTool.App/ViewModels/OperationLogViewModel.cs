@@ -13,7 +13,7 @@ namespace AgingTool.App.ViewModels;
 /// <summary>
 /// 操作日志页。筛选后查询；界面最多显示最新 1000 条；导出当前筛选的全量 CSV（SPEC FR-37、§5.7、AC-37.2）。
 /// </summary>
-public sealed class OperationLogViewModel : BindableBase, INavigationAware
+public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const int DisplayLimit = 1000;
 
@@ -25,6 +25,9 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
     private readonly IToastService _toasts;
     private readonly string _programDirectory;
     private readonly TimeProvider _clock;
+    private readonly Action<Action> _dispatch;
+    private readonly Action _authChangedHandler;
+    private bool _disposed;
     private DateTime? _day;
     private string _userName = "";
     private string _category = AllCategoriesLabel;
@@ -41,7 +44,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
         IAuthService auth,
         IDialogs dialogs,
         IToastService toasts)
-        : this(operationLog, auth, dialogs, toasts, AppContext.BaseDirectory, TimeProvider.System)
+        : this(operationLog, auth, dialogs, toasts, AppContext.BaseDirectory, TimeProvider.System, DispatchToUi)
     {
     }
 
@@ -52,6 +55,18 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
         IToastService toasts,
         string programDirectory,
         TimeProvider clock)
+        : this(operationLog, auth, dialogs, toasts, programDirectory, clock, DispatchToUi)
+    {
+    }
+
+    internal OperationLogViewModel(
+        IOperationLog operationLog,
+        IAuthService auth,
+        IDialogs dialogs,
+        IToastService toasts,
+        string programDirectory,
+        TimeProvider clock,
+        Action<Action> dispatch)
     {
         _operationLog = operationLog ?? throw new ArgumentNullException(nameof(operationLog));
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
@@ -60,11 +75,15 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
         ArgumentException.ThrowIfNullOrWhiteSpace(programDirectory);
         _programDirectory = Path.GetFullPath(programDirectory);
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
 
         _day = Today().ToDateTime(TimeOnly.MinValue);
         QueryCommand = new DelegateCommand(Query, CanRun);
         ExportCommand = new DelegateCommand(ExecuteExport, CanRun);
         ResetCommand = new DelegateCommand(ResetFilters, CanRun);
+
+        _authChangedHandler = () => Dispatch(RaiseBusy);
+        _auth.CurrentChanged += _authChangedHandler;
     }
 
     public string Title { get; } = "操作日志";
@@ -149,8 +168,10 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
 
     public void OnNavigatedTo(NavigationContext navigationContext)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         IsActive = true;
         RaisePropertyChanged(nameof(IsActive));
+        RaiseBusy();
         Query();
     }
 
@@ -162,9 +183,20 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
         RaisePropertyChanged(nameof(IsActive));
     }
 
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _auth.CurrentChanged -= _authChangedHandler;
+    }
+
     public void Query()
     {
-        if (_busy)
+        if (_busy || !CanRun())
         {
             return;
         }
@@ -200,7 +232,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
     /// </summary>
     public async Task ExportAsync()
     {
-        if (_busy)
+        if (_busy || !CanRun())
         {
             return;
         }
@@ -258,6 +290,11 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
 
     private void ResetFilters()
     {
+        if (!CanRun())
+        {
+            return;
+        }
+
         Day = Today().ToDateTime(TimeOnly.MinValue);
         UserName = "";
         Category = AllCategoriesLabel;
@@ -305,13 +342,36 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware
         }
     }
 
-    private bool CanRun() => !_busy;
+    private bool CanRun() => !_disposed && !_busy && _auth.HasPermission(Permission.ViewAuditLog);
 
     private void RaiseBusy()
     {
         QueryCommand.RaiseCanExecuteChanged();
         ExportCommand.RaiseCanExecuteChanged();
         ResetCommand.RaiseCanExecuteChanged();
+    }
+
+    private void Dispatch(Action action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _dispatch(action);
+    }
+
+    internal static void DispatchToUi(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.BeginInvoke(action);
     }
 
     private DateOnly Today() => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);

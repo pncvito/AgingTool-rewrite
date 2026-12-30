@@ -24,7 +24,7 @@ public class PrismRegionNavigatorClearTests
         manager.Regions.Add(region);
         region.Add(new ViewHost { DataContext = harness.ViewModel });
 
-        new PrismRegionNavigator(manager).Clear(RegionNames.ContentRegion);
+        new PrismRegionNavigator(manager, SignedInEngineer()).Clear(RegionNames.ContentRegion);
 
         Assert.False(harness.Timer.IsRunning);
         Assert.False(harness.ViewModel.IsCoordinatePolling);
@@ -39,6 +39,13 @@ public class PrismRegionNavigatorClearTests
         });
         Assert.DoesNotContain(harness.ViewModel.Logs, row => row.Message == "after-clear");
         Assert.Throws<ObjectDisposedException>(() => harness.ViewModel.OnNavigatedTo(null!));
+    }
+
+    private static FakeAuthService SignedInEngineer()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("engineer", UserRole.Engineer);
+        return auth;
     }
 
     private sealed class MonitorHarness : IDisposable

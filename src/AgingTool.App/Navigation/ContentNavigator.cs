@@ -19,11 +19,7 @@ public sealed class ContentNavigator : IContentNavigator
 
     public string? CurrentView { get; private set; }
 
-    public bool CanNavigate(string viewName)
-    {
-        var item = NavigationCatalog.Find(viewName);
-        return item is not null && _auth.HasPermission(item.RequiredPermission);
-    }
+    public bool CanNavigate(string viewName) => ContentNavigationGuard.Allows(_auth, viewName);
 
     public bool Navigate(string viewName)
     {
@@ -32,7 +28,11 @@ public sealed class ContentNavigator : IContentNavigator
             return false;
         }
 
-        _regions.RequestNavigate(RegionNames.ContentRegion, viewName);
+        if (!_regions.RequestNavigate(RegionNames.ContentRegion, viewName))
+        {
+            return false;
+        }
+
         CurrentView = viewName;
         return true;
     }

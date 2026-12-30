@@ -607,6 +607,7 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
 
     private bool CanStop() =>
         !_disposed
+        && _auth.Current is not null
         && (_homing || IsAgingActive(_engine.State));
 
     private bool CanHome() =>
@@ -624,8 +625,8 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
             return false;
         }
 
-        var role = _auth.Current?.Role;
-        return role is UserRole.Engineer or UserRole.Admin;
+        // SPEC §2: every logged-in role, including Operator, may edit line/station when not aging.
+        return _auth.HasPermission(Permission.ViewStatus);
     }
 
     private async Task<bool> TryGuideHomingAsync()

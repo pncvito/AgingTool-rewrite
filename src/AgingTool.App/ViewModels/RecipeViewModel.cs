@@ -469,6 +469,11 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
     {
         if (!CanLoad())
         {
+            if (!_auth.HasPermission(Permission.EditRecipe))
+            {
+                _dialogs.Inform("当前用户没有编辑老化配置的权限。");
+            }
+
             return;
         }
 
@@ -651,7 +656,8 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
         !_disposed
         && !_busy
         && !_findingTravel
-        && !IsAgingActive(_engine.State);
+        && !IsAgingActive(_engine.State)
+        && _auth.HasPermission(Permission.EditRecipe);
 
     private bool CanMoveStep(RecipeStepViewModel? step) => CanEdit() && step is not null && Steps.Contains(step);
 
