@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Audit;
@@ -19,7 +20,7 @@ namespace AgingTool.App.ViewModels;
 /// 历史记录页。默认最近 30 天，可按操作员过滤；界面最多显示最新 200 条；
 /// 导出为筛选全量 CSV（SPEC FR-35、§5.6、AC-35.*）。
 /// </summary>
-public sealed class HistoryViewModel : BindableBase, INavigationAware
+public sealed class HistoryViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
 {
     public const int DefaultDays = 30;
 
@@ -35,6 +36,9 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
     private readonly IToastService _toasts;
     private readonly IFileSaveDialog _fileSave;
     private readonly TimeProvider _clock;
+    private readonly Action<Action> _dispatch;
+    private readonly Action _authChangedHandler;
+    private bool _disposed;
     private DateTime? _fromDate;
     private DateTime? _toDate;
     private string _operatorName = AllOperatorsLabel;
@@ -61,7 +65,8 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
             dialogs,
             toasts,
             fileSave,
-            TimeProvider.System)
+            TimeProvider.System,
+            DispatchToUi)
     {
     }
 
@@ -74,6 +79,20 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
         IToastService toasts,
         IFileSaveDialog fileSave,
         TimeProvider clock)
+        : this(history, reports, auth, operationLog, dialogs, toasts, fileSave, clock, DispatchToUi)
+    {
+    }
+
+    internal HistoryViewModel(
+        IHistoryService history,
+        IBurnInReportService reports,
+        IAuthService auth,
+        IOperationLog operationLog,
+        IDialogs dialogs,
+        IToastService toasts,
+        IFileSaveDialog fileSave,
+        TimeProvider clock,
+        Action<Action> dispatch)
     {
         _history = history ?? throw new ArgumentNullException(nameof(history));
         _reports = reports ?? throw new ArgumentNullException(nameof(reports));
@@ -83,12 +102,16 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
         _toasts = toasts ?? throw new ArgumentNullException(nameof(toasts));
         _fileSave = fileSave ?? throw new ArgumentNullException(nameof(fileSave));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
 
         ApplyDefaultDates();
         QueryCommand = new DelegateCommand(Query, CanRun);
         ShowAllCommand = new DelegateCommand(ShowAll, CanRun);
         GenerateReportCommand = new DelegateCommand(ExecuteGenerateReport, CanRun);
         ExportCommand = new DelegateCommand(ExecuteExport, CanRun);
+
+        _authChangedHandler = () => Dispatch(RaiseBusy);
+        _auth.CurrentChanged += _authChangedHandler;
     }
 
     public string Title { get; } = "历史记录";
@@ -155,13 +178,18 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
 
     public void OnNavigatedTo(NavigationContext navigationContext)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         IsActive = true;
         RaisePropertyChanged(nameof(IsActive));
         RaisePropertyChanged(nameof(LineStation));
+        RaiseBusy();
         Query();
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
+
+    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
+        ContentNavigationGuard.Confirm(_auth, ViewNames.History, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {
@@ -169,9 +197,20 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
         RaisePropertyChanged(nameof(IsActive));
     }
 
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _auth.CurrentChanged -= _authChangedHandler;
+    }
+
     public void Query()
     {
-        if (_busy)
+        if (_busy || !CanRun())
         {
             return;
         }
@@ -209,7 +248,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
     /// </summary>
     public async Task GenerateReportAsync()
     {
-        if (_busy)
+        if (_busy || !CanRun())
         {
             return;
         }
@@ -260,7 +299,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
     /// </summary>
     public async Task ExportAsync()
     {
-        if (_busy)
+        if (_busy || !CanRun())
         {
             return;
         }
@@ -326,6 +365,11 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
 
     private void ShowAll()
     {
+        if (!CanRun())
+        {
+            return;
+        }
+
         ApplyDefaultDates();
         OperatorName = AllOperatorsLabel;
         Query();
@@ -488,7 +532,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
         }
     }
 
-    private bool CanRun() => !_busy;
+    private bool CanRun() => !_disposed && !_busy && _auth.HasPermission(Permission.ViewStatus);
 
     private void RaiseBusy()
     {
@@ -496,6 +540,29 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware
         ShowAllCommand.RaiseCanExecuteChanged();
         GenerateReportCommand.RaiseCanExecuteChanged();
         ExportCommand.RaiseCanExecuteChanged();
+    }
+
+    private void Dispatch(Action action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _dispatch(action);
+    }
+
+    internal static void DispatchToUi(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        dispatcher.BeginInvoke(action);
     }
 
     private DateOnly Today() => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Auth;
 using Prism.Commands;
@@ -11,7 +12,7 @@ namespace AgingTool.App.ViewModels;
 /// 账号管理页。所有登录用户可改自己的密码；管理员可查看列表并添加、删除、重置他人密码
 /// （SPEC FR-08、§5.8、AC-08.1）。
 /// </summary>
-public sealed class AccountManagementViewModel : BindableBase, INavigationAware, IDisposable
+public sealed class AccountManagementViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
 {
     public const string PasswordMismatchMessage = "两次输入的新密码不一致。";
 
@@ -195,6 +196,9 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
+        ContentNavigationGuard.Confirm(_auth, ViewNames.Accounts, continuationCallback);
+
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {
         StopListening();
@@ -219,6 +223,12 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
     {
         if (_busy)
         {
+            return;
+        }
+
+        if (_auth.Current is null)
+        {
+            ShowPasswordError("请先登录。");
             return;
         }
 
@@ -517,8 +527,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
 
     private void RefreshFromAuth()
     {
-        CanManageAccounts = _auth.Current?.Role == UserRole.Admin
-            && _auth.HasPermission(Permission.ManageAccounts);
+        CanManageAccounts = HasManagePermission();
         if (CanManageAccounts)
         {
             ReloadAccounts();
@@ -558,22 +567,28 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
     }
 
+    private bool HasManagePermission() =>
+        _auth.Current?.Role == UserRole.Admin
+        && _auth.HasPermission(Permission.ManageAccounts);
+
     private bool EnsureAdmin()
     {
-        if (CanManageAccounts)
+        if (HasManagePermission())
         {
+            CanManageAccounts = true;
             return true;
         }
 
+        CanManageAccounts = false;
         ShowAdminError(AdminRequiredMessage);
         return false;
     }
 
-    private bool CanManage() => !_busy && CanManageAccounts;
+    private bool CanManage() => !_busy && HasManagePermission();
 
     private bool CanManageSelected() => CanManage() && SelectedAccount is not null;
 
-    private bool CanRun() => !_busy;
+    private bool CanRun() => !_busy && _auth.Current is not null;
 
     private bool IsCurrentUser(string userName) =>
         _auth.Current is not null

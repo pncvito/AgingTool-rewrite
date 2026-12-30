@@ -86,6 +86,37 @@ public class NavigationPermissionTests
         var vm = CreateShell(UserRole.Admin);
         Assert.Equal("管理员", vm.RoleText);
         Assert.Equal("admin（管理员）", vm.UserDisplay);
+        Assert.True(Item(vm, ViewNames.Debug).IsEnabled);
+        Assert.True(Item(vm, ViewNames.Recipe).IsEnabled);
+        Assert.True(Item(vm, ViewNames.Accounts).IsEnabled);
+    }
+
+    [Theory]
+    [InlineData(UserRole.Engineer)]
+    [InlineData(UserRole.Admin)]
+    public void Engineer_and_admin_can_open_every_content_page(UserRole role)
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn(role == UserRole.Admin ? "admin" : "eng", role);
+        var navigator = new ContentNavigator(auth, new FakeRegionNavigator());
+
+        Assert.All(NavigationCatalog.Items, item => Assert.True(navigator.CanNavigate(item.ViewName)));
+        Assert.All(NavigationCatalog.Items, item => Assert.True(ContentNavigationGuard.Allows(auth, item.ViewName)));
+    }
+
+    [Fact]
+    public void Direct_navigation_guard_blocks_operator_from_debug_and_recipe()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("op", UserRole.Operator);
+
+        Assert.False(ContentNavigationGuard.Allows(auth, ViewNames.Debug));
+        Assert.False(ContentNavigationGuard.Allows(auth, ViewNames.Recipe));
+        Assert.True(ContentNavigationGuard.Allows(auth, ViewNames.Monitor));
+        Assert.True(ContentNavigationGuard.Allows(auth, ViewNames.History));
+        Assert.True(ContentNavigationGuard.Allows(auth, ViewNames.OperationLog));
+        Assert.True(ContentNavigationGuard.Allows(auth, ViewNames.Accounts));
+        Assert.False(ContentNavigationGuard.Allows(auth, ViewNames.BoardPanel));
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
+using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts;
@@ -19,7 +20,7 @@ namespace AgingTool.App.ViewModels;
 /// 老化配置页。步骤编辑、即时校验、寻限位、老化中只读、加载放弃确认与合并保存
 /// （SPEC FR-19–22、§5.5、AC-19.*、AC-21 UI 提示）。
 /// </summary>
-public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposable
+public sealed class RecipeViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
 {
     public const string DiscardUnsavedConfirmMessage =
         "当前有未保存的修改，是否放弃并重新加载配置？";
@@ -387,6 +388,9 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
 
+    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
+        ContentNavigationGuard.Confirm(_auth, ViewNames.Recipe, continuationCallback);
+
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {
         StopListening();
@@ -469,6 +473,11 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
     {
         if (!CanLoad())
         {
+            if (!_auth.HasPermission(Permission.EditRecipe))
+            {
+                _dialogs.Inform("当前用户没有编辑老化配置的权限。");
+            }
+
             return;
         }
 
@@ -651,7 +660,8 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
         !_disposed
         && !_busy
         && !_findingTravel
-        && !IsAgingActive(_engine.State);
+        && !IsAgingActive(_engine.State)
+        && _auth.HasPermission(Permission.EditRecipe);
 
     private bool CanMoveStep(RecipeStepViewModel? step) => CanEdit() && step is not null && Steps.Contains(step);
 

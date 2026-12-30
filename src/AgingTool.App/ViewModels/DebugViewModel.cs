@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
+using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Auth;
@@ -17,7 +18,7 @@ namespace AgingTool.App.ViewModels;
 /// 页面可见时约 0.2s 刷新，离开停止（SPEC FR-23–25、§5.4、AC-23.*）。
 /// 界面没有暂停按钮，也没有软件急停按钮。
 /// </summary>
-public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
+public sealed class DebugViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
 {
     public const string OperatorDeniedMessage = "当前用户没有手动调试权限。";
 
@@ -356,6 +357,9 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
+
+    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
+        ContentNavigationGuard.Confirm(_auth, ViewNames.Debug, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {
@@ -810,7 +814,15 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
     private void ExecuteClearAllFaults() => _ = ClearAllFaultsAsync();
 
-    private void ExecuteRefresh() => RefreshLive();
+    private void ExecuteRefresh()
+    {
+        if (!EnsurePermission())
+        {
+            return;
+        }
+
+        RefreshLive();
+    }
 
     private void ExecuteHome(DebugAxisRowViewModel axis) => _ = HomeAsync(axis);
 
@@ -834,7 +846,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
     private bool CanStop() => !_disposed && HasManualDebugPermission;
 
-    private bool CanRefresh() => !_disposed;
+    private bool CanRefresh() => !_disposed && HasManualDebugPermission;
 
     private bool CanClearFaults() => CanOperate && !_busy && MotionAllowed;
 
