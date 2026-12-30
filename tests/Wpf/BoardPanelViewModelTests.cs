@@ -111,6 +111,35 @@ public class BoardPanelViewModelTests
         Assert.Contains(harness.Log.Recorded, entry => entry.Action == "复位板卡" && entry.Success);
     }
 
+    [Fact]
+    public async Task Reset_stays_resetting_while_adapter_reconnects_internally()
+    {
+        using var harness = Harness.Create();
+        harness.Motion.Connect();
+        harness.Motion.ResetHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var reset = harness.Hardware.ResetBoardAsync();
+        await WaitUntilAsync(() => harness.Motion.ConnectionState == MotionConnectionState.Resetting);
+
+        foreach (var adapterState in new[]
+                 {
+                     MotionConnectionState.Resetting,
+                     MotionConnectionState.Disconnected,
+                     MotionConnectionState.Connecting,
+                 })
+        {
+            harness.Motion.SetConnectionState(adapterState);
+            Assert.Equal(MotionConnectionState.Resetting, harness.Hardware.State);
+            Assert.Equal("复位中", harness.Board.ConnectionStatus);
+            Assert.Equal("复位中", harness.Shell.BoardStatusText);
+        }
+
+        harness.Motion.ResetHold.SetResult();
+        harness.Motion.SetConnectionState(MotionConnectionState.Connected);
+        await reset;
+        Assert.Equal(MotionConnectionState.Connected, harness.Hardware.State);
+    }
+
     [Theory]
     [InlineData(AgingEngineState.Prechecking)]
     [InlineData(AgingEngineState.Running)]

@@ -335,6 +335,49 @@ public class ExitSwitchShutdownProtectionTests
     }
 
     [Fact]
+    public async Task Machine_busy_probe_covers_reset_reconnect_phase_and_service_cancel()
+    {
+        var engine = new FakeAgingEngine();
+        var motion = new FakeMotionAdapter();
+        motion.Connect();
+        var debug = new FakeDebugService();
+        var gate = new BoardOperationGate();
+        var hardware = new HardwareConnectionService(motion, engine, debug, gate);
+        var probe = new MachineBusyProbe(engine, motion, debug, gate, hardware);
+        motion.ResetHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var reset = hardware.ResetBoardAsync();
+        await WaitUntilResettingAsync(motion);
+        Assert.True(probe.IsBoardResetting);
+
+        motion.SetConnectionState(MotionConnectionState.Disconnected);
+        Assert.True(probe.IsBoardResetting);
+        motion.SetConnectionState(MotionConnectionState.Connecting);
+        Assert.True(probe.IsBoardResetting);
+        Assert.Equal(MotionConnectionState.Resetting, hardware.State);
+
+        hardware.RequestCancelReset();
+        var result = await reset;
+        Assert.False(result.Ok);
+        Assert.False(probe.IsBoardResetting);
+    }
+
+    private static async Task WaitUntilResettingAsync(FakeMotionAdapter motion)
+    {
+        for (var i = 0; i < 50; i++)
+        {
+            if (motion.ConnectionState == MotionConnectionState.Resetting)
+            {
+                return;
+            }
+
+            await Task.Delay(20);
+        }
+
+        Assert.Equal(MotionConnectionState.Resetting, motion.ConnectionState);
+    }
+
+    [Fact]
     public void Close_during_wrap_up_is_cancelled_unless_exit_was_approved()
     {
         Assert.True(ShellClosePolicy.ShouldCancelClose(

@@ -68,16 +68,18 @@ public sealed class HardwareConnectionService
     {
         get
         {
-            if (_board.Current == BoardOperation.Connecting
-                || _motion.ConnectionState == MotionConnectionState.Connecting)
-            {
-                return MotionConnectionState.Connecting;
-            }
-
+            // Reset reconnects internally (Disconnect / Connect). Keep Resetting for the
+            // whole gate occupancy so the UI and T28 do not flash 连接中.
             if (_board.Current == BoardOperation.Resetting
                 || _motion.ConnectionState == MotionConnectionState.Resetting)
             {
                 return MotionConnectionState.Resetting;
+            }
+
+            if (_board.Current == BoardOperation.Connecting
+                || _motion.ConnectionState == MotionConnectionState.Connecting)
+            {
+                return MotionConnectionState.Connecting;
             }
 
             return _motion.IsConnected
@@ -219,7 +221,10 @@ public sealed class HardwareConnectionService
         }
 
         var cts = new CancellationTokenSource();
-        var run = RunResetBoardAsync(cts.Token);
+        // Cold task: register CTS and the unwrapped task under the lock before any work starts,
+        // so exit cannot miss an in-flight reset.
+        var cold = new Task<Task<(bool Ok, string Message)>>(() => RunResetBoardAsync(cts.Token));
+        var run = cold.Unwrap();
         lock (_opLock)
         {
             if (_exiting)
@@ -234,6 +239,7 @@ public sealed class HardwareConnectionService
         }
 
         RaiseStateChanged();
+        cold.Start(TaskScheduler.Default);
         try
         {
             return await run.ConfigureAwait(false);
@@ -261,6 +267,28 @@ public sealed class HardwareConnectionService
 
     public Task CancelAndWaitConnectAsync() => CancelAndWaitAsync(reset: false, ConnectWait);
 
+    /// <summary>
+    /// Cancels the service reset token and the adapter reset. Safe before the adapter CTS exists.
+    /// </summary>
+    public void RequestCancelReset()
+    {
+        CancellationTokenSource? cts;
+        lock (_opLock)
+        {
+            cts = _resetCts;
+        }
+
+        try
+        {
+            cts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _motion.CancelReset();
+    }
+
     private async Task RunConnectAsync()
     {
         if (_exiting)
@@ -280,7 +308,8 @@ public sealed class HardwareConnectionService
         }
 
         var cts = new CancellationTokenSource();
-        var run = RunConnectCoreAsync(cts.Token);
+        var cold = new Task<Task>(() => RunConnectCoreAsync(cts.Token));
+        var run = cold.Unwrap();
         lock (_opLock)
         {
             if (_exiting)
@@ -295,6 +324,7 @@ public sealed class HardwareConnectionService
         }
 
         RaiseStateChanged();
+        cold.Start(TaskScheduler.Default);
         try
         {
             await run.ConfigureAwait(false);

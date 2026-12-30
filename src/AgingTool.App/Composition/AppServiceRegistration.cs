@@ -52,7 +52,9 @@ public static class AppServiceRegistration
             new MachineBusyProbe(
                 provider.Resolve<IAgingEngine>(),
                 provider.Resolve<IMotionAdapter>(),
-                provider.Resolve<IDebugService>()));
+                provider.Resolve<IDebugService>(),
+                provider.Resolve<IBoardOperationGate>(),
+                provider.Resolve<HardwareConnectionService>()));
         containerRegistry.RegisterSingleton<IExitProtection>(provider =>
             new ExitProtection(
                 provider.Resolve<IAgingEngine>(),
@@ -61,7 +63,8 @@ public static class AppServiceRegistration
                 provider.Resolve<IOperationLog>(),
                 provider.Resolve<IAuthService>(),
                 debug: provider.Resolve<IDebugService>(),
-                motion: provider.Resolve<IMotionAdapter>()));
+                motion: provider.Resolve<IMotionAdapter>(),
+                hardware: provider.Resolve<HardwareConnectionService>()));
         containerRegistry.RegisterSingleton<ISessionCoordinator>(provider =>
             CreateSessionCoordinator(provider, dispatch));
         containerRegistry.Register<LoginWindowViewModel>(provider =>

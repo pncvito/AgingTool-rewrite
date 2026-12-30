@@ -10,17 +10,29 @@ public sealed class MachineBusyProbe : IMachineBusyProbe
     private readonly IAgingEngine _engine;
     private readonly IMotionAdapter _motion;
     private readonly IDebugService _debug;
+    private readonly IBoardOperationGate? _board;
+    private readonly HardwareConnectionService? _hardware;
 
-    public MachineBusyProbe(IAgingEngine engine, IMotionAdapter motion, IDebugService debug)
+    public MachineBusyProbe(
+        IAgingEngine engine,
+        IMotionAdapter motion,
+        IDebugService debug,
+        IBoardOperationGate? board = null,
+        HardwareConnectionService? hardware = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _motion = motion ?? throw new ArgumentNullException(nameof(motion));
         _debug = debug ?? throw new ArgumentNullException(nameof(debug));
+        _board = board;
+        _hardware = hardware;
     }
 
     public bool IsAgingInProgress => IsAgingActive(_engine.State);
 
-    public bool IsBoardResetting => _motion.ConnectionState == MotionConnectionState.Resetting;
+    public bool IsBoardResetting =>
+        _hardware?.State == MotionConnectionState.Resetting
+        || _board?.Current == BoardOperation.Resetting
+        || _motion.ConnectionState == MotionConnectionState.Resetting;
 
     public bool IsHoming => _engine.IsHoming || _debug.IsHoming;
 
