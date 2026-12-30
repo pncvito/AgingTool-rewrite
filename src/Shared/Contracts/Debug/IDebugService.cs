@@ -60,6 +60,12 @@ public sealed record FindTravelResult
 /// </summary>
 public interface IDebugService
 {
+    /// <summary>手动回零进行中。关机拦截需要查询该状态（SPEC FR-14）。</summary>
+    bool IsHoming { get; }
+
+    /// <summary>寻限位进行中。关机拦截需要查询该状态（SPEC FR-14）。</summary>
+    bool IsFindingTravel { get; }
+
     DebugGate GetGate();
 
     /// <summary>相对或绝对运动前查询。点动不查软行程。</summary>
