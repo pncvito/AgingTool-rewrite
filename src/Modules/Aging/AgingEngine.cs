@@ -529,7 +529,7 @@ public sealed class AgingEngine : IAgingEngine
                         break;
                     }
 
-                    if (!_cycleFaultRaised && !IsCancellationFailure(cycle.Message))
+                    if (!_cycleFaultRaised && !IsCycleCancellation(cycle.Message, cancellationToken))
                     {
                         FailCycle(AlarmCode.AxisAlarm, cycle.Message);
                     }
@@ -1393,7 +1393,7 @@ public sealed class AgingEngine : IAgingEngine
         {
             Raise(AlarmCode.AxisAlarm, AlarmSeverity.Critical, reason);
         }
-        else if (!_abortRequested && !_cycleFaultRaised && !IsCancellationFailure(reason))
+        else if (!_abortRequested && !_cycleFaultRaised)
         {
             Raise(AlarmCode.AxisAlarm, AlarmSeverity.Error, reason);
         }
@@ -1403,6 +1403,7 @@ public sealed class AgingEngine : IAgingEngine
 
     private async Task<OperationResult> WrapUpAsync(bool skipFinish)
     {
+        _cycleFaultRaised = false;
         await CloseOutputsAsync().ConfigureAwait(false);
         if (skipFinish || _skipFinishMove || _abortRequested || _config is null || _config.SkipsFinishMove)
         {
@@ -1430,7 +1431,12 @@ public sealed class AgingEngine : IAgingEngine
                 if (!moved.Success)
                 {
                     Log("Error", moved.Message);
-                    return FailIfCycleFault(moved, AlarmCode.AxisAlarm, finishToken);
+                    if (_abortRequested || finishToken.IsCancellationRequested)
+                    {
+                        return moved;
+                    }
+
+                    return FailCycle(AlarmCode.AxisAlarm, moved.Message);
                 }
             }
             catch (OperationCanceledException) when (_abortRequested || finishToken.IsCancellationRequested)
@@ -1990,7 +1996,7 @@ public sealed class AgingEngine : IAgingEngine
 
     private OperationResult FailIfCycleFault(OperationResult result, AlarmCode code, CancellationToken cancellationToken = default)
     {
-        if (result.Success || IsCancellationFailure(result.Message, cancellationToken))
+        if (result.Success || IsCycleCancellation(result.Message, cancellationToken))
         {
             return result;
         }
@@ -1998,9 +2004,11 @@ public sealed class AgingEngine : IAgingEngine
         return FailCycle(code, result.Message);
     }
 
-    private bool IsCancellationFailure(string? message, CancellationToken cancellationToken = default) =>
-        _stopRequested
-        || _abortRequested
+    /// <summary>
+    /// 循环内动作的取消：用户停止会取消运行令牌。收尾在用户停止后仍要执行，不能把 <c>_stopRequested</c> 当成收尾取消。
+    /// </summary>
+    private bool IsCycleCancellation(string? message, CancellationToken cancellationToken) =>
+        _abortRequested
         || cancellationToken.IsCancellationRequested
         || message == AgingReasons.UserStop
         || IsAdapterCancelled(message);

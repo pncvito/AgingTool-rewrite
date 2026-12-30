@@ -622,6 +622,30 @@ public class AgingEngineTests
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
         Assert.Contains("失败", world.Engine.Current.Message, StringComparison.Ordinal);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Wrap_up_failure_after_user_stop_raises_axis_alarm()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.Tasks[0].Axes[0].StartPos = 0;
+        config.Tasks[0].Axes[0].EndPos = 8;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+        world.Motion.FailMovesStartingAt = 2;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call.StartsWith("Move:", StringComparison.Ordinal)));
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.False(world.Alarms.IsActive(AlarmCode.PrecheckFailed));
     }
 
     [Fact(Timeout = 8000)]
