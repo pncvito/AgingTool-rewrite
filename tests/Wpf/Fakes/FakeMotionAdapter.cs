@@ -49,6 +49,32 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
     public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());
 
+    public int CancelResetCalls { get; private set; }
+
+    public bool AllowCancelReset { get; set; } = true;
+
+    public FakeMachineBusyProbe? Busy { get; set; }
+
+    public void CancelReset()
+    {
+        CancelResetCalls++;
+        if (!AllowCancelReset)
+        {
+            return;
+        }
+
+        if (ConnectionState == MotionConnectionState.Resetting)
+        {
+            ConnectionState = MotionConnectionState.Disconnected;
+            ConnectionStateChanged?.Invoke(ConnectionState);
+        }
+
+        if (Busy is not null)
+        {
+            Busy.BoardResetting = false;
+        }
+    }
+
     public void PulseHeartbeat()
     {
     }

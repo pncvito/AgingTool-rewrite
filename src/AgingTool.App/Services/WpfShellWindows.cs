@@ -194,28 +194,25 @@ public sealed class WpfShellWindows : IShellWindows
 
     private void OnMainClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_hidingMain || _exitCloseInProgress)
-        {
-            return;
-        }
-
         var session = _container.Resolve<ISessionCoordinator>();
-        if (session.CanCloseImmediately())
+        if (!ShellClosePolicy.ShouldCancelClose(
+                _hidingMain,
+                session.ExitApproved,
+                _exitCloseInProgress,
+                session.CanCloseImmediately()))
         {
             return;
         }
 
         e.Cancel = true;
-        _ = ConfirmThenCloseAsync(session);
+        if (!_exitCloseInProgress)
+        {
+            _ = ConfirmThenCloseAsync(session);
+        }
     }
 
     private void OnLoginClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (_loginAccepted || _exitCloseInProgress)
-        {
-            return;
-        }
-
         ISessionCoordinator session;
         try
         {
@@ -226,13 +223,20 @@ public sealed class WpfShellWindows : IShellWindows
             return;
         }
 
-        if (session.CanCloseImmediately())
+        if (!ShellClosePolicy.ShouldCancelClose(
+                _loginAccepted,
+                session.ExitApproved,
+                _exitCloseInProgress,
+                session.CanCloseImmediately()))
         {
             return;
         }
 
         e.Cancel = true;
-        _ = ConfirmThenCloseAsync(session);
+        if (!_exitCloseInProgress)
+        {
+            _ = ConfirmThenCloseAsync(session);
+        }
     }
 
     private async Task ConfirmThenCloseAsync(ISessionCoordinator session)

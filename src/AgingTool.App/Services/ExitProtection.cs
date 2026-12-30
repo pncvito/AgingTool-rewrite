@@ -1,23 +1,32 @@
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Contracts.Auth;
+using AgingTool.Shared.Contracts.Debug;
+using AgingTool.Shared.Contracts.Motion;
 
 namespace AgingTool.App.Services;
 
 /// <summary>
-/// Confirms exit or switch-user while aging is running, stops the engine with wrap-up,
-/// and intercepts Windows shutdown/logoff (SPEC FR-14, AC-14.2, AC-14.3).
+/// Confirms exit while aging, board reset, homing, or travel search is in progress,
+/// stops those operations, and intercepts Windows shutdown/logoff (SPEC FR-14).
+/// Switch user does not stop aging; closing the login window does.
 /// </summary>
 public sealed class ExitProtection : IExitProtection
 {
-    internal static readonly TimeSpan HomingStopWait = TimeSpan.FromSeconds(AgingLimits.HomeTimeoutSeconds);
+    internal static readonly TimeSpan MotionStopWait = TimeSpan.FromSeconds(AgingLimits.HomeTimeoutSeconds);
+
+    internal static readonly TimeSpan ResetStopWait = TimeSpan.FromSeconds(50);
 
     private readonly IAgingEngine _engine;
     private readonly IMachineBusyProbe _busy;
     private readonly IDialogs _dialogs;
+    private readonly IDebugService? _debug;
+    private readonly IMotionAdapter? _motion;
     private readonly IOperationLog? _operationLog;
     private readonly IAuthService? _auth;
     private readonly TimeProvider _clock;
+    private readonly TimeSpan _motionStopWait;
+    private readonly TimeSpan _resetStopWait;
     private bool _stopping;
 
     public ExitProtection(
@@ -26,7 +35,11 @@ public sealed class ExitProtection : IExitProtection
         IDialogs dialogs,
         IOperationLog? operationLog = null,
         IAuthService? auth = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        IDebugService? debug = null,
+        IMotionAdapter? motion = null,
+        TimeSpan? motionStopWait = null,
+        TimeSpan? resetStopWait = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _busy = busy ?? throw new ArgumentNullException(nameof(busy));
@@ -34,19 +47,20 @@ public sealed class ExitProtection : IExitProtection
         _operationLog = operationLog;
         _auth = auth;
         _clock = clock ?? TimeProvider.System;
+        _debug = debug;
+        _motion = motion;
+        _motionStopWait = motionStopWait ?? MotionStopWait;
+        _resetStopWait = resetStopWait ?? ResetStopWait;
     }
 
     public bool IsAgingInProgress => _busy.IsAgingInProgress;
 
-    public bool NeedsStopBeforeExit => _busy.IsAgingInProgress || _busy.IsHoming;
+    public bool NeedsStopBeforeExit =>
+        _busy.IsAgingInProgress || _busy.IsBoardResetting || _busy.IsHoming || _busy.IsFindingTravel;
 
     public string? LastSessionEndReason { get; private set; }
 
-    public Task<bool> ConfirmAndStopForExitAsync() =>
-        ConfirmAndStopAsync(ExitProtectionCopy.ExitConfirm, ExitProtectionCopy.StopFailedPrefix);
-
-    public Task<bool> ConfirmAndStopForSwitchUserAsync() =>
-        ConfirmAndStopAsync(ExitProtectionCopy.SwitchUserConfirm, ExitProtectionCopy.SwitchStopFailedPrefix);
+    public Task<bool> ConfirmAndStopForExitAsync() => ConfirmAndStopAsync();
 
     public bool TryCancelSessionEnding()
     {
@@ -108,32 +122,57 @@ public sealed class ExitProtection : IExitProtection
         return false;
     }
 
-    private async Task<bool> ConfirmAndStopAsync(string confirmMessage, string stopFailedPrefix)
+    private async Task<bool> ConfirmAndStopAsync()
     {
         if (_stopping)
         {
             return false;
         }
 
-        if (!_busy.IsAgingInProgress)
+        if (_busy.IsAgingInProgress)
         {
-            if (_busy.IsHoming)
+            if (!_dialogs.Confirm(ExitProtectionCopy.ExitConfirm))
             {
-                return await StopHomingAsync(stopFailedPrefix).ConfigureAwait(true);
+                return false;
             }
 
-            return true;
+            return await StopAgingAsync().ConfigureAwait(true);
         }
 
-        if (!_dialogs.Confirm(confirmMessage))
+        if (_busy.IsBoardResetting)
         {
-            return false;
+            if (!_dialogs.Confirm(ExitProtectionCopy.ResetExitConfirm))
+            {
+                return false;
+            }
+
+            return await StopResetAsync().ConfigureAwait(true);
         }
 
-        return await StopAgingAsync(stopFailedPrefix).ConfigureAwait(true);
+        if (_busy.IsHoming)
+        {
+            if (!_dialogs.Confirm(ExitProtectionCopy.HomeExitConfirm))
+            {
+                return false;
+            }
+
+            return await StopHomingAsync().ConfigureAwait(true);
+        }
+
+        if (_busy.IsFindingTravel)
+        {
+            if (!_dialogs.Confirm(ExitProtectionCopy.FindTravelExitConfirm))
+            {
+                return false;
+            }
+
+            return await StopFindTravelAsync().ConfigureAwait(true);
+        }
+
+        return true;
     }
 
-    private async Task<bool> StopAgingAsync(string stopFailedPrefix)
+    private async Task<bool> StopAgingAsync()
     {
         _stopping = true;
         try
@@ -141,7 +180,7 @@ public sealed class ExitProtection : IExitProtection
             var stopped = await _engine.StopAsync().ConfigureAwait(true);
             if (!stopped.Success && _busy.IsAgingInProgress)
             {
-                _dialogs.Inform(stopFailedPrefix + (string.IsNullOrWhiteSpace(stopped.Message)
+                _dialogs.Inform(ExitProtectionCopy.StopFailedPrefix + (string.IsNullOrWhiteSpace(stopped.Message)
                     ? "停止老化失败。"
                     : stopped.Message));
                 return false;
@@ -149,7 +188,7 @@ public sealed class ExitProtection : IExitProtection
 
             if (_busy.IsAgingInProgress)
             {
-                _dialogs.Inform(stopFailedPrefix + "老化仍在运行。");
+                _dialogs.Inform(ExitProtectionCopy.StopFailedPrefix + "老化仍在运行。");
                 return false;
             }
 
@@ -157,7 +196,7 @@ public sealed class ExitProtection : IExitProtection
         }
         catch (Exception ex)
         {
-            _dialogs.Inform(stopFailedPrefix + ex.Message);
+            _dialogs.Inform(ExitProtectionCopy.StopFailedPrefix + ex.Message);
             return false;
         }
         finally
@@ -166,34 +205,105 @@ public sealed class ExitProtection : IExitProtection
         }
     }
 
-    private async Task<bool> StopHomingAsync(string stopFailedPrefix)
+    private async Task<bool> StopHomingAsync()
     {
         _stopping = true;
         try
         {
+            await StopDebugMotionAsync().ConfigureAwait(true);
             await _engine.StopAsync().ConfigureAwait(true);
-            var started = _clock.GetUtcNow();
-            while (_engine.IsHoming)
+            if (await WaitUntilAsync(() => !_busy.IsHoming, _motionStopWait).ConfigureAwait(true))
             {
-                if (_clock.GetUtcNow() - started >= HomingStopWait)
-                {
-                    _dialogs.Inform(stopFailedPrefix + "回零未能在超时前停止。");
-                    return false;
-                }
-
-                await Task.Delay(AgingLimits.HomePollInterval).ConfigureAwait(true);
+                return true;
             }
 
-            return true;
+            _dialogs.Inform(ExitProtectionCopy.HomeStopFailed);
+            return false;
         }
         catch (Exception ex)
         {
-            _dialogs.Inform(stopFailedPrefix + ex.Message);
+            _dialogs.Inform(ExitProtectionCopy.StopFailedPrefix + ex.Message);
             return false;
         }
         finally
         {
             _stopping = false;
         }
+    }
+
+    private async Task<bool> StopFindTravelAsync()
+    {
+        _stopping = true;
+        try
+        {
+            await StopDebugMotionAsync().ConfigureAwait(true);
+            if (await WaitUntilAsync(() => !_busy.IsFindingTravel, _motionStopWait).ConfigureAwait(true))
+            {
+                return true;
+            }
+
+            _dialogs.Inform(ExitProtectionCopy.FindTravelStopFailed);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _dialogs.Inform(ExitProtectionCopy.StopFailedPrefix + ex.Message);
+            return false;
+        }
+        finally
+        {
+            _stopping = false;
+        }
+    }
+
+    private async Task<bool> StopResetAsync()
+    {
+        _stopping = true;
+        try
+        {
+            // ResetAsync honours cancellation when the adapter exposes CancelReset.
+            // If reset is still running after the bounded wait, exit still proceeds
+            // so the UI is not blocked indefinitely (original ConfirmExit behaviour).
+            _motion?.CancelReset();
+            await WaitUntilAsync(() => !_busy.IsBoardResetting, _resetStopWait).ConfigureAwait(true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _dialogs.Inform(ExitProtectionCopy.StopFailedPrefix + ex.Message);
+            return false;
+        }
+        finally
+        {
+            _stopping = false;
+        }
+    }
+
+    private async Task StopDebugMotionAsync()
+    {
+        if (_debug is null)
+        {
+            return;
+        }
+
+        // StopAllMotorsAsync is not permission-gated, so login-window exit can stop
+        // debug homing or travel search after the user has already signed out.
+        await _debug.StopAllMotorsAsync().ConfigureAwait(true);
+    }
+
+    private async Task<bool> WaitUntilAsync(Func<bool> done, TimeSpan timeout)
+    {
+        var started = _clock.GetUtcNow();
+        while (!done())
+        {
+            if (_clock.GetUtcNow() - started >= timeout)
+            {
+                return false;
+            }
+
+            await Task.Delay(AgingLimits.HomePollInterval).ConfigureAwait(true);
+        }
+
+        return true;
     }
 }

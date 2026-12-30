@@ -5,9 +5,10 @@ namespace AgingTool.App.Services;
 
 /// <summary>
 /// Startup shows the login window first. Successful login shows the main window.
-/// Switch user and idle lock sign out, clear <c>ContentRegion</c>, and return to login.
-/// Idle lock leaves aging running (SPEC FR-07). Exit and switch user stop aging after
-/// confirmation when a run is in progress (SPEC FR-14).
+/// Switch user and idle lock sign out, clear <c>ContentRegion</c>, and return to login
+/// with aging still running (SPEC FR-07). Closing the login or main window while aging,
+/// reset, homing, or travel search is in progress asks for confirmation and then stops
+/// the operation (SPEC FR-14).
 /// </summary>
 public sealed class SessionCoordinator : ISessionCoordinator
 {
@@ -100,14 +101,7 @@ public sealed class SessionCoordinator : ISessionCoordinator
             return;
         }
 
-        if (_exitProtection.IsAgingInProgress)
-        {
-            if (!await _exitProtection.ConfirmAndStopForSwitchUserAsync().ConfigureAwait(true))
-            {
-                return;
-            }
-        }
-        else if (!_dialogs.Confirm(LoginCopy.SwitchUserConfirm))
+        if (!_dialogs.Confirm(LoginCopy.SwitchUserConfirm))
         {
             return;
         }

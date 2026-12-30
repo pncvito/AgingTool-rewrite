@@ -67,27 +67,7 @@ public class ExitSwitchShutdownProtectionTests
     }
 
     [Fact]
-    public async Task Switch_user_while_running_cancel_keeps_session_and_aging()
-    {
-        using var world = ProtectionWorld.Create();
-        world.SignInAndShowMain();
-        await world.Engine.StartAsync();
-        world.Dialogs.NextConfirmResult = false;
-
-        await world.Session.SwitchUserAsync();
-
-        Assert.Contains(ExitProtectionCopy.SwitchUserConfirm, world.Dialogs.Confirms);
-        Assert.DoesNotContain(LoginCopy.SwitchUserConfirm, world.Dialogs.Confirms);
-        Assert.Equal(0, world.Engine.StopCalls);
-        Assert.Equal(AgingEngineState.Running, world.Engine.State);
-        Assert.NotNull(world.Auth.Current);
-        Assert.True(world.Windows.IsMainVisible);
-        Assert.False(world.Windows.IsLoginVisible);
-        Assert.False(world.Windows.ShutdownCalled);
-    }
-
-    [Fact]
-    public async Task Switch_user_while_running_confirm_stops_aging_and_returns_to_login()
+    public async Task Switch_user_while_running_keeps_aging_and_returns_to_login()
     {
         using var world = ProtectionWorld.Create();
         world.SignInAndShowMain();
@@ -96,14 +76,38 @@ public class ExitSwitchShutdownProtectionTests
 
         await world.Session.SwitchUserAsync();
 
-        Assert.Contains(ExitProtectionCopy.SwitchUserConfirm, world.Dialogs.Confirms);
-        Assert.Equal(1, world.Engine.StopCalls);
-        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.Contains(LoginCopy.SwitchUserConfirm, world.Dialogs.Confirms);
+        Assert.Equal(0, world.Engine.StopCalls);
+        Assert.Equal(AgingEngineState.Running, world.Engine.State);
         Assert.Null(world.Auth.Current);
         Assert.True(world.Windows.IsLoginVisible);
         Assert.False(world.Windows.IsMainVisible);
         Assert.False(world.Windows.ShutdownCalled);
+        Assert.False(world.Session.CanCloseImmediately());
         Assert.Contains(RegionNames.ContentRegion, world.Regions.ClearedRegions);
+    }
+
+    [Fact]
+    public async Task Closing_login_after_switch_user_while_aging_asks_to_stop_and_exit()
+    {
+        using var world = ProtectionWorld.Create();
+        world.SignInAndShowMain();
+        await world.Engine.StartAsync();
+        world.Dialogs.NextConfirmResult = true;
+        await world.Session.SwitchUserAsync();
+        world.Dialogs.Confirms.Clear();
+        world.Dialogs.NextConfirmResult = false;
+
+        Assert.False(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.ExitConfirm, world.Dialogs.Confirms);
+        Assert.Equal(AgingEngineState.Running, world.Engine.State);
+        Assert.False(world.Windows.ShutdownCalled);
+
+        world.Dialogs.NextConfirmResult = true;
+        Assert.True(await world.Session.RequestExitAsync());
+        Assert.Equal(1, world.Engine.StopCalls);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.True(world.Windows.ShutdownCalled);
     }
 
     [Fact]
@@ -116,7 +120,6 @@ public class ExitSwitchShutdownProtectionTests
         await world.Session.SwitchUserAsync();
 
         Assert.Contains(LoginCopy.SwitchUserConfirm, world.Dialogs.Confirms);
-        Assert.DoesNotContain(ExitProtectionCopy.SwitchUserConfirm, world.Dialogs.Confirms);
         Assert.Equal(0, world.Engine.StopCalls);
         Assert.True(world.Windows.IsLoginVisible);
         Assert.False(world.Windows.ShutdownCalled);
@@ -279,8 +282,10 @@ public class ExitSwitchShutdownProtectionTests
     public void Confirm_copy_defaults_match_dialog_policy()
     {
         Assert.False(ConfirmDialogPolicy.DefaultResult);
-        Assert.Contains("是否退出？", ExitProtectionCopy.ExitConfirm, StringComparison.Ordinal);
-        Assert.Contains("是否切换用户？", ExitProtectionCopy.SwitchUserConfirm, StringComparison.Ordinal);
+        Assert.Equal("老化正在进行，退出程序会停止本次老化。\n确定退出？", ExitProtectionCopy.ExitConfirm);
+        Assert.Equal("板卡正在复位，退出程序将中断复位并断开板卡。\n确定退出？", ExitProtectionCopy.ResetExitConfirm);
+        Assert.Equal("设备正在执行轴回零，退出程序将中断回零并停止轴。\n确定退出？", ExitProtectionCopy.HomeExitConfirm);
+        Assert.Equal("设备正在自动寻限位，退出程序将中断寻限位并停止轴。\n确定退出？", ExitProtectionCopy.FindTravelExitConfirm);
     }
 
     [Fact]
@@ -306,7 +311,8 @@ public class ExitSwitchShutdownProtectionTests
         Assert.Contains("e.Cancel = true", shell, StringComparison.Ordinal);
 
         var session = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Services", "SessionCoordinator.cs"));
-        Assert.Contains("ConfirmAndStopForSwitchUserAsync", session, StringComparison.Ordinal);
+        Assert.Contains("LoginCopy.SwitchUserConfirm", session, StringComparison.Ordinal);
+        Assert.DoesNotContain("ConfirmAndStopForSwitchUserAsync", session, StringComparison.Ordinal);
         Assert.Contains("LockDueToIdleAsync() => ReturnToLoginAsync()", session, StringComparison.Ordinal);
         Assert.DoesNotContain("CommunityToolkit.Mvvm", session, StringComparison.Ordinal);
     }
@@ -326,6 +332,178 @@ public class ExitSwitchShutdownProtectionTests
         Assert.True(probe.IsHoming);
         debug.Finding = true;
         Assert.True(probe.IsFindingTravel);
+    }
+
+    [Fact]
+    public void Close_during_wrap_up_is_cancelled_unless_exit_was_approved()
+    {
+        Assert.True(ShellClosePolicy.ShouldCancelClose(
+            hidingOrAccepted: false,
+            exitApproved: false,
+            exitCloseInProgress: true,
+            canCloseImmediately: false));
+        Assert.False(ShellClosePolicy.ShouldCancelClose(
+            hidingOrAccepted: false,
+            exitApproved: true,
+            exitCloseInProgress: true,
+            canCloseImmediately: false));
+        Assert.False(ShellClosePolicy.ShouldCancelClose(
+            hidingOrAccepted: true,
+            exitApproved: false,
+            exitCloseInProgress: false,
+            canCloseImmediately: false));
+        Assert.True(ShellClosePolicy.ShouldCancelClose(
+            hidingOrAccepted: false,
+            exitApproved: false,
+            exitCloseInProgress: false,
+            canCloseImmediately: false));
+        Assert.False(ShellClosePolicy.ShouldCancelClose(
+            hidingOrAccepted: false,
+            exitApproved: false,
+            exitCloseInProgress: false,
+            canCloseImmediately: true));
+    }
+
+    [Fact]
+    public async Task Exit_during_homing_asks_for_confirmation_and_stops_debug_homing()
+    {
+        using var world = ProtectionWorld.Create();
+        world.Windows.ShowLogin();
+        world.Busy.DebugHoming = true;
+        world.Debug.Homing = true;
+        world.Dialogs.NextConfirmResult = false;
+
+        Assert.False(world.Session.CanCloseImmediately());
+        Assert.False(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.HomeExitConfirm, world.Dialogs.Confirms);
+        Assert.Equal(0, world.Debug.StopAllCalls);
+        Assert.True(world.Busy.IsHoming);
+        Assert.False(world.Windows.ShutdownCalled);
+
+        world.Dialogs.NextConfirmResult = true;
+        Assert.True(await world.Session.RequestExitAsync());
+        Assert.Equal(1, world.Debug.StopAllCalls);
+        Assert.False(world.Busy.IsHoming);
+        Assert.True(world.Windows.ShutdownCalled);
+        Assert.Null(world.Auth.Current);
+    }
+
+    [Fact]
+    public async Task Exit_during_homing_keeps_the_window_open_when_stop_times_out()
+    {
+        using var world = ProtectionWorld.Create(motionStopWait: TimeSpan.FromMilliseconds(80));
+        world.SignInAndShowMain();
+        world.Busy.DebugHoming = true;
+        world.Debug.Homing = true;
+        world.Debug.ClearBusyOnStop = false;
+        world.Dialogs.NextConfirmResult = true;
+
+        Assert.False(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.HomeStopFailed, world.Dialogs.Informs);
+        Assert.True(world.Windows.IsMainVisible);
+        Assert.False(world.Windows.ShutdownCalled);
+    }
+
+    [Fact]
+    public async Task Exit_during_travel_search_confirms_then_cancels_search()
+    {
+        using var world = ProtectionWorld.Create();
+        world.SignInAndShowMain();
+        world.Busy.FindingTravel = true;
+        world.Debug.Finding = true;
+        world.Dialogs.NextConfirmResult = false;
+
+        Assert.False(world.Session.CanCloseImmediately());
+        Assert.False(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.FindTravelExitConfirm, world.Dialogs.Confirms);
+        Assert.Equal(0, world.Debug.StopAllCalls);
+
+        world.Dialogs.NextConfirmResult = true;
+        Assert.True(await world.Session.RequestExitAsync());
+        Assert.Equal(1, world.Debug.StopAllCalls);
+        Assert.False(world.Busy.IsFindingTravel);
+        Assert.True(world.Windows.ShutdownCalled);
+    }
+
+    [Fact]
+    public async Task Exit_during_travel_search_keeps_the_window_open_when_stop_times_out()
+    {
+        using var world = ProtectionWorld.Create(motionStopWait: TimeSpan.FromMilliseconds(80));
+        world.SignInAndShowMain();
+        world.Busy.FindingTravel = true;
+        world.Debug.Finding = true;
+        world.Debug.ClearBusyOnStop = false;
+        world.Dialogs.NextConfirmResult = true;
+
+        Assert.False(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.FindTravelStopFailed, world.Dialogs.Informs);
+        Assert.True(world.Windows.IsMainVisible);
+        Assert.False(world.Windows.ShutdownCalled);
+    }
+
+    [Fact]
+    public async Task Exit_during_board_reset_confirms_then_cancels_reset_when_adapter_allows()
+    {
+        using var world = ProtectionWorld.Create();
+        world.SignInAndShowMain();
+        world.Motion.ConnectionState = MotionConnectionState.Resetting;
+        world.Busy.BoardResetting = true;
+        world.Dialogs.NextConfirmResult = false;
+
+        Assert.False(world.Session.CanCloseImmediately());
+        Assert.False(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.ResetExitConfirm, world.Dialogs.Confirms);
+        Assert.Equal(0, world.Motion.CancelResetCalls);
+        Assert.True(world.Busy.IsBoardResetting);
+
+        world.Dialogs.NextConfirmResult = true;
+        Assert.True(await world.Session.RequestExitAsync());
+        Assert.Equal(1, world.Motion.CancelResetCalls);
+        Assert.True(world.Windows.ShutdownCalled);
+    }
+
+    [Fact]
+    public async Task Exit_during_board_reset_proceeds_after_confirm_when_reset_cannot_be_cancelled()
+    {
+        using var world = ProtectionWorld.Create(resetStopWait: TimeSpan.FromMilliseconds(80));
+        world.SignInAndShowMain();
+        world.Busy.BoardResetting = true;
+        world.Motion.AllowCancelReset = false;
+        world.Dialogs.NextConfirmResult = true;
+
+        Assert.True(await world.Session.RequestExitAsync());
+        Assert.Contains(ExitProtectionCopy.ResetExitConfirm, world.Dialogs.Confirms);
+        Assert.True(world.Windows.ShutdownCalled);
+    }
+
+    [Fact]
+    public async Task Exit_confirm_priority_is_aging_then_reset_then_homing_then_travel_search()
+    {
+        using var world = ProtectionWorld.Create();
+        world.SignInAndShowMain();
+        world.Engine.SetState(AgingEngineState.Running);
+        world.Busy.BoardResetting = true;
+        world.Busy.DebugHoming = true;
+        world.Busy.FindingTravel = true;
+        world.Dialogs.NextConfirmResult = false;
+
+        Assert.False(await world.Protection.ConfirmAndStopForExitAsync());
+        Assert.Equal(ExitProtectionCopy.ExitConfirm, world.Dialogs.Confirms[^1]);
+
+        world.Engine.SetState(AgingEngineState.Idle);
+        world.Dialogs.Confirms.Clear();
+        Assert.False(await world.Protection.ConfirmAndStopForExitAsync());
+        Assert.Equal(ExitProtectionCopy.ResetExitConfirm, world.Dialogs.Confirms[^1]);
+
+        world.Busy.BoardResetting = false;
+        world.Dialogs.Confirms.Clear();
+        Assert.False(await world.Protection.ConfirmAndStopForExitAsync());
+        Assert.Equal(ExitProtectionCopy.HomeExitConfirm, world.Dialogs.Confirms[^1]);
+
+        world.Busy.DebugHoming = false;
+        world.Dialogs.Confirms.Clear();
+        Assert.False(await world.Protection.ConfirmAndStopForExitAsync());
+        Assert.Equal(ExitProtectionCopy.FindTravelExitConfirm, world.Dialogs.Confirms[^1]);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -401,8 +579,28 @@ public class ExitSwitchShutdownProtectionTests
         public Task<AgingTool.Shared.Contracts.OperationResult> MoveAbsoluteAsync(string axisName, double position, double velocity, CancellationToken cancellationToken = default) =>
             Task.FromResult(AgingTool.Shared.Contracts.OperationResult.Ok());
 
-        public Task<AgingTool.Shared.Contracts.OperationResult> StopAllMotorsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(AgingTool.Shared.Contracts.OperationResult.Ok());
+        public int StopAllCalls { get; private set; }
+
+        public bool ClearBusyOnStop { get; set; } = true;
+
+        public FakeMachineBusyProbe? Busy { get; set; }
+
+        public Task<AgingTool.Shared.Contracts.OperationResult> StopAllMotorsAsync(CancellationToken cancellationToken = default)
+        {
+            StopAllCalls++;
+            if (ClearBusyOnStop)
+            {
+                Homing = false;
+                Finding = false;
+                if (Busy is not null)
+                {
+                    Busy.DebugHoming = false;
+                    Busy.FindingTravel = false;
+                }
+            }
+
+            return Task.FromResult(AgingTool.Shared.Contracts.OperationResult.Ok());
+        }
 
         public Task<AgingTool.Shared.Contracts.OperationResult> CylinderExtendAsync(string cylinderName, CancellationToken cancellationToken = default) =>
             Task.FromResult(AgingTool.Shared.Contracts.OperationResult.Ok());
@@ -437,6 +635,8 @@ public class ExitSwitchShutdownProtectionTests
             FakeAgingEngine engine,
             FakeMachineBusyProbe busy,
             FakeOperationLog operationLog,
+            FakeDebugFlags debug,
+            FakeMotionAdapter motion,
             ExitProtection protection,
             SessionCoordinator session)
         {
@@ -450,6 +650,8 @@ public class ExitSwitchShutdownProtectionTests
             Engine = engine;
             Busy = busy;
             OperationLog = operationLog;
+            Debug = debug;
+            Motion = motion;
             Protection = protection;
             Session = session;
         }
@@ -474,11 +676,15 @@ public class ExitSwitchShutdownProtectionTests
 
         public FakeOperationLog OperationLog { get; }
 
+        public FakeDebugFlags Debug { get; }
+
+        public FakeMotionAdapter Motion { get; }
+
         public ExitProtection Protection { get; }
 
         public SessionCoordinator Session { get; }
 
-        public static ProtectionWorld Create()
+        public static ProtectionWorld Create(TimeSpan? motionStopWait = null, TimeSpan? resetStopWait = null)
         {
             var auth = new FakeAuthService();
             var regions = new FakeRegionNavigator();
@@ -491,7 +697,19 @@ public class ExitSwitchShutdownProtectionTests
             var engine = new FakeAgingEngine();
             var busy = new FakeMachineBusyProbe(engine);
             var log = new FakeOperationLog();
-            var protection = new ExitProtection(engine, busy, dialogs, log, auth, clock);
+            var debug = new FakeDebugFlags { Busy = busy };
+            var motion = new FakeMotionAdapter { Busy = busy };
+            var protection = new ExitProtection(
+                engine,
+                busy,
+                dialogs,
+                log,
+                auth,
+                clock: TimeProvider.System,
+                debug,
+                motion,
+                motionStopWait,
+                resetStopWait);
             var session = new SessionCoordinator(
                 auth,
                 navigator,
@@ -503,7 +721,7 @@ public class ExitSwitchShutdownProtectionTests
                 protection,
                 clock);
             return new ProtectionWorld(
-                auth, regions, navigator, dialogs, windows, idle, clock, engine, busy, log, protection, session);
+                auth, regions, navigator, dialogs, windows, idle, clock, engine, busy, log, debug, motion, protection, session);
         }
 
         public void SignInAndShowMain()

@@ -4,14 +4,22 @@ namespace AgingTool.App.Services;
 public static class ExitProtectionCopy
 {
     public const string ExitConfirm =
-        "老化正在进行。退出将停止老化并完成收尾。是否退出？";
+        "老化正在进行，退出程序会停止本次老化。\n确定退出？";
 
-    public const string SwitchUserConfirm =
-        "老化正在进行。切换用户将停止老化并完成收尾。是否切换用户？";
+    public const string ResetExitConfirm =
+        "板卡正在复位，退出程序将中断复位并断开板卡。\n确定退出？";
+
+    public const string HomeExitConfirm =
+        "设备正在执行轴回零，退出程序将中断回零并停止轴。\n确定退出？";
+
+    public const string FindTravelExitConfirm =
+        "设备正在自动寻限位，退出程序将中断寻限位并停止轴。\n确定退出？";
 
     public const string StopFailedPrefix = "停止老化失败，已取消退出：";
 
-    public const string SwitchStopFailedPrefix = "停止老化失败，已取消切换用户：";
+    public const string HomeStopFailed = "回零未能在超时前停止，已取消退出。";
+
+    public const string FindTravelStopFailed = "寻限位未能在超时前停止，已取消退出。";
 
     public const string AgingBlocksSessionEnd =
         "老化正在进行，已拦截关机或注销。请先停止老化。如需继续，请在系统提示中选择“仍要关机”。";

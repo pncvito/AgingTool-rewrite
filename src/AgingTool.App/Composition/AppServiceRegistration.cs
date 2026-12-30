@@ -46,7 +46,9 @@ public static class AppServiceRegistration
                 provider.Resolve<IMachineBusyProbe>(),
                 provider.Resolve<IDialogs>(),
                 provider.Resolve<IOperationLog>(),
-                provider.Resolve<IAuthService>()));
+                provider.Resolve<IAuthService>(),
+                debug: provider.Resolve<IDebugService>(),
+                motion: provider.Resolve<IMotionAdapter>()));
         containerRegistry.RegisterSingleton<ISessionCoordinator>(provider =>
             CreateSessionCoordinator(provider, dispatch));
         containerRegistry.Register<LoginWindowViewModel>(provider =>
