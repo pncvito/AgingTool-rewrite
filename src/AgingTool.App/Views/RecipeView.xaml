@@ -253,7 +253,8 @@
                                                             <ComboBox ItemsSource="{Binding DataContext.LoadStatusOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                       DisplayMemberPath="DisplayName"
                                                                       SelectedValuePath="Status"
-                                                                      SelectedValue="{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                                                      SelectedValue="{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}"
+                                                                      IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -264,7 +265,8 @@
                                                         <DataTemplate>
                                                             <Button Content="寻限位"
                                                                     Command="{Binding DataContext.FindTravelCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                                    CommandParameter="{Binding}" />
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -273,7 +275,8 @@
                                                         <DataTemplate>
                                                             <Button Content="删除"
                                                                     Command="{Binding DataContext.DeleteAxisCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}" />
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -322,7 +325,8 @@
                                                             <ComboBox ItemsSource="{Binding DataContext.LoadStatusOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                       DisplayMemberPath="DisplayName"
                                                                       SelectedValuePath="Status"
-                                                                      SelectedValue="{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}" />
+                                                                      SelectedValue="{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}"
+                                                                      IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -333,7 +337,8 @@
                                                         <DataTemplate>
                                                             <Button Content="删除"
                                                                     Command="{Binding DataContext.DeleteSafeAxisCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}" />
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -378,7 +383,8 @@
                                                         <DataTemplate>
                                                             <Button Content="删除"
                                                                     Command="{Binding DataContext.DeleteCylinderCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}" />
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -423,7 +429,8 @@
                                                         <DataTemplate>
                                                             <Button Content="删除"
                                                                     Command="{Binding DataContext.DeleteDoCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}" />
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>
@@ -469,7 +476,8 @@
                                                         <DataTemplate>
                                                             <Button Content="删除"
                                                                     Command="{Binding DataContext.DeleteDiCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                    CommandParameter="{Binding}" />
+                                                                    CommandParameter="{Binding}"
+                                                                    IsEnabled="{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                                         </DataTemplate>
                                                     </DataGridTemplateColumn.CellTemplate>
                                                 </DataGridTemplateColumn>

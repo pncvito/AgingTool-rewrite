@@ -33,6 +33,9 @@ public class RecipeViewTests
         Assert.Equal(5, xaml.Split("CanUserDeleteRows=\"False\"", StringSplitOptions.None).Length - 1);
         Assert.Contains("Header=\"负载\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsEditingLocked", xaml, StringComparison.Ordinal);
+        Assert.Equal(2, xaml.Split("SelectedValue=\"{Binding LoadStatus, UpdateSourceTrigger=PropertyChanged}\"", StringSplitOptions.None).Length - 1);
+        Assert.Contains("IsEnabled=\"{Binding DataContext.CanEditControls, RelativeSource={RelativeSource AncestorType=UserControl}}\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("_motion.MoveAbsoluteAsync", File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "ViewModels", "RecipeViewModel.cs")), StringComparison.Ordinal);
         Assert.DoesNotContain("IsReadOnly=\"{Binding IsReadOnly}\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("暂停", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("急停", xaml, StringComparison.Ordinal);
@@ -55,7 +58,8 @@ public class RecipeViewTests
         Assert.Contains("OnNavigatedTo", source, StringComparison.Ordinal);
         Assert.Contains("OnNavigatedFrom", source, StringComparison.Ordinal);
         Assert.Contains("IBurnInConfigDirtyState", source, StringComparison.Ordinal);
-        Assert.Contains("FindAxisTravelAsync", source, StringComparison.Ordinal);
+        Assert.Contains("RunFindTravelBatchAsync", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("MoveAbsoluteAsync", source, StringComparison.Ordinal);
         Assert.Contains("BeginInvoke", source, StringComparison.Ordinal);
         Assert.Contains("DiscardUnsavedConfirmMessage", source, StringComparison.Ordinal);
         Assert.DoesNotContain("dispatcher.Invoke(action)", source, StringComparison.Ordinal);

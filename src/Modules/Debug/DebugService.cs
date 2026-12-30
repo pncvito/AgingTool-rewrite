@@ -20,6 +20,10 @@ public sealed class DebugService : IDebugService
 
     private static readonly TimeSpan FindPollInterval = TimeSpan.FromMilliseconds(20);
 
+    private static readonly TimeSpan SafetyPollInterval = TimeSpan.FromMilliseconds(50);
+
+    private const int SafetyReadFailureLimit = 3;
+
     private readonly IMotionAdapter _motion;
     private readonly IAgingEngine _aging;
     private readonly IAlarmService _alarms;
@@ -35,6 +39,7 @@ public sealed class DebugService : IDebugService
 
     private ExclusiveKind _exclusive;
     private CancellationTokenSource? _exclusiveCts;
+    private string? _batchSafetyStop;
 
     public DebugService(
         IMotionAdapter motion,
@@ -383,6 +388,12 @@ public sealed class DebugService : IDebugService
         double maxTravel,
         CancellationToken cancellationToken)
     {
+        if (OwnsFindTravelLock())
+        {
+            return await FindAxisTravelCoreAsync(axisName, safetyDistance, maxTravel, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         if (!TryBeginExclusive(ExclusiveKind.FindingTravel, cancellationToken, out var linked, out var busy))
         {
             return FindTravelResult.Fail(busy);
@@ -397,6 +408,176 @@ public sealed class DebugService : IDebugService
         finally
         {
             _exclusiveOwner.Value = false;
+            EndExclusive(linked);
+        }
+    }
+
+    public async Task<OperationResult> MoveAbsoluteAndWaitAsync(
+        string axisName,
+        double position,
+        string speedName,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var result = await MoveAbsoluteAndWaitCoreAsync(axisName, position, speedName, cancellationToken)
+                .ConfigureAwait(false);
+            Audit("定位等待", $"{axisName} {position} {speedName}", result.Success, result.Message);
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
+            var cancelled = OperationResult.Fail("已取消。");
+            Audit("定位等待", axisName, false, cancelled.Message);
+            return cancelled;
+        }
+        catch (Exception ex)
+        {
+            await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
+            _log.Error(ex, "定位等待失败。");
+            var failed = OperationResult.Fail(string.IsNullOrWhiteSpace(ex.Message) ? "定位等待失败。" : ex.Message);
+            Audit("定位等待", axisName, false, failed.Message);
+            return failed;
+        }
+    }
+
+    public async Task<FindTravelBatchResult> RunFindTravelBatchAsync(
+        FindTravelBatchRequest request,
+        Action<FindTravelAxisResult>? axisFound = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!TryBeginExclusive(ExclusiveKind.FindingTravel, cancellationToken, out var linked, out var busy))
+        {
+            return FindTravelBatchResult.Fail(busy);
+        }
+
+        _exclusiveOwner.Value = true;
+        _batchSafetyStop = null;
+        using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+        var watch = Task.Run(() => WatchBatchSafetyAsync(watchCts.Token), CancellationToken.None);
+        var completed = new List<FindTravelAxisResult>();
+        try
+        {
+            var precheck = CheckBatchReady(request);
+            if (!precheck.Success)
+            {
+                return FindTravelBatchResult.Fail(precheck.Message);
+            }
+
+            var done = new Dictionary<string, FindTravelAxisResult>(StringComparer.Ordinal);
+            foreach (var step in request.Steps ?? [])
+            {
+                linked.Token.ThrowIfCancellationRequested();
+                var pending = (step.Targets ?? []).Any(target =>
+                    !string.IsNullOrWhiteSpace(target.AxisName) && !done.ContainsKey(target.AxisName.Trim()));
+                if (pending)
+                {
+                    foreach (var safe in step.SafetyAxes ?? [])
+                    {
+                        linked.Token.ThrowIfCancellationRequested();
+                        var moved = await MoveAbsoluteAndWaitCoreAsync(
+                                safe.AxisName,
+                                safe.SafePos,
+                                safe.SpeedName,
+                                linked.Token)
+                            .ConfigureAwait(false);
+                        if (!moved.Success)
+                        {
+                            return BatchStoppedOrFailed(moved.Message, completed, linked.Token);
+                        }
+                    }
+                }
+
+                foreach (var target in step.Targets ?? [])
+                {
+                    linked.Token.ThrowIfCancellationRequested();
+                    var axisName = target.AxisName?.Trim() ?? "";
+                    if (axisName.Length == 0)
+                    {
+                        return FindTravelBatchResult.Fail("轴名不能为空。", completed);
+                    }
+
+                    if (done.TryGetValue(axisName, out var previous))
+                    {
+                        axisFound?.Invoke(previous);
+                        continue;
+                    }
+
+                    var found = await FindAxisTravelCoreAsync(
+                            axisName,
+                            request.SafetyDistance,
+                            request.MaxTravel,
+                            linked.Token)
+                        .ConfigureAwait(false);
+                    if (!found.Success || found.Min is null || found.Max is null)
+                    {
+                        return BatchStoppedOrFailed(
+                            string.IsNullOrWhiteSpace(found.Message) ? "寻限位失败。" : found.Message,
+                            completed,
+                            linked.Token);
+                    }
+
+                    var start = found.Min.Value;
+                    var end = found.Max.Value;
+                    var returned = await MoveAbsoluteAndWaitCoreAsync(axisName, start, target.SpeedName, linked.Token)
+                        .ConfigureAwait(false);
+                    if (!returned.Success)
+                    {
+                        return BatchStoppedOrFailed(
+                            string.IsNullOrWhiteSpace(returned.Message)
+                                ? $"轴 {axisName} 回到起点失败。"
+                                : $"轴 {axisName} 回到起点失败：{returned.Message}",
+                            completed,
+                            linked.Token);
+                    }
+
+                    var axisResult = new FindTravelAxisResult
+                    {
+                        AxisName = axisName,
+                        Start = start,
+                        End = end,
+                    };
+                    done[axisName] = axisResult;
+                    completed.Add(axisResult);
+                    axisFound?.Invoke(axisResult);
+                }
+            }
+
+            return FindTravelBatchResult.Ok(completed, $"寻限位完成：{completed.Count} 根轴。");
+        }
+        catch (OperationCanceledException)
+        {
+            var reason = _batchSafetyStop;
+            if (!string.IsNullOrWhiteSpace(reason))
+            {
+                return FindTravelBatchResult.Fail(reason, completed, stopped: true);
+            }
+
+            return FindTravelBatchResult.Fail("寻限位已停止。", completed, stopped: true);
+        }
+        catch (Exception ex)
+        {
+            _log.Error(ex, "整批寻限位失败。");
+            return FindTravelBatchResult.Fail(
+                string.IsNullOrWhiteSpace(ex.Message) ? "寻限位失败。" : ex.Message,
+                completed);
+        }
+        finally
+        {
+            watchCts.Cancel();
+            try
+            {
+                await watch.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // The watch ends when the batch ends.
+            }
+
+            _exclusiveOwner.Value = false;
+            _batchSafetyStop = null;
             EndExclusive(linked);
         }
     }
@@ -610,6 +791,249 @@ public sealed class DebugService : IDebugService
             {
                 await StopSeekAxisAsync(axisName).ConfigureAwait(false);
             }
+        }
+    }
+
+    private async Task<OperationResult> MoveAbsoluteAndWaitCoreAsync(
+        string axisName,
+        double position,
+        string speedName,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(axisName))
+        {
+            return OperationResult.Fail("轴名不能为空。");
+        }
+
+        if (!double.IsFinite(position))
+        {
+            return OperationResult.Fail("位置无效。");
+        }
+
+        if (string.IsNullOrWhiteSpace(speedName))
+        {
+            return OperationResult.Fail("速度档不能为空。");
+        }
+
+        var ready = OwnsFindTravelLock()
+            ? RequireFindContinue()
+            : RequireAxisReady(axisName, AxisReadyKind.Motion);
+        if (!ready.Success)
+        {
+            return ready;
+        }
+
+        if (!_motion.IsAxisHomed(axisName))
+        {
+            return OperationResult.Fail($"轴 {axisName} 未回零，请先回零。");
+        }
+
+        try
+        {
+            var moved = await _motion.MoveAbsoluteAsync(
+                    axisName,
+                    position,
+                    speedName,
+                    waitForInPosition: true,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            if (!moved.Success)
+            {
+                await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
+                return moved;
+            }
+
+            return moved.Message.Length == 0 ? OperationResult.Ok() : moved;
+        }
+        catch (OperationCanceledException)
+        {
+            await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception)
+        {
+            await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private OperationResult CheckBatchReady(FindTravelBatchRequest request)
+    {
+        var allowed = RequireHomeOrFindAllowed();
+        if (!allowed.Success)
+        {
+            return allowed;
+        }
+
+        var involved = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var step in request.Steps ?? [])
+        {
+            foreach (var target in step.Targets ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(target.AxisName))
+                {
+                    involved.Add(target.AxisName.Trim());
+                }
+            }
+
+            foreach (var safe in step.SafetyAxes ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(safe.AxisName))
+                {
+                    involved.Add(safe.AxisName.Trim());
+                }
+            }
+        }
+
+        if (involved.Count == 0)
+        {
+            return OperationResult.Fail("没有可寻限位的往复轴。");
+        }
+
+        foreach (var axisName in involved)
+        {
+            if (_motion.GetAxisStatus(axisName) is null
+                && !_motion.Config.Axes.Any(axis => string.Equals(axis.Name, axisName, StringComparison.Ordinal)))
+            {
+                return OperationResult.Fail($"轴不存在：{axisName}");
+            }
+
+            if (!_motion.IsAxisHomed(axisName))
+            {
+                return OperationResult.Fail($"轴 {axisName} 未回零，请先回零。");
+            }
+        }
+
+        foreach (var status in _motion.ReadAxisStatuses())
+        {
+            if (status.Moving)
+            {
+                return OperationResult.Fail($"轴 {status.Name} 正在运动，请等待停止后再寻限位。");
+            }
+        }
+
+        return OperationResult.Ok();
+    }
+
+    private async Task WatchBatchSafetyAsync(CancellationToken cancellationToken)
+    {
+        var failures = 0;
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                string? reason = null;
+                try
+                {
+                    var sample = _motion.ReadSafetySample();
+                    if (sample.ReadFailed)
+                    {
+                        failures++;
+                        if (failures >= SafetyReadFailureLimit)
+                        {
+                            reason = "安全信号读取失败。";
+                        }
+                    }
+                    else
+                    {
+                        failures = 0;
+                        var blocked = RequireFindContinue();
+                        if (!blocked.Success)
+                        {
+                            reason = blocked.Message;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    failures++;
+                    if (failures >= SafetyReadFailureLimit)
+                    {
+                        reason = "安全信号读取失败：" + ex.Message;
+                    }
+                }
+
+                if (reason is not null)
+                {
+                    _batchSafetyStop = reason;
+                    CancelExclusive();
+                    try
+                    {
+                        await _motion.StopAllAxesAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warning(ex, "寻限位安全中断后停轴失败。");
+                    }
+
+                    return;
+                }
+
+                await _delay(SafetyPollInterval, cancellationToken).ConfigureAwait(false);
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    await Task.Yield();
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Batch finished or was stopped.
+        }
+    }
+
+    private FindTravelBatchResult BatchStoppedOrFailed(
+        string message,
+        IReadOnlyList<FindTravelAxisResult> completed,
+        CancellationToken token)
+    {
+        if (!string.IsNullOrWhiteSpace(_batchSafetyStop))
+        {
+            return FindTravelBatchResult.Fail(_batchSafetyStop, completed, stopped: true);
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            return FindTravelBatchResult.Fail("寻限位已停止。", completed, stopped: true);
+        }
+
+        return FindTravelBatchResult.Fail(message, completed);
+    }
+
+    private bool OwnsFindTravelLock()
+    {
+        if (!_exclusiveOwner.Value)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return _exclusive == ExclusiveKind.FindingTravel;
+        }
+    }
+
+    private async Task StopAxisQuietlyAsync(string axisName)
+    {
+        if (string.IsNullOrWhiteSpace(axisName) || !_motion.IsConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            await StopAxisOrEscalateAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "定位失败后停轴异常。");
         }
     }
 
