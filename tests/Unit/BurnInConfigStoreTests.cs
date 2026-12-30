@@ -222,7 +222,9 @@ public class BurnInConfigStoreTests
         var path = ConfigPath(program.Path);
         Assert.True(File.Exists(path));
         Assert.True(Directory.Exists(Path.Combine(program.Path, "Burnin", "Config")));
-        Assert.False(Directory.Exists(Path.Combine(program.Path, "BurnIn")));
+        var rootNames = Directory.GetDirectories(program.Path).Select(Path.GetFileName).ToArray();
+        Assert.Contains(rootNames, name => string.Equals(name, "Burnin", StringComparison.Ordinal));
+        Assert.DoesNotContain(rootNames, name => string.Equals(name, "BurnIn", StringComparison.Ordinal));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp"));
 
         var text = File.ReadAllText(path);

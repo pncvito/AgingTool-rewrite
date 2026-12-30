@@ -33,4 +33,9 @@ Desktop.ini
 # Local Prism smoke output
 prism-smoke-result.txt
 
+# Publish leftovers next to publish/ (binaries themselves are ignored by [Pp]ublish/)
+/publish.previous-*/
+/.publish.staging-*/
+/.publish.publish.lock
+
 # Vendored Leadshine DLLs and the Inno compiler under lib/ and build/installer/inno/ are source, not build output.
