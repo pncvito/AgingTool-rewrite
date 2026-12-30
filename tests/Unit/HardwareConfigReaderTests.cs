@@ -279,6 +279,9 @@ public class HardwareConfigReaderTests
             Assert.True(config.Axes.Single(axis => axis.Name == "PulseAxis").IsHasEncoder);
             Assert.Equal(0.2, config.Axes.Single(axis => axis.Name == "PulseAxis").EncoderAndPositionGap);
             Assert.Equal(50, config.Axes.Single(axis => axis.Name == "PulseAxis").EncoderAndPositionStableDelayMs);
+            Assert.Equal(0.001, config.Axes.Single(axis => axis.Name == "EcAxis").TargetAndActPositionGap);
+            Assert.Equal(0.1, config.Axes.Single(axis => axis.Name == "EcAxis").EncoderAndPositionGap);
+            Assert.Equal(20, config.Axes.Single(axis => axis.Name == "EcAxis").EncoderAndPositionStableDelayMs);
             Assert.True(config.HasMachineSetting);
             var speed = Assert.Single(config.SpeedProfiles);
             Assert.Equal(20, speed.MoveVel);

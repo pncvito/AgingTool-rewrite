@@ -74,6 +74,8 @@ internal sealed class HardwareAxis
 
     public double EncoderAndPositionGap { get; init; }
 
+    public double TargetAndActPositionGap { get; init; }
+
     public int EncoderAndPositionStableDelayMs { get; init; }
 
     public AxisInfo ToInfo() => new()

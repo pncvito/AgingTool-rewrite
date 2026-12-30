@@ -351,6 +351,169 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Move_that_ends_on_a_limit_or_alarm_is_not_success()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+
+        driver.SetAxisIo(0, 0x02);
+        var limited = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true);
+        Assert.False(limited.Success);
+        Assert.Contains("限位", limited.Message, StringComparison.Ordinal);
+
+        driver.SetAxisIo(0, 0);
+        driver.SetAxisIo(1, 0x01);
+        var alarmed = await adapter.MoveAbsoluteAtVelocityAsync("EcAxis", 5, 10, waitForInPosition: true);
+        Assert.False(alarmed.Success);
+        Assert.Contains("报警", alarmed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Move_off_a_limit_succeeds_when_the_limit_releases()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        driver.SetAxisIo(0, 0x02);
+        driver.AfterPmove = axis =>
+        {
+            if (axis == 0)
+            {
+                driver.SetAxisIo(0, 0);
+            }
+        };
+
+        var moved = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 1, 10, waitForInPosition: true);
+        Assert.True(moved.Success, moved.Message);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Encoder_axis_checks_gap_settling_and_target_tolerance()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-encoder-");
+        try
+        {
+            WriteEncoderFixture(directory.FullName);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            Assert.Equal(0.05, loaded.Config!.Axes.Single(axis => axis.Name == "AbsAxis").TargetAndActPositionGap);
+            var driver = new FakeLeadshineDriver(loaded.Config.CardKind);
+            var clock = new ManualClock();
+            var delays = new List<TimeSpan>();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    delays.Add(delay);
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+
+            driver.SetEncoder(0, 1);
+            var before = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 2, 10, waitForInPosition: true);
+            Assert.False(before.Success);
+            Assert.Contains("编码器", before.Message, StringComparison.Ordinal);
+
+            driver.SetEncoder(0, 0);
+            driver.AfterPmove = axis =>
+            {
+                if (axis == 0)
+                {
+                    driver.SetEncoder(0, driver.CommandOf(0) + 1);
+                }
+            };
+            var after = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 2, 10, waitForInPosition: true);
+            Assert.False(after.Success);
+            Assert.Contains("编码器", after.Message, StringComparison.Ordinal);
+
+            driver.SetCommand(0, 0);
+            driver.SetEncoder(0, 0);
+            driver.AfterPmove = axis =>
+            {
+                if (axis == 0)
+                {
+                    driver.SetCommand(0, 1.2);
+                    driver.SetEncoder(0, 1.2);
+                }
+            };
+            delays.Clear();
+            var gap = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 2, 10, waitForInPosition: true);
+            Assert.False(gap.Success);
+            Assert.Contains("到位", gap.Message, StringComparison.Ordinal);
+            Assert.Contains(TimeSpan.FromMilliseconds(20), delays);
+
+            driver.AfterPmove = null;
+            driver.SetCommand(0, 0);
+            driver.SetEncoder(0, 0);
+            var ok = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 2, 10, waitForInPosition: true);
+            Assert.True(ok.Success, ok.Message);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Cancelled_move_stops_the_axis()
+    {
+        var loaded = HardwareConfigReader.Load(ConfigHardwareFixture.Location);
+        Assert.True(loaded.Success, loaded.Error);
+        var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holdWait = false;
+        var adapter = new LeadshineMotionAdapter(
+            loaded.Config,
+            driver,
+            TimeProvider.System,
+            async (_, token) =>
+            {
+                if (!holdWait)
+                {
+                    return;
+                }
+
+                entered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+            });
+        Assert.True((await adapter.ConnectAsync()).Success);
+        holdWait = true;
+        driver.HoldMoves = true;
+        driver.HoldNextMove(0);
+        using var cancel = new CancellationTokenSource();
+        var moving = adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 8, 10, waitForInPosition: true, cancel.Token);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cancel.Cancel();
+        var result = await moving.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(result.Success);
+        Assert.Contains("取消", result.Message, StringComparison.Ordinal);
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:0:", StringComparison.Ordinal));
+        Assert.True(driver.Calls.Count(call => call.StartsWith("CheckDone:0", StringComparison.Ordinal)) > 0);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Home_and_limit_search_still_succeed_with_post_move_checks()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+        Assert.True((await adapter.HomeAxisAsync("PulseAxis")).Success);
+
+        driver.AfterPmove = axis =>
+        {
+            if (axis == 0)
+            {
+                driver.SetAxisIo(0, 0);
+            }
+        };
+        driver.SetAxisIo(0, 0x02);
+        var sought = await adapter.SearchLimitAsync("AbsAxis", safetyDistance: 1, maxTravel: 20);
+        Assert.True(sought.Success, sought.Message);
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Set_axis_zero_prunes_backups_to_original_plus_ten()
     {
         var directory = Directory.CreateTempSubdirectory("agingtool-backup-");
@@ -537,6 +700,33 @@ public class LeadshineMotionAdapterTests
                   "MaxVel": {{maxVel}},
                   "HomeProperty": { "Mode": {{homeMode}}, "MoveDir": 1, "HomeOffset": {{homeOffset}}, "HomeCoordinate": 2.5, "SpeedName": "Move", "HomeOrder": 2 }
                 },
+                { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
+              ]
+            }
+            """);
+    }
+
+    private static void WriteEncoderFixture(string directory)
+    {
+        foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+        {
+            File.Copy(file, Path.Combine(directory, Path.GetFileName(file)), overwrite: true);
+        }
+
+        File.WriteAllText(Path.Combine(directory, "Axis.Json"), """
+            {
+              "Axes": [
+                {
+                  "Name": "AbsAxis",
+                  "Channel": 0,
+                  "HomeKind": "AbsoluteEncoder",
+                  "HomeOrder": 1,
+                  "IsHasEncoder": true,
+                  "EncoderAndPositionGap": 0.1,
+                  "TargetAndActPositionGap": 0.05,
+                  "EncoderAndPositionStableDelayMs": 20
+                },
+                { "Name": "EcAxis", "Channel": 1, "HomeKind": "EtherCatServo", "HomeOrder": 2 },
                 { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
               ]
             }
