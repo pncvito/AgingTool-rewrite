@@ -10,13 +10,13 @@
 2. 在该临时目录建立只用于生成金样的控制台工程，引用原 `Auth` / `Audit` / `History` / `Recipe` / `Report` / `Motion` / `Infrastructure`。
 3. 使用合成账号与一次性测试密钥跑原程序：
    - `AuthService` 为 `t31-admin`、`t31-legacy`、`t31-engineer` 签名并写出 `accounts.json` / `accounts.key`。`t31-legacy` 保留无盐 SHA256 哈希。
-   - `OperationLogService` 写出带 `Prev`/`Chain` 的 JSONL；无链旧行按原 `OperationRecord` 字段序列化后拼入。
+   - 无链旧行按原 `OperationRecord` 字段和原序列化选项写出。带链行用同一序列化结果，再按原公式 `SHA-256(Prev + "|" + 记录 JSON)` 取前 32 位十六进制写入 `Prev`/`Chain`。带链行的时间落在文件名日期上（2024-06-02、2024-06-03）。原 `OperationLogService.VerifyAsync` 已判定这些文件链完整。
    - `HistoryService` 写出日文件、精度明细；中断快照的 `EndTime`/`FinalState` 为空。内嵌明细的旧日文件按原历史 JSON 选项序列化。
    - `JsonBurnInConfigStore`、`JsonAxisTravelStore`、`JsonStore<ReportSettings>` 写出对应文件。
-   - `AppPaths` 的相对路径由原程序运行时导出为 `original-apppaths.json`。
+   - `AppPaths` 的相对路径、审计日文件名和 `OperationLog_yyyyMMdd_HHmmss.csv` 命名由原程序运行时导出为 `original-apppaths.json`。
    - 现场格式 `ConfigHardware` 取自原程序测试夹具 `ConfigHardware_EpIQC_1045`（测试数据，不是业务源码）。原 `HardwareConfig.Load` 已成功读取，摘要写入 `original-hardware-summary.json`。
 4. `BurnIn.json`、`AxisTravel.json`、`hardware.json` 在原程序写出后再补上 `//` 注释；`BurnIn.json` 另补未知字段 `StationNote`、`SchemaRevision`。原程序存储随后再次读取，确认注释可跳过。
-5. 历史日期固定在 2024-05-30 至 2024-06-03。中断补记测试使用固定时钟 `2024-06-03`，避免 30 天回看和 365 天精度保留随日历失效。
+5. 历史日期固定在 2024-05-30 至 2024-06-03。中断补记测试使用固定时钟 `2024-06-04 12:00 UTC`，本地时区取机器时区，避免 30 天回看和 365 天精度保留随日历失效。时间断言比较本地墙钟，不绑定某个 UTC 偏移。
 
 合成口令与测试密钥只用于本仓库测试，不是现场凭据，也不含个人数据：
 
@@ -34,14 +34,16 @@
 
 | 项目 | 断言 |
 |------|------|
-| 路径 | 相对路径、日文件名、报表模板路径、`BurnInReport_yyyyMMdd.xlsx` 与原 `AppPaths` 导出一致 |
+| 路径 | 原 `AppPaths` 导出的 Data、账号、设置、hardware、AxisTravel、History、Accuracy、Audit、Logs、Burnin、报表目录与文件名；审计日文件 `yyyy-MM-dd.jsonl`；日报表 `BurnInReport_yyyyMMdd.xlsx`；CSV `OperationLog_yyyyMMdd_HHmmss.csv` |
 | 账号 | 读取原签名账号；错误口令不升级；旧 SHA256 登录成功后升为 PBKDF2；篡改角色后拒绝登录 |
-| 审计 | 读取无链旧行、带链行、同一文件中的混合行；重写再追加后哈希链仍有效 |
-| 历史 | 读取日文件、分离的精度明细、旧版内嵌明细、未结束快照；固定时钟下补记为 Interrupted |
-| BurnIn.json | 读取注释与仅文件字段；合并保存后保留 DryRun / 互斥组 / 停机策略 / 未知字段 |
+| 审计 | 无链行、混合行、带链行均核对 Time / User / Category / Action / Detail / Success；无链行时间为文件名当天的本地墙钟；重写再追加后哈希链仍有效 |
+| 历史 | 完成记录、跨天停止记录、内嵌明细、未结束快照均核对开始/结束墙钟、操作员、RunMode、DurationHours、DryRun、Stats、Events；精度明细核对轴、位置、负载；固定时钟下补记结束时间为快照最后事件 `2024-06-02 22:10:00`，原因全文为原 `HistoryRecorder.InterruptedReason` |
+| BurnIn.json | 加载与合并保存后核对次数、模式、时长、抽检、仅文件字段、未知字段，以及步骤内轴/安全轴/气缸/DI/DO 和互斥组轴的位置、延时、采样、负载 |
 | AxisTravel.json | 读取 `//` 注释；按轴更新后其他轴仍在 |
-| hardware.json 与 ConfigHardware | 相对 `ConfigDirectory` 解析到程序目录下现场格式目录；读出板卡、15 轴、机台号；无效 hardware.json 不回退缺省真机目录 |
-| 报表 | 读取 `Data/settings.json` 的 `LineStation`；模板与仓库模板字节一致；按结束日生成 `BurnInReport_yyyyMMdd.xlsx` |
+| hardware.json 与 ConfigHardware | 相对目录解析；板卡地址/卡号/波特率/Equiv 取自 `MC.json`；HolderX/HolderZ 的通道、回零、从站参数取自 `Axis.Json`；HomeSpeed/WorkSpeed 取自 `Speed.json`；SafetyCircuitStatus、StopButton、EmergencyStopButton、ResetButton 取自 `DI.json`；SafetyDoorShielding、Buzzer、TriColorGreenLight 取自 `DO.json`；无效 hardware.json 不回退缺省真机目录 |
+| 报表 | 读取 `LineStation`；模板字节与仓库模板一致；2024-06-01 报表核对机台、线体、日期、轮次、操作员、结果文本和精度页 HolderX 位置；2024-06-02 报表核对跨天停止记录 |
+
+启动补记写入的中断原因已与原程序全文对齐：`程序异常退出或断电，运行未正常结束（下次启动时补记，结束时间按最后的记录估算）`。`HistoryServiceTests` 通过常量引用该字符串。
 
 ## 反向读取（原程序读重写产物）
 
@@ -63,14 +65,13 @@
 - 重写历史与审计时间带 UTC 偏移（如 `+00:00`）；原 `DateTime` 反序列化可以读入。
 - 原历史 JSON 把中文写成 `\uXXXX`；重写保持同样的默认转义。BurnIn / AxisTravel 双方都按 UTF-8 原样写出中文。
 
-本次金样测试**没有发现需要修改的生产代码不兼容**。
+本次加强断言后，**没有发现需要再改的文件读写不兼容**。生产代码只把中断原因从短句改成原程序全文。
 
 ## 未能覆盖
 
 - 没有现场机台的真实 `Data/` 快照；金样是原程序对合成数据的真实输出。
 - 未在 Windows 真机上跑原程序界面或安装升级；本任务只做文件读写兼容。
 - 未连接雷赛板卡，也未加载 `LTSMC.dll` / `LTDMC.dll`。硬件兼容只覆盖配置目录解析。
-- 未把原程序生成的 Excel 与重写报表做逐单元格比对；覆盖了模板路径、文件命名和“能按金样历史生成结束日报表”。
-- 原程序审计 `Record` 使用 `DateTime.Now`，带链金样行的时间是生成当天；文件名已固定为 2024-06-02 / 2024-06-03，避免测试依赖生成日期。
+- 报表断言覆盖了信息页、运行记录页和精度页的关键单元格，没有把整本工作簿与原程序生成结果做逐单元格比对。
 - 反向读取在仓库外临时工程中执行，未把原程序源码或反向检查工程提交进本仓库。
-- `Data/Logs`、Inno 升级保留、废弃路径（根目录 `Burnin.json`、`Data/Recipes/`、`Data/Auth/settings.json`）不在 T31 完成标准内。
+- Inno 升级保留、废弃路径（根目录 `Burnin.json`、`Data/Recipes/`、`Data/Auth/settings.json`）不在 T31 完成标准内。路径测试已核对 `Data/Logs` 与原 `AppPaths.Logs` 一致，但不检查 Serilog 滚动文件内容。
