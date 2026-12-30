@@ -6,6 +6,10 @@ namespace AgingTool.Tests.Wpf.Fakes;
 
 internal sealed class FakeDebugService : IDebugService
 {
+    public bool IsHoming { get; set; }
+
+    public bool IsFindingTravel { get; set; }
+
     public DebugGate Gate { get; set; } = new()
     {
         MotionAllowed = true,
