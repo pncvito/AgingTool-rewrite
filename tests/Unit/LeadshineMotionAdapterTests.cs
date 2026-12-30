@@ -398,6 +398,23 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Stop_all_issues_stop_to_every_axis_when_one_axis_rejects_stop()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        Assert.True((await adapter.JogAsync("EcAxis", JogDirection.Positive, 10)).Success);
+        driver.FailStopAxes.Add(0);
+        driver.Calls.Clear();
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:0:", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:1:", StringComparison.Ordinal));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:2:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Move_that_ends_on_a_limit_or_alarm_is_not_success()
     {
         var (adapter, driver, _, _) = Create();

@@ -920,16 +920,30 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return failure;
         }
 
+        AxisStopUnconfirmedException? unconfirmed = null;
+        OperationResult? failed = null;
         foreach (var axis in _config.Axes)
         {
-            var result = StopAxisCore(axis.Name);
-            if (!result.Success)
+            try
             {
-                return result;
+                var result = StopAxisCore(axis.Name);
+                if (!result.Success)
+                {
+                    failed ??= result;
+                }
+            }
+            catch (AxisStopUnconfirmedException ex)
+            {
+                unconfirmed ??= ex;
             }
         }
 
-        return OperationResult.Ok();
+        if (unconfirmed is not null)
+        {
+            throw unconfirmed;
+        }
+
+        return failed ?? OperationResult.Ok();
     }
 
     private OperationResult EmergencyStopCore()

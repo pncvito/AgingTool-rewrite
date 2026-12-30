@@ -239,6 +239,22 @@ public class FakeMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Stop_all_still_stops_later_axes_when_the_first_axis_cannot_confirm()
+    {
+        var motion = await ConnectAsync();
+        Assert.True((await motion.JogAsync("AbsAxis", JogDirection.Positive, 5)).Success);
+        Assert.True((await motion.JogAsync("EcAxis", JogDirection.Positive, 5)).Success);
+        motion.UnconfirmedStopAxes.Add("AbsAxis");
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => motion.StopAllAxesAsync());
+
+        Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.True(motion.GetAxisStatus("AbsAxis")!.Moving);
+        Assert.False(motion.GetAxisStatus("EcAxis")!.Moving);
+        Assert.False(motion.GetAxisStatus("PulseAxis")!.Moving);
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Emergency_stop_clears_motion_without_returning_to_the_start()
     {
         var motion = await ConnectAsync();

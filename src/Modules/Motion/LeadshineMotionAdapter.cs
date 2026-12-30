@@ -1090,13 +1090,63 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return failure;
         }
 
-        foreach (var axis in _hardware.Axes)
+        string? unconfirmed = null;
+        var issued = new List<AxisRuntime>();
+        foreach (var axisConfig in _hardware.Axes)
         {
-            var result = await StopAxisCore(axis.Name, cancellationToken).ConfigureAwait(false);
-            if (!result.Success)
+            if (!TryAxis(axisConfig.Name, out var axis, out _))
             {
-                return result;
+                unconfirmed ??= axisConfig.Name;
+                continue;
             }
+
+            try
+            {
+                if (_card.Call(driver => driver.Stop(_hardware.CardNo, (ushort)axis.Config.Channel, 0)) != 0)
+                {
+                    unconfirmed ??= axis.Config.Name;
+                    continue;
+                }
+
+                issued.Add(axis);
+            }
+            catch (Exception)
+            {
+                unconfirmed ??= axis.Config.Name;
+            }
+        }
+
+        foreach (var axis in issued)
+        {
+            try
+            {
+                var waited = await WaitDoneAsync(
+                        axis,
+                        MotionLimits.MoveTimeoutSeconds,
+                        Volatile.Read(ref _emergencyStopEpoch),
+                        ReadAxisStop(axis.Config.Name),
+                        cancellationToken,
+                        checkStop: false,
+                        checkAlarm: false)
+                    .ConfigureAwait(false);
+                if (!waited.Success)
+                {
+                    unconfirmed ??= axis.Config.Name;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                unconfirmed ??= axis.Config.Name;
+            }
+        }
+
+        if (unconfirmed is not null)
+        {
+            throw new AxisStopUnconfirmedException(unconfirmed, $"轴 {unconfirmed} 减速停被拒绝。");
         }
 
         return OperationResult.Ok();

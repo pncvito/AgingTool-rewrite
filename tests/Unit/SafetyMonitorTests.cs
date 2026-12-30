@@ -232,6 +232,23 @@ public class SafetyMonitorTests
     }
 
     [Fact]
+    public async Task Idle_door_open_still_stops_later_axes_when_the_first_stop_fails()
+    {
+        await using var world = await SafetyWorld.CreateAsync(twoAxes: true);
+        world.Engine.State = AgingEngineState.Idle;
+        await world.Motion.JogAsync("AbsAxis", JogDirection.Positive, 10);
+        await world.Motion.JogAsync("EcAxis", JogDirection.Positive, 10);
+        world.Motion.UnconfirmedStopAxes.Add("AbsAxis");
+        world.Motion.DoorOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+        Assert.True(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+        Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
+    }
+
+    [Fact]
     public async Task Shielded_door_does_not_trip()
     {
         await using var world = await SafetyWorld.CreateAsync();
@@ -567,14 +584,19 @@ public class SafetyMonitorTests
             bool connect = true,
             bool includeCircuit = true,
             bool doorEnable = true,
-            bool gratingEnable = true)
+            bool gratingEnable = true,
+            bool twoAxes = false)
         {
-            var motion = new FakeMotionAdapter(SafetyWorldConfig(includeCircuit, doorEnable, gratingEnable));
+            var motion = new FakeMotionAdapter(SafetyWorldConfig(includeCircuit, doorEnable, gratingEnable, twoAxes));
             if (connect)
             {
                 var connected = await motion.ConnectAsync();
                 Assert.True(connected.Success, connected.Message);
                 await motion.EnableAxisAsync("AbsAxis");
+                if (twoAxes)
+                {
+                    await motion.EnableAxisAsync("EcAxis");
+                }
             }
 
             var engine = new FakeAgingEngine();
@@ -613,7 +635,8 @@ public class SafetyMonitorTests
     private static MotionConfigProjection SafetyWorldConfig(
         bool includeCircuit,
         bool doorEnable,
-        bool gratingEnable)
+        bool gratingEnable,
+        bool twoAxes = false)
     {
         var inputs = new List<DiInfo>
         {
@@ -635,7 +658,13 @@ public class SafetyMonitorTests
         {
             IsDoorEnable = doorEnable,
             IsGratingEnable = gratingEnable,
-            Axes =
+            Axes = twoAxes
+            ?
+            [
+                new AxisInfo { Name = "AbsAxis", Channel = 0, HomeKind = AxisHomeKind.AbsoluteEncoder, HomeOrder = 1 },
+                new AxisInfo { Name = "EcAxis", Channel = 1, HomeKind = AxisHomeKind.EtherCatServo, HomeOrder = 2 },
+            ]
+            :
             [
                 new AxisInfo { Name = "AbsAxis", Channel = 0, HomeKind = AxisHomeKind.AbsoluteEncoder, HomeOrder = 1 },
             ],
