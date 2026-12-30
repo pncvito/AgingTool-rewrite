@@ -135,8 +135,10 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     public short SetProfileUnit(ushort cardNo, ushort axis, double minVel, double maxVel, double tacc, double tdec, double stopVel) =>
         Record($"SetProfile:{axis}:{minVel}:{maxVel}:{tacc}:{tdec}:{stopVel}", 0);
 
+    public short DecStopResult { get; set; }
+
     public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
-        Record($"DecStop:{axis}:{stopTime}", 0);
+        Record($"DecStop:{axis}:{stopTime}", DecStopResult);
 
     public short ReadCurrentSpeedUnit(ushort cardNo, ushort axis, out double speed)
     {

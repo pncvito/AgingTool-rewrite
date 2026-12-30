@@ -464,6 +464,64 @@ public class LeadshineMotionAdapterTests
         }
     }
 
+    [Theory(Timeout = 5000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Zero_deceleration_ignores_dec_stop_time_result_on_both_card_types(bool dmc)
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-dec0-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            if (dmc)
+            {
+                File.WriteAllText(Path.Combine(directory.FullName, "MC.json"), """
+                    { "$type": "McEMC5000E", "AutoOpen": true, "CardNo": 0, "Equiv": 1000 }
+                    """);
+                File.WriteAllText(Path.Combine(directory.FullName, "脉冲当量配置.ini"), """
+                    [Equiv]
+                    0=1000
+                    """);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Speed.json"), """
+                {
+                  "Speeds": [
+                    { "Name": "Move", "MoveVel": 50, "MaxVel": 100, "Dec": 0 }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            Assert.Equal(dmc ? LeadshineCardKind.Dmc : LeadshineCardKind.Smc, loaded.Config!.CardKind);
+            var driver = new FakeLeadshineDriver(loaded.Config.CardKind) { DecStopResult = 7 };
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+
+            var moved = await adapter.MoveAbsoluteAsync("AbsAxis", 1, "Move", waitForInPosition: true);
+            Assert.True(moved.Success, moved.Message);
+            Assert.Contains(driver.Calls, call => call.StartsWith("DecStop:0:0", StringComparison.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact(Timeout = 5000)]
     public async Task Move_that_ends_on_a_limit_or_alarm_is_not_success()
     {

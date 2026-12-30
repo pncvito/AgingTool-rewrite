@@ -1012,7 +1012,9 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             speed.Dec,
             speed.StopVel));
         var dec = _card.Call(driver => driver.SetDecStopTime(_hardware.CardNo, channel, speed.Dec));
-        return s == 0 && profile == 0 && dec == 0
+        // 原版在 Dec == 0 时仍下发减速停止时间，但不把该步返回值当作失败（SMC / DMC 相同）。
+        var decOk = speed.Dec > 0 ? dec == 0 : true;
+        return s == 0 && profile == 0 && decOk
             ? OperationResult.Ok()
             : OperationResult.Fail("设置速度曲线失败。");
     }
