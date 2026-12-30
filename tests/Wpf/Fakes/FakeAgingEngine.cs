@@ -19,6 +19,12 @@ internal sealed class FakeAgingEngine : IAgingEngine
 
     public int StopCalls { get; private set; }
 
+    public int LastStopThreadId { get; private set; }
+
+    public int PreventStartCalls { get; private set; }
+
+    public bool StartPrevented { get; private set; }
+
     public int HomeCalls { get; private set; }
 
     public OperationResult StartResult { get; set; } = OperationResult.Ok();
@@ -33,9 +39,20 @@ internal sealed class FakeAgingEngine : IAgingEngine
 
     public event Action<RunEvent>? RunLog;
 
+    public void PreventStartOnExit()
+    {
+        PreventStartCalls++;
+        StartPrevented = true;
+    }
+
     public Task<OperationResult> StartAsync(CancellationToken cancellationToken = default)
     {
         StartCalls++;
+        if (StartPrevented)
+        {
+            return Task.FromResult(OperationResult.Fail("程序正在退出，不能开始老化。"));
+        }
+
         if (!StartResult.Success)
         {
             return Task.FromResult(StartResult);
@@ -61,6 +78,7 @@ internal sealed class FakeAgingEngine : IAgingEngine
     public async Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
     {
         StopCalls++;
+        LastStopThreadId = Environment.CurrentManagedThreadId;
         if (StopGate is not null)
         {
             await StopGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);

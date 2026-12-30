@@ -316,8 +316,8 @@ internal sealed class FakeDebugService : IDebugService
                     var axis = new FindTravelAxisResult
                     {
                         AxisName = target.AxisName,
-                        Start = found.Min.Value,
-                        End = found.Max.Value,
+                        Start = Math.Round(found.Start ?? found.Min.Value, 3),
+                        End = Math.Round(found.End ?? found.Max.Value, 3),
                     };
                     var returned = await MoveAbsoluteAndWaitAsync(
                             target.AxisName,

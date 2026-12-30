@@ -221,6 +221,11 @@ public class RecipeViewModelTests
         Assert.Equal(400, call.MaxTravel);
         Assert.Equal(-12.5, axis.StartPos);
         Assert.Equal(40.0, axis.EndPos);
+
+        harness.Debug.NextFindTravelResult = FindTravelResult.Ok(-12.1234, 40.5678, -12.1234, 40.5678);
+        await harness.ViewModel.FindTravelAsync(axis);
+        Assert.Equal(-12.123, axis.StartPos);
+        Assert.Equal(40.568, axis.EndPos);
         Assert.True(harness.ViewModel.IsDirty);
         Assert.True(harness.Dirty.IsDirty);
         Assert.Contains("尚未保存", harness.ViewModel.StatusText, StringComparison.Ordinal);

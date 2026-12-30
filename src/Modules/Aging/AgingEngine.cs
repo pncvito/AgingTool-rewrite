@@ -44,6 +44,7 @@ public sealed class AgingEngine : IAgingEngine
     private TaskCompletionSource? _sessionDone;
     private bool _stopRequested;
     private bool _abortRequested;
+    private bool _preventStartOnExit;
     private bool _skipFinishMove;
     private string? _abortReason;
     private DateTimeOffset _startedAt;
@@ -126,9 +127,22 @@ public sealed class AgingEngine : IAgingEngine
 
     public event Action<RunEvent>? RunLog;
 
+    public void PreventStartOnExit()
+    {
+        lock (_gate)
+        {
+            _preventStartOnExit = true;
+        }
+    }
+
     public async Task<OperationResult> StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (_preventStartOnExit)
+        {
+            return OperationResult.Fail("程序正在退出，不能开始老化。");
+        }
+
         if (!TryEnterBoard(BoardOperation.StartingAging, out var boardRejected))
         {
             return OperationResult.Fail(boardRejected);
@@ -324,6 +338,11 @@ public sealed class AgingEngine : IAgingEngine
     public async Task<OperationResult> HomeAgingAxesAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (_preventStartOnExit)
+        {
+            return OperationResult.Fail("程序正在退出，不能回零。");
+        }
+
         AgingEngineState state;
         lock (_gate)
         {

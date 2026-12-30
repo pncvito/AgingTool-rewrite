@@ -39,8 +39,15 @@ public class BoardPanelViewTests
 
         var app = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "App.xaml.cs"));
         Assert.Contains("ConnectOnStartupAsync", app, StringComparison.Ordinal);
-        Assert.Contains("CancelAndWaitResetAsync", app, StringComparison.Ordinal);
-        Assert.Contains("CancelAndWaitConnectAsync", app, StringComparison.Ordinal);
+        Assert.Contains("WaitForShutdownCleanup", app, StringComparison.Ordinal);
+        Assert.Contains("ShutdownCleanup", app, StringComparison.Ordinal);
+        var cleanup = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Services", "ShutdownCleanup.cs"));
+        Assert.Contains("CancelAndWaitResetAsync", cleanup, StringComparison.Ordinal);
+        Assert.Contains("CancelAndWaitConnectAsync", cleanup, StringComparison.Ordinal);
+        Assert.Contains("CancelAndWaitMotionJobAsync", cleanup, StringComparison.Ordinal);
+        Assert.Contains("EmergencyStopAllAsync", cleanup, StringComparison.Ordinal);
+        Assert.Contains("DisconnectAsync", cleanup, StringComparison.Ordinal);
+        Assert.Contains("PreventAgingStartOnExit", cleanup, StringComparison.Ordinal);
 
         var leadshine = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Modules", "Motion", "LeadshineMotionAdapter.cs"));
         Assert.Contains("CompareExchange(ref _resetCts, linked, null)", leadshine, StringComparison.Ordinal);

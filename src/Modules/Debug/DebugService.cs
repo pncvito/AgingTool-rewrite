@@ -41,6 +41,7 @@ public sealed class DebugService : IDebugService
     private ExclusiveKind _exclusive;
     private CancellationTokenSource? _exclusiveCts;
     private string? _batchSafetyStop;
+    private bool _exiting;
 
     public DebugService(
         IMotionAdapter motion,
@@ -92,6 +93,16 @@ public sealed class DebugService : IDebugService
                 return _exclusive == ExclusiveKind.FindingTravel;
             }
         }
+    }
+
+    public void PreventOperationsOnExit()
+    {
+        lock (_gate)
+        {
+            _exiting = true;
+        }
+
+        CancelExclusive();
     }
 
     public DebugGate GetGate()
@@ -544,8 +555,8 @@ public sealed class DebugService : IDebugService
                             linked.Token);
                     }
 
-                    var start = found.Min.Value;
-                    var end = found.Max.Value;
+                    var start = found.Start ?? found.Min.Value;
+                    var end = found.End ?? found.Max.Value;
                     var returned = await MoveAbsoluteAndWaitCoreAsync(axisName, start, target.SpeedName, linked.Token)
                         .ConfigureAwait(false);
                     if (!returned.Success)
@@ -657,48 +668,74 @@ public sealed class DebugService : IDebugService
             return FindTravelResult.Fail($"轴 {axisName} 正在运动。");
         }
 
-        if (!TryClampVelocity(FindJogVelocity(), out var velocity, out var speedError))
+        var info = _motion.Config.Axes.FirstOrDefault(axis =>
+            string.Equals(axis.Name, axisName, StringComparison.Ordinal));
+        if (info is null)
+        {
+            return FindTravelResult.Fail($"轴 {axisName} 未在硬件配置 Axis.Json 中。");
+        }
+
+        if (string.IsNullOrWhiteSpace(info.HomeSpeedName))
+        {
+            return FindTravelResult.Fail($"轴 {axisName} 未配置回零速度档，无法确定寻限位速度。");
+        }
+
+        if (!TryHomeSeekVelocity(info.HomeSpeedName, out var velocity, out var speedError))
         {
             return FindTravelResult.Fail(speedError);
         }
 
-        var positive = await SeekLimitAsync(
+        var enabled = await _motion.EnableAxisAsync(axisName, cancellationToken).ConfigureAwait(false);
+        if (!enabled.Success)
+        {
+            return FindTravelResult.Fail(
+                string.IsNullOrWhiteSpace(enabled.Message) ? $"轴 {axisName} 使能失败。" : enabled.Message);
+        }
+
+        // 先朝回零方向寻第一个限位；绝对值编码器轴先找负限位。
+        var firstPositive = !info.IsAbsEncoder
+            && info.HomeKind != AxisHomeKind.AbsoluteEncoder
+            && info.HomeDirection > 0;
+        var first = await SeekLimitAsync(
                 axisName,
-                JogDirection.Positive,
+                firstPositive ? JogDirection.Positive : JogDirection.Negative,
                 safetyDistance,
                 maxTravel,
                 velocity,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (!positive.Success)
+        if (!first.Success)
         {
-            return FindTravelResult.Fail(positive.Message);
+            return FindTravelResult.Fail(first.Message);
         }
 
-        var negative = await SeekLimitAsync(
+        var second = await SeekLimitAsync(
                 axisName,
-                JogDirection.Negative,
+                firstPositive ? JogDirection.Negative : JogDirection.Positive,
                 safetyDistance,
                 maxTravel,
                 velocity,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (!negative.Success)
+        if (!second.Success)
         {
-            return FindTravelResult.Fail(negative.Message);
+            return FindTravelResult.Fail(second.Message);
         }
 
-        var min = negative.Position;
-        var max = positive.Position;
-        if (min > max)
-        {
-            (min, max) = (max, min);
-        }
-
-        if (max - min <= SoftTravelMargin)
+        var (negative, positive) = firstPositive
+            ? (second.Position, first.Position)
+            : (first.Position, second.Position);
+        if (positive - negative <= 2 * safetyDistance)
         {
             return FindTravelResult.Fail($"轴 {axisName} 行程过小。");
         }
+
+        // 离回零位置近的一侧为起点（老化每轮去终点再回起点，结束后停在起点）。
+        var negativeIsStart = Math.Abs(info.HomePosition - negative) <= Math.Abs(positive - info.HomePosition);
+        var start = negativeIsStart ? negative + safetyDistance : positive - safetyDistance;
+        var end = negativeIsStart ? positive - safetyDistance : negative + safetyDistance;
+        var min = Math.Min(start, end);
+        var max = Math.Max(start, end);
 
         var saved = await _travel.SaveAxisAsync(
                 axisName,
@@ -716,7 +753,12 @@ public sealed class DebugService : IDebugService
             return FindTravelResult.Fail(saved.Message);
         }
 
-        return FindTravelResult.Ok(min, max, $"轴 {axisName} 寻限位完成。");
+        return FindTravelResult.Ok(
+            min,
+            max,
+            Math.Round(start, 3),
+            Math.Round(end, 3),
+            $"轴 {axisName} 寻限位完成。");
     }
 
     private async Task<(bool Success, string Message, double Position)> SeekLimitAsync(
@@ -807,8 +849,17 @@ public sealed class DebugService : IDebugService
             }
 
             var after = _motion.GetAxisStatus(axisName);
-            var position = after?.CommandPosition ?? retract;
-            return (true, "", position);
+            if (after is not null
+                && ((direction == JogDirection.Positive && after.PositiveLimit)
+                    || (direction == JogDirection.Negative && after.NegativeLimit)))
+            {
+                var side = direction == JogDirection.Positive ? "正" : "负";
+                return (false,
+                    $"轴 {axisName} 从{side}限位退回到 {retract:0.###} 失败：到位后仍处于限位触发状态。请检查安全距离：小于限位开关回差、或大于整个行程都会失败。",
+                    0);
+            }
+
+            return (true, "", limitPosition);
         }
         finally
         {
@@ -1567,10 +1618,18 @@ public sealed class DebugService : IDebugService
         return max;
     }
 
-    private double FindJogVelocity()
+    private bool TryHomeSeekVelocity(string speedName, out double velocity, out string error)
     {
-        var max = MaxConfiguredVelocity();
-        return max > 0 ? Math.Min(10, max) : 10;
+        velocity = 0;
+        var speed = _motion.Config.Speeds.FirstOrDefault(item =>
+            string.Equals(item.Name, speedName, StringComparison.Ordinal));
+        if (speed is null)
+        {
+            error = $"回零速度档不存在：{speedName}";
+            return false;
+        }
+
+        return TryClampVelocity(speed.MoveVel, out velocity, out error);
     }
 
     private bool AxisConfirmedStopped(string axisName)
@@ -1709,6 +1768,13 @@ public sealed class DebugService : IDebugService
     {
         lock (_gate)
         {
+            if (_exiting)
+            {
+                linked = null!;
+                busy = "程序正在退出，取消回零或寻限位。";
+                return false;
+            }
+
             if (_exclusive != ExclusiveKind.None)
             {
                 linked = null!;
