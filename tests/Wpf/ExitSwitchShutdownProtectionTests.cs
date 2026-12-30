@@ -620,6 +620,19 @@ public class ExitSwitchShutdownProtectionTests
             double maxTravel = AgingTool.Shared.Contracts.Debug.DebugDefaults.FindTravelMaxDistance,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(AgingTool.Shared.Contracts.Debug.FindTravelResult.Ok(0, 1));
+
+        public Task<AgingTool.Shared.Contracts.OperationResult> MoveAbsoluteAndWaitAsync(
+            string axisName,
+            double position,
+            string speedName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(AgingTool.Shared.Contracts.OperationResult.Ok());
+
+        public Task<AgingTool.Shared.Contracts.Debug.FindTravelBatchResult> RunFindTravelBatchAsync(
+            AgingTool.Shared.Contracts.Debug.FindTravelBatchRequest request,
+            Action<AgingTool.Shared.Contracts.Debug.FindTravelAxisResult>? axisFound = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(AgingTool.Shared.Contracts.Debug.FindTravelBatchResult.Ok([]));
     }
 
     private sealed class ProtectionWorld : IDisposable
