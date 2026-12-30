@@ -137,6 +137,8 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public short DecStopResult { get; set; }
 
+    public short? CheckDoneResult { get; set; }
+
     public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
         Record($"DecStop:{axis}:{stopTime}", DecStopResult);
 
@@ -185,7 +187,7 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     }
 
     public short CheckDone(ushort cardNo, ushort axis) =>
-        Record($"CheckDone:{axis}", Axis(axis).Done ? (short)1 : (short)0);
+        Record($"CheckDone:{axis}", CheckDoneResult ?? (Axis(axis).Done ? (short)1 : (short)0));
 
     public short GetPositionUnit(ushort cardNo, ushort axis, out double position)
     {

@@ -1688,7 +1688,9 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return 0;
         });
         var io = _card.Call(driver => driver.AxisIoStatus(_hardware.CardNo, channel));
-        var moving = _card.Call(driver => driver.CheckDone(_hardware.CardNo, channel)) == 0;
+        var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, channel));
+        // 原版 CheckDone 非 1（含错误码）按运动中处理，避免调用方向状态未知的轴下发动作。
+        var moving = done != 1;
         var enabled = _card.Call(driver => driver.IsServoOn(_hardware.CardNo, channel));
         return new AxisStatus
         {

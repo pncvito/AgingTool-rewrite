@@ -523,6 +523,20 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Check_done_error_reports_axis_as_moving()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        driver.SetDone(0, true);
+        Assert.False(adapter.GetAxisStatus("AbsAxis")!.Moving);
+
+        driver.CheckDoneResult = -3;
+        var status = adapter.GetAxisStatus("AbsAxis");
+        Assert.NotNull(status);
+        Assert.True(status.Moving);
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Move_that_ends_on_a_limit_or_alarm_is_not_success()
     {
         var (adapter, driver, _, _) = Create();
