@@ -432,13 +432,13 @@ public class SafetyMonitorTests
         Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
 
         await world.ScanAsync();
-        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
-        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
-        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.TriColorRedLight));
+        Assert.Equal(false, world.Motion.ReadDo(TowerLightOutputs.Buzzer));
     }
 
     [Fact]
-    public async Task Disconnect_aborts_aging_and_raises_communication_lost()
+    public async Task Manual_disconnect_does_not_raise_communication_lost()
     {
         await using var world = await SafetyWorld.CreateAsync();
         world.Engine.State = AgingEngineState.Running;
@@ -447,9 +447,8 @@ public class SafetyMonitorTests
         Assert.True((await world.Motion.DisconnectAsync()).Success);
         await world.ScanAsync();
 
-        Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
-        Assert.Equal(AlarmSeverity.Critical, SeverityOf(world.Alarms, AlarmCode.CommunicationLost));
-        Assert.Equal(["运动控制卡通讯中断"], world.Engine.AbortReasons);
+        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.Empty(world.Engine.AbortReasons);
     }
 
     [Fact]
@@ -474,7 +473,7 @@ public class SafetyMonitorTests
     }
 
     [Fact]
-    public async Task Disconnect_while_idle_raises_without_abort()
+    public async Task Manual_disconnect_while_idle_does_not_raise()
     {
         await using var world = await SafetyWorld.CreateAsync();
         world.Engine.State = AgingEngineState.Idle;
@@ -483,22 +482,45 @@ public class SafetyMonitorTests
 
         await world.ScanAsync();
 
-        Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
         Assert.Empty(world.Engine.AbortReasons);
     }
 
     [Fact]
-    public async Task Cleared_disconnect_alarm_returns_while_still_disconnected()
+    public async Task Link_failure_aborts_aging_and_raises_communication_lost()
     {
         await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
         await world.ScanAsync();
-        Assert.True((await world.Motion.DisconnectAsync()).Success);
-        await world.ScanAsync();
-        world.Alarms.ClearAll();
 
+        world.Motion.FailLink();
         await world.ScanAsync();
 
         Assert.True(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.Equal(AlarmSeverity.Critical, SeverityOf(world.Alarms, AlarmCode.CommunicationLost));
+        Assert.Equal(["运动控制卡通讯中断"], world.Engine.AbortReasons);
+    }
+
+    [Fact]
+    public async Task Resetting_does_not_raise_communication_lost()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        await world.ScanAsync();
+
+        world.Motion.HoldResetting = true;
+        Assert.True((await world.Motion.ResetAsync()).Success);
+        Assert.Equal(MotionConnectionState.Resetting, world.Motion.ConnectionState);
+
+        await world.ScanAsync();
+
+        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.Empty(world.Engine.AbortReasons);
+
+        world.Motion.CompleteReset();
+        await world.ScanAsync();
+        Assert.True(world.Motion.IsConnected);
+        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
     }
 
     [Fact]

@@ -309,10 +309,12 @@ public sealed class SafetyMonitor : IBackgroundService
 
     private async Task HandleDisconnectAsync(CancellationToken cancellationToken)
     {
-        if (_wasConnected || _disconnectHandled)
+        // 原版未连接时只复位信号，不报掉线。复位中、主动断开同样不是链路失败。
+        // 重写版心跳失败会把状态置为 Failed 并关卡，因此只在 Failed 时报通讯中断。
+        if (_motion.ConnectionState == MotionConnectionState.Failed && !_disconnectHandled)
         {
             _alarms.Raise(AlarmCode.CommunicationLost, AlarmSeverity.Critical, "运动控制卡通讯中断。");
-            if (!_disconnectHandled && IsAgingActive(ReadEngineState()))
+            if (IsAgingActive(ReadEngineState()))
             {
                 await CallEngineAsync(
                         () => _engine.AbortAsync("运动控制卡通讯中断", cancellationToken),
