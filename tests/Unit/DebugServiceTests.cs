@@ -613,6 +613,41 @@ public class DebugServiceTests
     }
 
     [Fact]
+    public async Task Batch_unconfirmed_stop_escalates_to_emergency_stop()
+    {
+        await using var world = await DebugWorld.CreateAsync(
+            delay: (span, token) => Task.Delay(span, token));
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Assert.True((await world.Motion.HomeAxisAsync("EcAxis")).Success);
+        world.Motion.HoldWaitedMoves = true;
+        world.Motion.UnconfirmedStopAxes.Add("EcAxis");
+
+        var batch = world.Debug.RunFindTravelBatchAsync(SafetyThenTarget());
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("EcAxis")?.Moving == true);
+        world.Motion.EmergencyStop = true;
+
+        var result = await batch;
+        Assert.False(result.Success);
+        Assert.True(world.Motion.EmergencyStopCalls > 0);
+        Assert.Contains("急停", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Move_absolute_and_wait_escalates_unconfirmed_stop_without_retrying()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        world.Motion.UnconfirmedMoveAxes.Add("AbsAxis");
+
+        var moved = await world.Debug.MoveAbsoluteAndWaitAsync("AbsAxis", 2, "Move");
+
+        Assert.False(moved.Success);
+        Assert.Equal(1, world.Motion.EmergencyStopCalls);
+        Assert.Equal(0, world.Motion.StopAxisCalls);
+        Assert.Contains("急停", moved.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Batch_precheck_refuses_unhomed_axes_before_any_motion()
     {
         await using var world = await DebugWorld.CreateAsync();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AgingTool.Modules.Aging;
 using AgingTool.Modules.Alarm;
 using AgingTool.Shared.Contracts.Aging;
@@ -666,6 +667,37 @@ public class SafetyMonitorTests
         world.Alarms.ClearAll();
         await world.ScanAsync();
         Assert.False(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+    }
+
+    [Fact]
+    public async Task Door_rising_edge_raises_even_when_the_raw_list_is_empty()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.DoorOpen = true;
+        world.Motion.DoorOpenWithoutNames = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        var alarm = world.Alarms.Active.Single(item => item.Code == AlarmCode.SafetyDoorOpen);
+        Assert.Equal("安全门打开", alarm.Message);
+        Assert.Equal(AlarmSeverity.Warning, alarm.Severity);
+    }
+
+    [Fact]
+    public async Task StopAsync_drain_honors_cancellation_so_shutdown_can_continue()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.StopAllHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.DoorOpen = true;
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        var started = Stopwatch.StartNew();
+        await world.Monitor.StopAsync(cts.Token);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2));
+        world.Motion.StopAllHold.SetResult();
     }
 
     private static AlarmSeverity SeverityOf(IAlarmService alarms, AlarmCode code) =>

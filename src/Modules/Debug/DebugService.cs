@@ -484,6 +484,16 @@ public sealed class DebugService : IDebugService
             Audit("定位等待", axisName, false, cancelled.Message);
             return cancelled;
         }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "定位等待时轴无法确认停稳。");
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            Audit("定位等待", axisName, false, escalated.Message);
+            return escalated;
+        }
         catch (Exception ex)
         {
             await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
@@ -608,6 +618,15 @@ public sealed class DebugService : IDebugService
             }
 
             return FindTravelBatchResult.Fail("寻限位已停止。", completed, stopped: true);
+        }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "整批寻限位时轴无法确认停稳。");
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            return FindTravelBatchResult.Fail(escalated.Message, completed);
         }
         catch (Exception ex)
         {
@@ -997,6 +1016,10 @@ public sealed class DebugService : IDebugService
             await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
             throw;
         }
+        catch (AxisStopUnconfirmedException)
+        {
+            throw;
+        }
         catch (Exception)
         {
             await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
@@ -1108,9 +1131,19 @@ public sealed class DebugService : IDebugService
                     {
                         await _motion.StopAllAxesAsync(CancellationToken.None).ConfigureAwait(false);
                     }
+                    catch (AxisStopUnconfirmedException ex)
+                    {
+                        _log.Warning(ex, "寻限位安全中断后无法确认停稳。");
+                        await EscalateEmergencyStopAsync(
+                                $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                                CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
                     catch (Exception ex)
                     {
                         _log.Warning(ex, "寻限位安全中断后停轴失败。");
+                        await EscalateEmergencyStopAsync("寻限位安全中断后停轴失败，已全轴急停。", CancellationToken.None)
+                            .ConfigureAwait(false);
                     }
 
                     return;

@@ -138,7 +138,7 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         cts?.Dispose();
-        await DrainBackgroundAsync().ConfigureAwait(false);
+        await DrainBackgroundAsync(cancellationToken).ConfigureAwait(false);
         await _towerLight.TurnOffAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -448,6 +448,8 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _doorHandled = true;
+        var level = busy ? AlarmSeverity.Critical : AlarmSeverity.Warning;
+        _alarms.Raise(AlarmCode.SafetyDoorOpen, level, reason);
         if (busy)
         {
             if (!AbortInFlight())
@@ -471,6 +473,8 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _gratingHandled = true;
+        var level = busy ? AlarmSeverity.Critical : AlarmSeverity.Warning;
+        _alarms.Raise(AlarmCode.SafetyGratingBlocked, level, reason);
         if (busy)
         {
             if (!AbortInFlight())
@@ -669,7 +673,7 @@ public sealed class SafetyMonitor : IBackgroundService
         }
     }
 
-    private async Task DrainBackgroundAsync()
+    private async Task DrainBackgroundAsync(CancellationToken cancellationToken)
     {
         Task[] pending;
         lock (_gate)
@@ -682,7 +686,12 @@ public sealed class SafetyMonitor : IBackgroundService
         {
             try
             {
-                await task.ConfigureAwait(false);
+                await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                _log.Warning("安全监控关闭时后台动作未在取消前结束。");
+                return;
             }
             catch (Exception ex)
             {

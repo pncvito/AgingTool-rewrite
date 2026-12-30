@@ -275,7 +275,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
         RequestAxisStop(axisName);
-        return RunAsync(() => StopAxisCore(axisName, cancellationToken), cancellationToken);
+        return RunAsync(() => StopAxisCore(axisName), CancellationToken.None);
     }
 
     public Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default)
@@ -285,7 +285,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             RequestAxisStop(axis.Name);
         }
 
-        return RunAsync(() => StopAllCore(cancellationToken), cancellationToken);
+        return RunAsync(StopAllCore, CancellationToken.None);
     }
 
     public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default)
@@ -653,7 +653,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             var waited = await WaitHomeAsync(axis, estop, axisStop, cancellationToken).ConfigureAwait(false);
             if (!waited.Success)
             {
-                await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+                await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
                 axis.Homed = false;
                 axis.Error = waited.Message;
                 return waited;
@@ -675,7 +675,9 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                     homeVel,
                     true,
                     cancellationToken,
-                    rawSpeed).ConfigureAwait(false);
+                    rawSpeed,
+                    estop,
+                    axisStop).ConfigureAwait(false);
                 if (!offsetMove.Success)
                 {
                     axis.Homed = false;
@@ -706,7 +708,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
         catch (OperationCanceledException)
         {
-            await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+            await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
             axis.Homed = false;
             axis.Error = "回零已取消。";
             return OperationResult.Fail(axis.Error);
@@ -773,7 +775,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             cancellationToken.ThrowIfCancellationRequested();
             if (StopRequested(axis.Config.Name, estop, axisStop))
             {
-                await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+                await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
                 return OperationResult.Fail($"轴 {axis.Config.Name} 回零被停止。");
             }
 
@@ -901,7 +903,9 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         double velocity,
         bool waitForInPosition,
         CancellationToken cancellationToken,
-        HardwareSpeed? profile)
+        HardwareSpeed? profile,
+        int? capturedEstop = null,
+        int? capturedAxisStop = null)
     {
         if (!TryAxis(axisName, out var axis, out var failure))
         {
@@ -918,7 +922,15 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return failure;
         }
 
-        return await MoveToCore(axisName, current + distance, velocity, waitForInPosition, cancellationToken, profile)
+        return await MoveToCore(
+                axisName,
+                current + distance,
+                velocity,
+                waitForInPosition,
+                cancellationToken,
+                profile,
+                capturedEstop,
+                capturedAxisStop)
             .ConfigureAwait(false);
     }
 
@@ -936,7 +948,9 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         double velocity,
         bool waitForInPosition,
         CancellationToken cancellationToken,
-        HardwareSpeed? profile)
+        HardwareSpeed? profile,
+        int? capturedEstop = null,
+        int? capturedAxisStop = null)
     {
         if (!RequireConnected(out var failure) || !TryAxis(axisName, out var axis, out failure))
         {
@@ -974,8 +988,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
 
         var channel = (ushort)axis.Config.Channel;
-        var estop = Volatile.Read(ref _emergencyStopEpoch);
-        var axisStop = ReadAxisStop(axis.Config.Name);
+        var estop = capturedEstop ?? Volatile.Read(ref _emergencyStopEpoch);
+        var axisStop = capturedAxisStop ?? ReadAxisStop(axis.Config.Name);
         if (!CanContinue(axis, estop, axisStop, cancellationToken, out var blocked))
         {
             return blocked;
@@ -1074,19 +1088,19 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             : FailAxis(axis, "点动失败。");
     }
 
-    private async Task<OperationResult> StopAxisCore(string axisName, CancellationToken cancellationToken)
+    private async Task<OperationResult> StopAxisCore(string axisName)
     {
         if (!RequireConnected(out var failure) || !TryAxis(axisName, out var axis, out failure))
         {
             return failure;
         }
 
-        await StopAndWaitAsync(axis, Volatile.Read(ref _emergencyStopEpoch), immediate: false, cancellationToken)
+        await StopAndWaitAsync(axis, Volatile.Read(ref _emergencyStopEpoch), immediate: false)
             .ConfigureAwait(false);
         return OperationResult.Ok();
     }
 
-    private async Task<OperationResult> StopAllCore(CancellationToken cancellationToken)
+    private async Task<OperationResult> StopAllCore()
     {
         if (!RequireConnected(out var failure))
         {
@@ -1140,18 +1154,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
 
         var estop = Volatile.Read(ref _emergencyStopEpoch);
-        foreach (var axis in issued)
-        {
-            try
-            {
-                await StopAndWaitAsync(axis, estop, immediate: false, cancellationToken, issueStop: false)
-                    .ConfigureAwait(false);
-            }
-            catch (AxisStopUnconfirmedException)
-            {
-                unconfirmed ??= axis.Config.Name;
-            }
-        }
+        unconfirmed = await WaitIssuedAxesAsync(issued, estop).ConfigureAwait(false);
 
         if (unconfirmed is not null)
         {
@@ -1475,7 +1478,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 cancellationToken.ThrowIfCancellationRequested();
                 if (StopRequested(axisName, estop, axisStop))
                 {
-                    await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+                    await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
                     return OperationResult.Fail($"轴 {axisName} 寻限位被停止。");
                 }
 
@@ -1502,11 +1505,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
         catch (OperationCanceledException)
         {
-            await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+            await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
             throw;
         }
 
-        await StopAndWaitAsync(axis, estop, immediate: hit, CancellationToken.None).ConfigureAwait(false);
+        await StopAndWaitAsync(axis, estop, immediate: hit).ConfigureAwait(false);
         if (!hit)
         {
             return OperationResult.Fail($"轴 {axisName} 未找到正限位。");
@@ -1538,7 +1541,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                 cancellationToken.ThrowIfCancellationRequested();
                 if (checkStop && StopRequested(axis.Config.Name, estop, axisStop))
                 {
-                    await StopAndWaitAsync(axis, estop, immediate: false, cancellationToken).ConfigureAwait(false);
+                    await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
                     return FailAxis(axis, "运动被停止。");
                 }
 
@@ -1593,13 +1596,13 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         {
             if (checkStop)
             {
-                await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+                await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
             }
 
             throw;
         }
 
-        await StopAndWaitAsync(axis, estop, immediate: false, CancellationToken.None).ConfigureAwait(false);
+        await StopAndWaitAsync(axis, estop, immediate: false).ConfigureAwait(false);
         return FailAxis(axis, "运动超时。");
     }
 
@@ -1707,7 +1710,6 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         AxisRuntime axis,
         int estop,
         bool immediate,
-        CancellationToken cancellationToken,
         bool issueStop = true)
     {
         if (StopAborted(estop))
@@ -1729,7 +1731,6 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             var deadline = _clock.GetUtcNow() + StopSettleTimeout;
             while (_clock.GetUtcNow() < deadline)
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 if (StopAborted(estop))
                 {
                     return;
@@ -1741,7 +1742,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
                     return;
                 }
 
-                await _delay(PollInterval, cancellationToken).ConfigureAwait(false);
+                await _delay(PollInterval, CancellationToken.None).ConfigureAwait(false);
             }
 
             throw new TimeoutException($"等待 {StopSettleTimeout.TotalSeconds:0} 秒后轴仍未停止。");
@@ -1757,6 +1758,47 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             axis.Error = message;
             throw new AxisStopUnconfirmedException(axis.Config.Name, message, ex);
         }
+    }
+
+    private async Task<string?> WaitIssuedAxesAsync(List<AxisRuntime> issued, int estop)
+    {
+        var deadline = _clock.GetUtcNow() + StopSettleTimeout;
+        while (_clock.GetUtcNow() < deadline)
+        {
+            if (StopAborted(estop))
+            {
+                return null;
+            }
+
+            var pending = false;
+            foreach (var axis in issued)
+            {
+                var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
+                if (done != 1)
+                {
+                    pending = true;
+                    break;
+                }
+            }
+
+            if (!pending)
+            {
+                return null;
+            }
+
+            await _delay(PollInterval, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        foreach (var axis in issued)
+        {
+            var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
+            if (done != 1)
+            {
+                return axis.Config.Name;
+            }
+        }
+
+        return null;
     }
 
     private AxisStatus? ReadAxisStatusCore(string axisName)

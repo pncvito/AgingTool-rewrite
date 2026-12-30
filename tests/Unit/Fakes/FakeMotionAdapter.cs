@@ -122,6 +122,15 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     /// <summary>这些轴的减速停抛出 <see cref="AxisStopUnconfirmedException"/>，并保持运动标志。</summary>
     public HashSet<string> UnconfirmedStopAxes { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>这些轴的等待到位运动抛出 <see cref="AxisStopUnconfirmedException"/>。</summary>
+    public HashSet<string> UnconfirmedMoveAxes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>非空时回零等到该任务完成或取消。</summary>
+    public TaskCompletionSource? HomeHold { get; set; }
+
+    /// <summary>为 true 时门已打开但原始开门列表为空。</summary>
+    public bool DoorOpenWithoutNames { get; set; }
+
     /// <summary>
     /// 大于等于 <see cref="MotionLimits.StatusReadFailureLimit"/> 时，等待到位的运动和减速停立即失败，并清运动标志。
     /// </summary>
@@ -275,10 +284,33 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         return ExclusiveAsync(() => EnableCore(axisName), cancellationToken);
     }
 
-    public Task<OperationResult> HomeAxisAsync(string axisName, CancellationToken cancellationToken = default)
+    public async Task<OperationResult> HomeAxisAsync(string axisName, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
-        return ExclusiveAsync(() => HomeAxisCore(axisName), cancellationToken);
+        if (HomeHold is not null)
+        {
+            Exclusive(() =>
+            {
+                var axis = AxisCore(axisName);
+                if (axis is not null)
+                {
+                    axis.Moving = true;
+                }
+
+                return true;
+            });
+            try
+            {
+                await HomeHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await StopAxisAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        return await ExclusiveAsync(() => HomeAxisCore(axisName), cancellationToken).ConfigureAwait(false);
     }
 
     public Task<OperationResult> HomeAxesAsync(IReadOnlyList<string> axisNames, CancellationToken cancellationToken = default)
@@ -323,6 +355,11 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
         ArgumentException.ThrowIfNullOrWhiteSpace(speedName);
+        if (UnconfirmedMoveAxes.Contains(axisName))
+        {
+            throw new AxisStopUnconfirmedException(axisName);
+        }
+
         if (HoldWaitedMoves && waitForInPosition)
         {
             return HoldWaitedMoveAsync(axisName, position, speedName, cancellationToken);
@@ -1278,7 +1315,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             Stop = SafetyStop,
             Reset = SafetyReset,
             DoorOpen = doorConfigured ? DoorOpen : null,
-            OpenDoors = doorConfigured && DoorOpen
+            OpenDoors = doorConfigured && DoorOpen && !DoorOpenWithoutNames
                 ? inputs.Where(input => input.Func == DiFuncType.Door).Select(input => input.Name).ToArray()
                 : [],
             GratingBlocked = gratingConfigured ? GratingBlocked : null,

@@ -576,6 +576,69 @@ public class AgingEngineTests
     }
 
     [Fact(Timeout = 8000)]
+    public async Task Unconfirmed_stop_during_wrap_up_escalates_and_faults()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.Tasks[0].Axes[0].StartPos = 0;
+        config.Tasks[0].Axes[0].EndPos = 10;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(40);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+        world.Motion.Inner.UnconfirmedMoveAxes.Add("AbsAxis");
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.Contains("无法确认停稳", world.Engine.Current.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Step_fault_cancels_siblings_and_unconfirmed_stop_wins()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 1;
+        config.MaxConsecutiveFailures = 1;
+        config.Tasks = [world.AxisTask("并行", ("AbsAxis", 0, 0, 8), ("EcAxis", 1, 0, 6))];
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.HoldWaitedMoves = true;
+        world.Motion.Inner.UnconfirmedMoveAxes.Add("AbsAxis");
+        world.Motion.Inner.UnconfirmedStopAxes.Add("EcAxis");
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.Contains("无法确认停稳", world.Engine.Current.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Cancelling_home_waits_for_the_axis_and_escalates_unconfirmed_stop()
+    {
+        await using var world = await EngineWorld.ReadyAsync(home: false);
+        world.Motion.Inner.HomeHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.Inner.UnconfirmedStopAxes.Add("AbsAxis");
+        using var cts = new CancellationTokenSource();
+        var home = world.Engine.HomeAgingAxesAsync(cts.Token);
+        await WaitUntil(() => world.Motion.Inner.GetAxisStatus("AbsAxis")?.Moving == true);
+        cts.Cancel();
+        var result = await home.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.False(result.Success);
+        Assert.Contains("无法确认停稳", result.Message, StringComparison.Ordinal);
+        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.False(world.Motion.Inner.GetAxisStatus("AbsAxis")!.Moving);
+    }
+
+    [Fact(Timeout = 8000)]
     public async Task Start_is_refused_before_precheck_motion_when_enabled_door_is_open()
     {
         var projection = ConfigHardwareFixture.ReadProjection() with { IsDoorEnable = true };
