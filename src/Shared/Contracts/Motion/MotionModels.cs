@@ -33,6 +33,9 @@ public sealed record AxisInfo
     public double HomePosition { get; init; }
 
     public bool IsAbsEncoder { get; init; }
+
+    /// <summary>轴是否带编码器。精度抽检对带编码器的轴取编码器反馈，否则取指令位置。</summary>
+    public bool IsHasEncoder { get; init; }
 }
 
 public sealed record SpeedProfile

@@ -137,6 +137,7 @@ public static class ConfigHardwareFixture
                 HomeSpeedName = string.IsNullOrWhiteSpace(row.HomeSpeedName) ? "Move" : row.HomeSpeedName,
                 HomePosition = row.HomePosition,
                 IsAbsEncoder = row.IsAbsEncoder || row.HomeKind.Value == AxisHomeKind.AbsoluteEncoder,
+                IsHasEncoder = row.IsHasEncoder,
             });
         }
 
@@ -368,6 +369,8 @@ public static class ConfigHardwareFixture
         public double HomePosition { get; set; }
 
         public bool IsAbsEncoder { get; set; }
+
+        public bool IsHasEncoder { get; set; }
     }
 
     private sealed class SpeedFile

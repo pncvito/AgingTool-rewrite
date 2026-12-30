@@ -88,6 +88,7 @@ internal sealed class HardwareAxis
         HomeSpeedName = HomeSpeedName,
         HomePosition = HomeCoordinate,
         IsAbsEncoder = IsAbsEncoder || HomeKind == AxisHomeKind.AbsoluteEncoder,
+        IsHasEncoder = IsHasEncoder,
     };
 }
 
