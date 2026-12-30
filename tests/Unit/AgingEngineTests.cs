@@ -718,6 +718,10 @@ public class AgingEngineTests
 
         public MotionConfigProjection Config => Inner.Config;
 
+        public MotionConfigProjection LoadedConfig => Inner.LoadedConfig;
+
+        public bool AutoOpen => Inner.AutoOpen;
+
         public event Action<MotionConnectionState>? ConnectionStateChanged
         {
             add => Inner.ConnectionStateChanged += value;

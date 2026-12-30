@@ -39,6 +39,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     private int _emergencyStopEpoch;
     private int _linkCheckEnabled = 1;
     private CancellationTokenSource? _resetCts;
+    private CancellationTokenSource? _connectCts;
 
     internal LeadshineMotionAdapter(
         HardwareConfig hardware,
@@ -70,10 +71,35 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     public MotionConfigProjection Config =>
         ConnectionState == MotionConnectionState.Connected ? _hardware.ToProjection() : EmptyConfig;
 
+    public MotionConfigProjection LoadedConfig => _hardware.ToProjection();
+
+    public bool AutoOpen => _hardware.AutoOpen;
+
     public event Action<MotionConnectionState>? ConnectionStateChanged;
 
-    public Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default) =>
-        RunAsync(() => ConnectCore(), cancellationToken);
+    public Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var previous = Interlocked.CompareExchange(ref _connectCts, linked, null);
+        if (previous is not null)
+        {
+            linked.Dispose();
+            return Task.FromResult(OperationResult.Fail("板卡正在连接。"));
+        }
+
+        return ConnectAndClearAsync(linked);
+    }
+
+    public void CancelConnect()
+    {
+        try
+        {
+            Volatile.Read(ref _connectCts)?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     public Task<OperationResult> DisconnectAsync(CancellationToken cancellationToken = default) =>
         RunAsync(() => DisconnectCore(), cancellationToken);
@@ -81,8 +107,13 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default)
     {
         var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var previous = Interlocked.Exchange(ref _resetCts, linked);
-        previous?.Dispose();
+        var previous = Interlocked.CompareExchange(ref _resetCts, linked, null);
+        if (previous is not null)
+        {
+            linked.Dispose();
+            return Task.FromResult(OperationResult.Fail("板卡正在复位。"));
+        }
+
         return ResetAndClearAsync(linked);
     }
 
@@ -94,6 +125,19 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
         catch (ObjectDisposedException)
         {
+        }
+    }
+
+    private async Task<OperationResult> ConnectAndClearAsync(CancellationTokenSource linked)
+    {
+        try
+        {
+            return await RunAsync(() => ConnectCore(linked.Token), linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _connectCts, null, linked);
+            linked.Dispose();
         }
     }
 
@@ -323,8 +367,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         return RunAsync(() => Task.FromResult(WriteDoCore(name, value)), cancellationToken);
     }
 
-    private OperationResult ConnectCore()
+    private OperationResult ConnectCore() => ConnectCore(CancellationToken.None);
+
+    private OperationResult ConnectCore(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (ConnectionState == MotionConnectionState.Connected)
         {
             return OperationResult.Ok();

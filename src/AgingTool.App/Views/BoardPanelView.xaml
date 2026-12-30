@@ -3,29 +3,60 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:prism="http://prismlibrary.com/"
              prism:ViewModelLocator.AutoWireViewModel="True"
+             Loaded="OnLoaded"
+             Unloaded="OnUnloaded"
              Background="{DynamicResource Brush.SidebarBackground}">
-    <StackPanel Margin="12">
-        <TextBlock Text="{Binding Title}"
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top"
+                   Text="{Binding Title}"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource Brush.TextPrimary}" />
-        <TextBlock Text="{Binding ConnectionStatus, StringFormat=状态：{0}}"
-                   Margin="0,8,0,8"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-        <TextBlock Text="{Binding ConfigDirectory, StringFormat=配置目录：{0}}"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-        <TextBlock Text="{Binding Machine, StringFormat=机台：{0}}"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-        <TextBlock Text="{Binding Board, StringFormat=板卡：{0}}"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-        <TextBlock Text="{Binding AxisCount, StringFormat=轴数：{0}}"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-        <TextBlock Text="{Binding SafetyOptions, StringFormat=安全选项：{0}}"
-                   Margin="0,0,0,12"
-                   Foreground="{DynamicResource Brush.TextSecondary}" />
-        <Button Content="重新连接"
-                IsEnabled="False"
-                Margin="0,0,0,8" />
-        <Button Content="复位板卡"
-                IsEnabled="False" />
-    </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button Content="重新连接"
+                    Command="{Binding ReconnectCommand}"
+                    Margin="0,0,0,8" />
+            <Button Content="复位板卡"
+                    Command="{Binding ResetCommand}"
+                    ToolTip="EtherCAT 总线软复位后重新打开板卡（老化进行中禁止），复位后需重新回零" />
+            <TextBlock Text="修改硬件配置文件后需重启软件生效"
+                       Margin="0,10,0,0"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.TextSecondary}" />
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="{Binding ConnectionStatus, StringFormat=状态：{0}}"
+                           Margin="0,8,0,4"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource Brush.TextPrimary}" />
+                <TextBlock Text="{Binding StatusDetail}"
+                           Margin="0,0,0,8"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource Brush.ToastWarning}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasStatusDetail}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding ConfigDirectory, StringFormat=配置目录：{0}}"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+                <TextBlock Text="{Binding Machine, StringFormat=机台：{0}}"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+                <TextBlock Text="{Binding Board, StringFormat=板卡：{0}}"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+                <TextBlock Text="{Binding AxisCount, StringFormat=轴数：{0}}"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+                <TextBlock Text="{Binding SafetyOptions, StringFormat=安全选项：{0}}"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 </UserControl>

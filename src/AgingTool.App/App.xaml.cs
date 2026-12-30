@@ -70,6 +70,9 @@ public partial class App : PrismApplication
     {
         RunOrchestrator(static orchestrator => orchestrator.StartAsync());
 
+        // 打开软件即在后台连接板卡；MC.json AutoOpen=false 时不自动连接。
+        _ = Container.Resolve<HardwareConnectionService>().ConnectOnStartupAsync();
+
         if (MainWindow is MainWindow shell)
         {
             shell.AttachViewModel(Container.Resolve<ViewModels.MainWindowViewModel>());
@@ -121,6 +124,14 @@ public partial class App : PrismApplication
             if (Container is not null)
             {
                 Container.Resolve<ISessionCoordinator>().StopIdleLock();
+
+                var hardware = Container.Resolve<HardwareConnectionService>();
+                hardware.PreventNewOperationsOnExit();
+                Task.WhenAll(hardware.CancelAndWaitResetAsync(), hardware.CancelAndWaitConnectAsync())
+                    .GetAwaiter()
+                    .GetResult();
+                Container.Resolve<ViewModels.BoardPanelViewModel>().Dispose();
+                Container.Resolve<ViewModels.MainWindowViewModel>().Dispose();
 
                 RunOrchestrator(static orchestrator => orchestrator.StopAsync());
             }

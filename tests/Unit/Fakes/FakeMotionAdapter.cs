@@ -82,6 +82,19 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
     }
 
+    public MotionConfigProjection LoadedConfig
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _config;
+            }
+        }
+    }
+
+    public bool AutoOpen { get; set; } = true;
+
     public event Action<MotionConnectionState>? ConnectionStateChanged;
 
     /// <summary>为 true 时 <see cref="ConnectAsync"/> 进入 Failed，不装载轴。</summary>

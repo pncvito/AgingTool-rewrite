@@ -20,6 +20,15 @@ public interface IMotionAdapter
 
     MotionConfigProjection Config { get; }
 
+    /// <summary>启动时已读取的配置投影。未连接时仍可用于侧栏显示机台、轴数和安全选项。</summary>
+    MotionConfigProjection LoadedConfig => Config;
+
+    /// <summary>
+    /// <c>MC.json</c> 的 <c>AutoOpen</c>。缺省 true；只有显式 false 才跳过启动后自动连接。
+    /// 配置不可用时为 false，避免对缺省真机目录发起连接。
+    /// </summary>
+    bool AutoOpen => false;
+
     event Action<MotionConnectionState>? ConnectionStateChanged;
 
     Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default);
@@ -32,6 +41,13 @@ public interface IMotionAdapter
     /// 取消进行中的板卡复位。适配器不支持取消时为空操作，退出确认后仍允许继续退出。
     /// </summary>
     void CancelReset()
+    {
+    }
+
+    /// <summary>
+    /// 取消进行中的板卡连接。适配器不支持取消时为空操作。
+    /// </summary>
+    void CancelConnect()
     {
     }
 

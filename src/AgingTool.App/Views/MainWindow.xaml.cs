@@ -40,5 +40,9 @@ public partial class MainWindow : MetroWindow
 
     private void OnLoaded(object sender, System.Windows.RoutedEventArgs e) => _toastTimer?.Start();
 
-    private void OnClosed(object? sender, EventArgs e) => _toastTimer?.Stop();
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        _toastTimer?.Stop();
+        _viewModel?.Dispose();
+    }
 }

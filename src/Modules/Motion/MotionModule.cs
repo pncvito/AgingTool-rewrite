@@ -12,6 +12,7 @@ public sealed class MotionModule : IModule
             typeof(IMotionAdapter),
             static _ => MotionAdapterFactory.Create(AppContext.BaseDirectory));
         containerRegistry.RegisterSingleton<IAxisTravelStore, AxisTravelStore>();
+        containerRegistry.RegisterSingleton<IBoardOperationGate, BoardOperationGate>();
     }
 
     public void OnInitialized(IContainerProvider containerProvider)

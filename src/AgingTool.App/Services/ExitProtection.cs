@@ -22,6 +22,7 @@ public sealed class ExitProtection : IExitProtection
     private readonly IDialogs _dialogs;
     private readonly IDebugService? _debug;
     private readonly IMotionAdapter? _motion;
+    private readonly HardwareConnectionService? _hardware;
     private readonly IOperationLog? _operationLog;
     private readonly IAuthService? _auth;
     private readonly TimeProvider _clock;
@@ -39,7 +40,8 @@ public sealed class ExitProtection : IExitProtection
         IDebugService? debug = null,
         IMotionAdapter? motion = null,
         TimeSpan? motionStopWait = null,
-        TimeSpan? resetStopWait = null)
+        TimeSpan? resetStopWait = null,
+        HardwareConnectionService? hardware = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         _busy = busy ?? throw new ArgumentNullException(nameof(busy));
@@ -49,6 +51,7 @@ public sealed class ExitProtection : IExitProtection
         _clock = clock ?? TimeProvider.System;
         _debug = debug;
         _motion = motion;
+        _hardware = hardware;
         _motionStopWait = motionStopWait ?? MotionStopWait;
         _resetStopWait = resetStopWait ?? ResetStopWait;
     }
@@ -261,9 +264,9 @@ public sealed class ExitProtection : IExitProtection
         _stopping = true;
         try
         {
-            // ResetAsync honours cancellation when the adapter exposes CancelReset.
-            // If reset is still running after the bounded wait, exit still proceeds
-            // so the UI is not blocked indefinitely (original ConfirmExit behaviour).
+            // Cancel the service token first: adapter CancelReset is a no-op until ResetCore
+            // stores its CTS, including the gate-taken window and the internal reconnect phase.
+            _hardware?.RequestCancelReset();
             _motion?.CancelReset();
             await WaitUntilAsync(() => !_busy.IsBoardResetting, _resetStopWait).ConfigureAwait(true);
             return true;

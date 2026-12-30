@@ -34,6 +34,7 @@ public sealed class DebugService : IDebugService
     private readonly TimeProvider _clock;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly ILogger _log;
+    private readonly IBoardOperationGate? _board;
     private readonly object _gate = new();
     private readonly AsyncLocal<bool> _exclusiveOwner = new();
 
@@ -51,7 +52,8 @@ public sealed class DebugService : IDebugService
         IBurnInConfigStore? recipes = null,
         TimeProvider? clock = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        IBoardOperationGate? board = null)
     {
         ArgumentNullException.ThrowIfNull(motion);
         ArgumentNullException.ThrowIfNull(aging);
@@ -67,6 +69,7 @@ public sealed class DebugService : IDebugService
         _clock = clock ?? TimeProvider.System;
         _delay = delay ?? DefaultDelayAsync;
         _log = logger ?? Log.Logger;
+        _board = board;
     }
 
     public bool IsHoming
@@ -1723,6 +1726,14 @@ public sealed class DebugService : IDebugService
                 return false;
             }
 
+            var boardOp = kind == ExclusiveKind.Homing ? BoardOperation.Homing : BoardOperation.LimitSearch;
+            if (_board is not null && !_board.TryEnter(boardOp))
+            {
+                linked = null!;
+                busy = BoardOperationGate.BusyMessage;
+                return false;
+            }
+
             _exclusive = kind;
             _exclusiveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             linked = _exclusiveCts;
@@ -1734,6 +1745,11 @@ public sealed class DebugService : IDebugService
     private OperationResult ReadGateUnlockedForExclusiveStart()
     {
         // 调用方已持有 _gate，且此时 _exclusive 仍为 None。
+        if (_motion.ConnectionState is MotionConnectionState.Connecting or MotionConnectionState.Resetting)
+        {
+            return OperationResult.Fail(BoardOperationGate.BusyMessage);
+        }
+
         if (!_motion.IsConnected)
         {
             return OperationResult.Fail(DisconnectedMessage());
@@ -1754,8 +1770,10 @@ public sealed class DebugService : IDebugService
         {
             if (ReferenceEquals(_exclusiveCts, linked))
             {
+                var boardOp = _exclusive == ExclusiveKind.Homing ? BoardOperation.Homing : BoardOperation.LimitSearch;
                 _exclusive = ExclusiveKind.None;
                 _exclusiveCts = null;
+                _board?.Exit(boardOp);
             }
         }
 

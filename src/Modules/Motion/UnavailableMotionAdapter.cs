@@ -25,6 +25,10 @@ public sealed class UnavailableMotionAdapter : IMotionAdapter
 
     public MotionConfigProjection Config => Empty;
 
+    public MotionConfigProjection LoadedConfig => Empty;
+
+    public bool AutoOpen => false;
+
 #pragma warning disable CS0067
     public event Action<MotionConnectionState>? ConnectionStateChanged;
 #pragma warning restore CS0067

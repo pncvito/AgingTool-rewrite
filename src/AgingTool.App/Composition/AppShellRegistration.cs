@@ -29,7 +29,7 @@ public static class AppShellRegistration
                     return;
                 }
 
-                dispatcher.Invoke(action);
+                dispatcher.BeginInvoke(action);
             });
 
         containerRegistry.Register<MainWindow>();
