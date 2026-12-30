@@ -124,6 +124,8 @@ public sealed class FakeMotionAdapter : IMotionAdapter
 
     public double? LastJogVelocity { get; private set; }
 
+    public List<(string AxisName, JogDirection Direction, double Velocity)> JogCalls { get; } = [];
+
     public double? LastMoveVelocity { get; private set; }
 
     public int StopAxisCalls { get; private set; }
@@ -488,6 +490,25 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return ExclusiveAsync(() => WriteDoCore(name, value), cancellationToken);
+    }
+
+    /// <summary>改已装载轴的回零方向、回零速度档、回零坐标或绝对值编码器标志。</summary>
+    public void UpdateAxisInfo(string axisName, Func<AxisInfo, AxisInfo> update)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
+        ArgumentNullException.ThrowIfNull(update);
+        lock (_gate)
+        {
+            var axes = _config.Axes.ToArray();
+            var index = Array.FindIndex(axes, axis => string.Equals(axis.Name, axisName, StringComparison.Ordinal));
+            if (index < 0)
+            {
+                throw new InvalidOperationException($"轴不存在：{axisName}");
+            }
+
+            axes[index] = update(axes[index]);
+            _config = _config with { Axes = axes };
+        }
     }
 
     /// <summary>连接之后改轴状态。再次连接会重建轴，脚本值清掉。</summary>
@@ -857,6 +878,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         axis.LastJog = direction;
         axis.Moving = true;
         LastJogVelocity = velocity;
+        JogCalls.Add((axisName, direction, velocity));
         return OperationResult.Ok();
     }
 

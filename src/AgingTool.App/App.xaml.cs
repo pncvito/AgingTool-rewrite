@@ -16,6 +16,7 @@ namespace AgingTool.App;
 public partial class App : PrismApplication
 {
     private readonly SingleInstanceGuard _singleInstance = new();
+    private Task? _shutdownCleanup;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -124,16 +125,9 @@ public partial class App : PrismApplication
             if (Container is not null)
             {
                 Container.Resolve<ISessionCoordinator>().StopIdleLock();
-
-                var hardware = Container.Resolve<HardwareConnectionService>();
-                hardware.PreventNewOperationsOnExit();
-                Task.WhenAll(hardware.CancelAndWaitResetAsync(), hardware.CancelAndWaitConnectAsync())
-                    .GetAwaiter()
-                    .GetResult();
+                WaitForShutdownCleanup();
                 Container.Resolve<ViewModels.BoardPanelViewModel>().Dispose();
                 Container.Resolve<ViewModels.MainWindowViewModel>().Dispose();
-
-                RunOrchestrator(static orchestrator => orchestrator.StopAsync());
             }
 
             base.OnExit(e);
@@ -142,6 +136,52 @@ public partial class App : PrismApplication
         {
             _singleInstance.Dispose();
             AppLog.Close();
+        }
+    }
+
+    /// <summary>
+    /// 空闲退出、确认退出、以及未拦截的 Windows 关机/注销都走 OnExit。
+    /// 清理在线程池执行并限时等待，避免 UI 线程同步等待时与界面回调死锁。
+    /// </summary>
+    private void WaitForShutdownCleanup()
+    {
+        try
+        {
+            _shutdownCleanup ??= new ShutdownCleanup(
+                    Container.Resolve<HardwareConnectionService>(),
+                    Container.Resolve<AgingTool.Shared.Contracts.Aging.IAgingEngine>(),
+                    Container.Resolve<AgingTool.Shared.Contracts.Motion.IMotionAdapter>(),
+                    Container.Resolve<BackgroundServiceOrchestrator>(),
+                    (message, error) =>
+                    {
+                        if (error is null)
+                        {
+                            System.Diagnostics.Trace.TraceError(message);
+                        }
+                        else
+                        {
+                            System.Diagnostics.Trace.TraceError(message + ": " + error);
+                        }
+                    })
+                .RunAsync();
+
+            if (!_shutdownCleanup.Wait(ShutdownCleanup.OverallWait))
+            {
+                System.Diagnostics.Trace.TraceError("退出清理超时，继续关闭。");
+                try
+                {
+                    Task.Run(() => Container.Resolve<BackgroundServiceOrchestrator>().StopAsync())
+                        .Wait(ShutdownCleanup.HostStopWait);
+                }
+                catch (Exception stopEx)
+                {
+                    System.Diagnostics.Trace.TraceError("退出超时后停止宿主失败: " + stopEx);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError("退出清理失败: " + ex);
         }
     }
 

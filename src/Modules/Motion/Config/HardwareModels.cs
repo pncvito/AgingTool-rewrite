@@ -82,6 +82,10 @@ internal sealed class HardwareAxis
         Channel = Channel,
         HomeKind = HomeKind,
         HomeOrder = HomeOrder,
+        HomeDirection = HomeDirection,
+        HomeSpeedName = HomeSpeedName,
+        HomePosition = HomeCoordinate,
+        IsAbsEncoder = IsAbsEncoder || HomeKind == AxisHomeKind.AbsoluteEncoder,
     };
 }
 

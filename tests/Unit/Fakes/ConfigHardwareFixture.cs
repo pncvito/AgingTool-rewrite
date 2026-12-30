@@ -132,6 +132,10 @@ public static class ConfigHardwareFixture
                 Channel = row.Channel,
                 HomeKind = row.HomeKind.Value,
                 HomeOrder = row.HomeOrder,
+                HomeDirection = row.HomeDirection,
+                HomeSpeedName = string.IsNullOrWhiteSpace(row.HomeSpeedName) ? "Move" : row.HomeSpeedName,
+                HomePosition = row.HomePosition,
+                IsAbsEncoder = row.IsAbsEncoder || row.HomeKind.Value == AxisHomeKind.AbsoluteEncoder,
             });
         }
 
@@ -355,6 +359,14 @@ public static class ConfigHardwareFixture
         public AxisHomeKind? HomeKind { get; set; }
 
         public int HomeOrder { get; set; }
+
+        public int HomeDirection { get; set; }
+
+        public string? HomeSpeedName { get; set; }
+
+        public double HomePosition { get; set; }
+
+        public bool IsAbsEncoder { get; set; }
     }
 
     private sealed class SpeedFile

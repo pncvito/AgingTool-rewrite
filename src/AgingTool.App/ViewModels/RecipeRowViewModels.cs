@@ -143,10 +143,10 @@ public sealed class RecipeAxisRowViewModel : RecipeRowViewModel
             ExtensionData = CloneExtension(ExtensionData),
         };
 
-    public void ApplyTravel(double min, double max)
+    public void ApplyTravel(double start, double end)
     {
-        StartPos = min;
-        EndPos = max;
+        StartPos = Math.Round(start, 3);
+        EndPos = Math.Round(end, 3);
     }
 
     private void LoadSilent(BurnInAxis axis)

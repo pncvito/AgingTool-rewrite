@@ -34,6 +34,22 @@ public class AgingEngineTests
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
     }
 
+    [Fact]
+    public async Task Prevent_start_on_exit_refuses_aging_start_and_home()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        world.Engine.PreventStartOnExit();
+
+        var started = await world.Engine.StartAsync();
+        var homed = await world.Engine.HomeAgingAxesAsync();
+
+        Assert.False(started.Success);
+        Assert.Contains("退出", started.Message, StringComparison.Ordinal);
+        Assert.False(homed.Success);
+        Assert.Contains("退出", homed.Message, StringComparison.Ordinal);
+        Assert.Equal(AgingEngineState.Idle, world.Engine.State);
+    }
+
     [Fact(Timeout = 8000)]
     public async Task AC152_Stop_during_precheck_ends_stopped_and_never_runs()
     {

@@ -22,6 +22,17 @@ public sealed record AxisInfo
 
     /// <summary>1～4 为老化回零批次；0 不参与老化轴回零。</summary>
     public int HomeOrder { get; init; }
+
+    /// <summary>回零方向。大于 0 时寻限位先找正限位；绝对值编码器轴仍先找负限位。</summary>
+    public int HomeDirection { get; init; }
+
+    /// <summary>回零速度档名。自动寻限位使用该档的运动速度。</summary>
+    public string HomeSpeedName { get; init; } = "";
+
+    /// <summary>回零完成后的坐标。离该位置近的一侧作为寻限位起点。</summary>
+    public double HomePosition { get; init; }
+
+    public bool IsAbsEncoder { get; init; }
 }
 
 public sealed record SpeedProfile

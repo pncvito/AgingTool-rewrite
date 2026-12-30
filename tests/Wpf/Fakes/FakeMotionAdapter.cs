@@ -36,6 +36,10 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public int ConnectCalls { get; private set; }
 
+    public int DisconnectCalls { get; private set; }
+
+    public int EmergencyStopCalls { get; private set; }
+
     public int ResetCalls { get; private set; }
 
     public int CancelConnectCalls { get; private set; }
@@ -105,6 +109,7 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public Task<OperationResult> DisconnectAsync(CancellationToken cancellationToken = default)
     {
+        DisconnectCalls++;
         ConnectionState = MotionConnectionState.Disconnected;
         ConnectionStateChanged?.Invoke(ConnectionState);
         return Task.FromResult(OperationResult.Ok());
@@ -263,8 +268,11 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
     public Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());
 
-    public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default)
+    {
+        EmergencyStopCalls++;
+        return Task.FromResult(OperationResult.Ok());
+    }
 
     public CylinderStatus? GetCylinderStatus(string cylinderName) =>
         _cylinders.FirstOrDefault(status => string.Equals(status.Name, cylinderName, StringComparison.Ordinal));

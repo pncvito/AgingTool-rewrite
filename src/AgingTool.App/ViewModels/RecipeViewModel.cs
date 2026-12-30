@@ -807,7 +807,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
         _toasts.Show(message, ToastKind.Warning);
     }
 
-    private void ApplyTravelToMatchingRows(string axisName, double min, double max)
+    private void ApplyTravelToMatchingRows(string axisName, double start, double end)
     {
         _suppressDirty = true;
         try
@@ -816,7 +816,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             {
                 if (string.Equals(row.AxisName.Trim(), axisName, StringComparison.Ordinal))
                 {
-                    row.ApplyTravel(min, max);
+                    row.ApplyTravel(start, end);
                 }
             }
         }

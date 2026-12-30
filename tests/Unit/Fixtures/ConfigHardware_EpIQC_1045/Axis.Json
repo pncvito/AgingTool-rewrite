@@ -4,19 +4,31 @@
       "Name": "AbsAxis",
       "Channel": 0,
       "HomeKind": "AbsoluteEncoder",
-      "HomeOrder": 1
+      "HomeOrder": 1,
+      "HomeDirection": 0,
+      "HomeSpeedName": "Move",
+      "HomePosition": 0,
+      "IsAbsEncoder": true
     },
     {
       "Name": "EcAxis",
       "Channel": 1,
       "HomeKind": "EtherCatServo",
-      "HomeOrder": 2
+      "HomeOrder": 2,
+      "HomeDirection": 1,
+      "HomeSpeedName": "Move",
+      "HomePosition": 0,
+      "IsAbsEncoder": false
     },
     {
       "Name": "PulseAxis",
       "Channel": 2,
       "HomeKind": "Pulse",
-      "HomeOrder": 3
+      "HomeOrder": 3,
+      "HomeDirection": 1,
+      "HomeSpeedName": "Move",
+      "HomePosition": 0,
+      "IsAbsEncoder": false
     }
   ]
 }

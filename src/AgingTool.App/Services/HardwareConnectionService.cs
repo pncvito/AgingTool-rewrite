@@ -17,6 +17,8 @@ public sealed class HardwareConnectionService
 
     public static readonly TimeSpan ResetWait = TimeSpan.FromSeconds(50);
 
+    public static readonly TimeSpan MotionJobWait = TimeSpan.FromSeconds(AgingLimits.HomeTimeoutSeconds);
+
     private readonly IMotionAdapter _motion;
     private readonly IAgingEngine _aging;
     private readonly IDebugService _debug;
@@ -186,6 +188,14 @@ public sealed class HardwareConnectionService
         }
     }
 
+    /// <summary>退出时禁止再开始老化、回零、寻限位和板卡连接/复位。</summary>
+    public void PreventAgingStartOnExit()
+    {
+        PreventNewOperationsOnExit();
+        _aging.PreventStartOnExit();
+        _debug.PreventOperationsOnExit();
+    }
+
     public Task ConnectOnStartupAsync()
     {
         if (!_motion.AutoOpen)
@@ -266,6 +276,42 @@ public sealed class HardwareConnectionService
     public Task CancelAndWaitResetAsync() => CancelAndWaitAsync(reset: true, ResetWait);
 
     public Task CancelAndWaitConnectAsync() => CancelAndWaitAsync(reset: false, ConnectWait);
+
+    /// <summary>取消回零和寻限位，并在时限内等待它们结束。</summary>
+    public async Task CancelAndWaitMotionJobAsync()
+    {
+        try
+        {
+            await _debug.StopAllMotorsAsync().WaitAsync(MotionJobWait).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 退出清理不向上抛出。
+        }
+
+        try
+        {
+            if (_aging.IsHoming)
+            {
+                await _aging.StopAsync().WaitAsync(MotionJobWait).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // 退出清理不向上抛出。
+        }
+
+        var started = DateTime.UtcNow;
+        while (_debug.IsHoming || _debug.IsFindingTravel || _aging.IsHoming)
+        {
+            if (DateTime.UtcNow - started >= MotionJobWait)
+            {
+                return;
+            }
+
+            await Task.Delay(AgingLimits.HomePollInterval).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>
     /// Cancels the service reset token and the adapter reset. Safe before the adapter CTS exists.

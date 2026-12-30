@@ -46,8 +46,25 @@ public sealed record FindTravelResult
 
     public double? Max { get; init; }
 
+    /// <summary>写入配方起点。已按原软件四舍五入到 3 位小数。</summary>
+    public double? Start { get; init; }
+
+    /// <summary>写入配方终点。已按原软件四舍五入到 3 位小数。</summary>
+    public double? End { get; init; }
+
     public static FindTravelResult Ok(double min, double max, string message = "") =>
-        new() { Success = true, Min = min, Max = max, Message = message };
+        Ok(min, max, min, max, message);
+
+    public static FindTravelResult Ok(double min, double max, double start, double end, string message = "") =>
+        new()
+        {
+            Success = true,
+            Min = min,
+            Max = max,
+            Start = start,
+            End = end,
+            Message = message,
+        };
 
     public static FindTravelResult Fail(string message) => new() { Message = message };
 }
@@ -65,6 +82,11 @@ public interface IDebugService
 
     /// <summary>寻限位进行中。关机拦截需要查询该状态（SPEC FR-14）。</summary>
     bool IsFindingTravel { get; }
+
+    /// <summary>退出过程中禁止再开始回零或寻限位。</summary>
+    void PreventOperationsOnExit()
+    {
+    }
 
     DebugGate GetGate();
 

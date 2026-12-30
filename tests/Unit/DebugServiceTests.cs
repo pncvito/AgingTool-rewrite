@@ -27,6 +27,10 @@ public class DebugServiceTests
         Assert.True(found.Success, found.Message);
         Assert.Equal(-38, found.Min);
         Assert.Equal(58, found.Max);
+        Assert.Equal(-38, found.Start);
+        Assert.Equal(58, found.End);
+        Assert.Equal(JogDirection.Negative, world.Motion.JogCalls[0].Direction);
+        Assert.Equal(50, world.Motion.JogCalls[0].Velocity);
         var loaded = world.Travel.Load();
         Assert.True(loaded.ContainsKey("AbsAxis"));
         Assert.Equal(-38, loaded["AbsAxis"].Min);
@@ -37,6 +41,109 @@ public class DebugServiceTests
         Assert.Contains("AbsAxis", json, StringComparison.Ordinal);
         Assert.Contains("\"Min\"", json, StringComparison.Ordinal);
         Assert.Contains("\"Max\"", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Find_travel_seeks_positive_limit_first_when_home_direction_is_positive()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("PulseAxis", -20, 80);
+        world.Motion.UpdateAxisInfo("PulseAxis", axis => axis with { HomeDirection = 1, IsAbsEncoder = false });
+        Assert.True((await world.Motion.HomeAxisAsync("PulseAxis")).Success);
+
+        var found = await world.Debug.FindAxisTravelAsync("PulseAxis", safetyDistance: 2, maxTravel: 1000);
+
+        Assert.True(found.Success, found.Message);
+        Assert.Equal(JogDirection.Positive, world.Motion.JogCalls[0].Direction);
+        Assert.Equal(JogDirection.Negative, world.Motion.JogCalls[1].Direction);
+        Assert.Equal(-18, found.Start);
+        Assert.Equal(78, found.End);
+    }
+
+    [Fact]
+    public async Task Find_travel_seeks_negative_limit_first_when_home_direction_is_not_positive()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("PulseAxis", -20, 80);
+        world.Motion.UpdateAxisInfo("PulseAxis", axis => axis with { HomeDirection = 0, IsAbsEncoder = false });
+        Assert.True((await world.Motion.HomeAxisAsync("PulseAxis")).Success);
+
+        var found = await world.Debug.FindAxisTravelAsync("PulseAxis", safetyDistance: 2, maxTravel: 1000);
+
+        Assert.True(found.Success, found.Message);
+        Assert.Equal(JogDirection.Negative, world.Motion.JogCalls[0].Direction);
+        Assert.Equal(JogDirection.Positive, world.Motion.JogCalls[1].Direction);
+        Assert.Equal(-18, found.Min);
+        Assert.Equal(78, found.Max);
+    }
+
+    [Fact]
+    public async Task Absolute_encoder_axis_seeks_the_negative_limit_first()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40, 60);
+        world.Motion.UpdateAxisInfo("AbsAxis", axis => axis with
+        {
+            HomeDirection = 1,
+            IsAbsEncoder = true,
+            HomeKind = AxisHomeKind.AbsoluteEncoder,
+        });
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+
+        var found = await world.Debug.FindAxisTravelAsync("AbsAxis", safetyDistance: 2, maxTravel: 1000);
+
+        Assert.True(found.Success, found.Message);
+        Assert.Equal(JogDirection.Negative, world.Motion.JogCalls[0].Direction);
+        Assert.Equal(JogDirection.Positive, world.Motion.JogCalls[1].Direction);
+    }
+
+    [Fact]
+    public async Task Find_travel_uses_the_side_nearer_home_position_as_start()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("PulseAxis", -20, 80);
+        world.Motion.UpdateAxisInfo("PulseAxis", axis => axis with
+        {
+            HomeDirection = 1,
+            HomePosition = 70,
+            IsAbsEncoder = false,
+        });
+        Assert.True((await world.Motion.HomeAxisAsync("PulseAxis")).Success);
+
+        var found = await world.Debug.FindAxisTravelAsync("PulseAxis", safetyDistance: 2, maxTravel: 1000);
+
+        Assert.True(found.Success, found.Message);
+        Assert.Equal(-18, found.Min);
+        Assert.Equal(78, found.Max);
+        Assert.Equal(78, found.Start);
+        Assert.Equal(-18, found.End);
+        var loaded = world.Travel.Load();
+        Assert.Equal(-18, loaded["PulseAxis"].Min);
+        Assert.Equal(78, loaded["PulseAxis"].Max);
+    }
+
+    [Fact]
+    public async Task Find_travel_rounds_recipe_start_and_end_to_three_decimals_and_keeps_unrounded_axis_travel()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40.1234, 60.5678);
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+
+        var found = await world.Debug.FindAxisTravelAsync("AbsAxis", safetyDistance: 2, maxTravel: 1000);
+
+        Assert.True(found.Success, found.Message);
+        Assert.Equal(-38.1234, found.Min);
+        Assert.Equal(58.5678, found.Max);
+        Assert.Equal(-38.123, found.Start);
+        Assert.Equal(58.568, found.End);
+        var loaded = world.Travel.Load();
+        Assert.Equal(-38.1234, loaded["AbsAxis"].Min);
+        Assert.Equal(58.5678, loaded["AbsAxis"].Max);
     }
 
     [Fact]
@@ -420,10 +527,46 @@ public class DebugServiceTests
         Assert.Equal(-38, reported!.Start);
         Assert.Equal(58, reported.End);
         Assert.Equal(-38, world.Motion.GetAxisStatus("AbsAxis")!.CommandPosition);
+        Assert.Equal(JogDirection.Negative, world.Motion.JogCalls[0].Direction);
         Assert.True(world.Debug.GetGate().MotionAllowed);
 
         var standalone = await world.Debug.FindAxisTravelAsync("AbsAxis");
         Assert.True(standalone.Success, standalone.Message);
+    }
+
+    [Fact]
+    public async Task Batch_returns_to_the_selected_start_when_home_is_near_the_positive_side()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("PulseAxis", -20, 80);
+        world.Motion.UpdateAxisInfo("PulseAxis", axis => axis with
+        {
+            HomeDirection = 1,
+            HomePosition = 70,
+            IsAbsEncoder = false,
+        });
+        Assert.True((await world.Motion.HomeAxisAsync("PulseAxis")).Success);
+
+        FindTravelAxisResult? reported = null;
+        var result = await world.Debug.RunFindTravelBatchAsync(
+            new FindTravelBatchRequest
+            {
+                Steps =
+                [
+                    new FindTravelBatchStep
+                    {
+                        Targets = [new FindTravelTarget { AxisName = "PulseAxis", SpeedName = "Move" }],
+                    },
+                ],
+            },
+            axis => reported = axis);
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(reported);
+        Assert.Equal(78, reported!.Start);
+        Assert.Equal(-18, reported.End);
+        Assert.Equal(78, world.Motion.GetAxisStatus("PulseAxis")!.CommandPosition);
     }
 
     [Fact]
