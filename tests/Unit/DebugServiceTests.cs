@@ -4,6 +4,7 @@ using AgingTool.Modules.Motion;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Alarm;
+using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Contracts.Debug;
 using AgingTool.Shared.Contracts.Motion;
 using AgingTool.Shared.Contracts.Recipe;
@@ -35,12 +36,64 @@ public class DebugServiceTests
         Assert.True(loaded.ContainsKey("AbsAxis"));
         Assert.Equal(-38, loaded["AbsAxis"].Min);
         Assert.Equal(58, loaded["AbsAxis"].Max);
-        Assert.Equal("FindLimit", loaded["AbsAxis"].Source);
+        Assert.Equal("自动寻限位", loaded["AbsAxis"].Source);
         Assert.True(File.Exists(world.TravelPath));
         var json = await File.ReadAllTextAsync(world.TravelPath);
         Assert.Contains("AbsAxis", json, StringComparison.Ordinal);
         Assert.Contains("\"Min\"", json, StringComparison.Ordinal);
         Assert.Contains("\"Max\"", json, StringComparison.Ordinal);
+        Assert.Contains("自动寻限位", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Find_travel_stays_successful_when_soft_travel_save_fails_and_logs_the_note()
+    {
+        var log = new RecordingOperationLog();
+        await using var world = await DebugWorld.CreateAsync(operationLog: log);
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40, 60);
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Directory.CreateDirectory(world.TravelPath);
+
+        var found = await world.Debug.FindAxisTravelAsync("AbsAxis", safetyDistance: 2, maxTravel: 1000);
+
+        Assert.True(found.Success, found.Message);
+        Assert.Equal(-38, found.Start);
+        Assert.Equal(58, found.End);
+        Assert.Contains("软行程保存失败", found.Message, StringComparison.Ordinal);
+        var entry = Assert.Single(log.Entries, item => item.Action == "寻限位");
+        Assert.True(entry.Success);
+        Assert.Contains("软行程保存失败", entry.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Batch_find_travel_fills_the_row_when_soft_travel_save_fails()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40, 60);
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Directory.CreateDirectory(world.TravelPath);
+
+        FindTravelAxisResult? reported = null;
+        var result = await world.Debug.RunFindTravelBatchAsync(
+            new FindTravelBatchRequest
+            {
+                Steps =
+                [
+                    new FindTravelBatchStep
+                    {
+                        Targets = [new FindTravelTarget { AxisName = "AbsAxis", SpeedName = "Move" }],
+                    },
+                ],
+            },
+            axis => reported = axis);
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(reported);
+        Assert.Equal(-38, reported!.Start);
+        Assert.Equal(58, reported.End);
+        Assert.Equal(-38, world.Motion.GetAxisStatus("AbsAxis")!.CommandPosition);
     }
 
     [Fact]
@@ -651,7 +704,8 @@ public class DebugServiceTests
             bool doorEnabled = false,
             bool gratingEnabled = false,
             string? safetyAxis = null,
-            Func<TimeSpan, CancellationToken, Task>? delay = null)
+            Func<TimeSpan, CancellationToken, Task>? delay = null,
+            IOperationLog? operationLog = null)
         {
             var program = new TempProgram();
             var projection = WithSafetyFlags(ConfigHardwareFixture.ReadProjection(), doorEnabled, gratingEnabled);
@@ -681,6 +735,7 @@ public class DebugServiceTests
                 engine,
                 alarms,
                 travel,
+                operationLog,
                 recipes: recipes,
                 delay: delay ?? ((_, _) => Task.CompletedTask));
             return new DebugWorld(program, motion, engine, alarms, travel, debug);
@@ -744,5 +799,24 @@ public class DebugServiceTests
             {
             }
         }
+    }
+
+    private sealed class RecordingOperationLog : IOperationLog
+    {
+        public List<OperationLogWrite> Entries { get; } = [];
+
+        public void Record(OperationLogWrite entry) => Entries.Add(entry);
+
+        public AuditQueryResult Query(AuditQuery query) => new([], AuditIntegrity.Ok);
+
+        public Task<OperationResult> ExportCsvAsync(
+            AuditQuery query,
+            string filePath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(OperationResult.Ok());
+
+        public AuditIntegrity Verify(DateOnly day) => AuditIntegrity.Ok;
+
+        public Task FlushAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

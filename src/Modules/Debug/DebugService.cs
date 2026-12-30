@@ -737,20 +737,11 @@ public sealed class DebugService : IDebugService
         var min = Math.Min(start, end);
         var max = Math.Max(start, end);
 
-        var saved = await _travel.SaveAxisAsync(
-                axisName,
-                new AxisTravel
-                {
-                    Min = min,
-                    Max = max,
-                    Source = "FindLimit",
-                    UpdatedAt = _clock.GetUtcNow(),
-                },
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!saved.Success)
+        var saveNote = await SaveTravelNoteAsync(axisName, min, max, cancellationToken).ConfigureAwait(false);
+        var message = $"轴 {axisName} 寻限位完成。";
+        if (!string.IsNullOrWhiteSpace(saveNote))
         {
-            return FindTravelResult.Fail(saved.Message);
+            message += saveNote;
         }
 
         return FindTravelResult.Ok(
@@ -758,7 +749,46 @@ public sealed class DebugService : IDebugService
             max,
             Math.Round(start, 3),
             Math.Round(end, 3),
-            $"轴 {axisName} 寻限位完成。");
+            message);
+    }
+
+    /// <summary>
+    /// 寻限位已经成功。软行程保存失败只记入操作日志附注，不让结果作废。取消仍向上抛出。
+    /// </summary>
+    private async Task<string?> SaveTravelNoteAsync(
+        string axisName,
+        double min,
+        double max,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var saved = await _travel.SaveAxisAsync(
+                    axisName,
+                    new AxisTravel
+                    {
+                        Min = min,
+                        Max = max,
+                        Source = "自动寻限位",
+                        UpdatedAt = _clock.GetUtcNow(),
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (saved.Success)
+            {
+                return $"；软行程已记录为 [{min:0.###}, {max:0.###}]";
+            }
+
+            return $"；软行程保存失败：{saved.Message}";
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return $"；软行程保存失败：{ex.Message}";
+        }
     }
 
     private async Task<(bool Success, string Message, double Position)> SeekLimitAsync(

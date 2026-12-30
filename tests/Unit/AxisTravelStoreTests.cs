@@ -31,6 +31,25 @@ public class AxisTravelStoreTests
     }
 
     [Fact]
+    public void Existing_FindLimit_source_still_loads()
+    {
+        using var program = new TempProgram();
+        Write(
+            program.Path,
+            """
+            {
+              "X": { "Min": -1.5, "Max": 20, "Source": "FindLimit" }
+            }
+            """);
+
+        var loaded = Store(program.Path).Load();
+
+        Assert.Equal("FindLimit", loaded["X"].Source);
+        Assert.Equal(-1.5, loaded["X"].Min);
+        Assert.Equal(20, loaded["X"].Max);
+    }
+
+    [Fact]
     public void Reads_min_max_and_optional_fields()
     {
         using var program = new TempProgram();
