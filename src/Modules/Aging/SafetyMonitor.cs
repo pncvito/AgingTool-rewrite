@@ -46,6 +46,7 @@ public sealed class SafetyMonitor : IBackgroundService
     private bool _gratingHandled;
     private int _remainingStopRetries;
     private Task? _abortFollowUp;
+    private readonly List<Task> _background = [];
 
     public SafetyMonitor(
         IMotionAdapter motion,
@@ -137,6 +138,7 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         cts?.Dispose();
+        await DrainBackgroundAsync().ConfigureAwait(false);
         await _towerLight.TurnOffAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -264,7 +266,7 @@ public sealed class SafetyMonitor : IBackgroundService
 
         if (_door.Stable)
         {
-            await HandleDoorAsync(state, enteredRunning, sample, cancellationToken).ConfigureAwait(false);
+            HandleDoor(state, enteredRunning, sample);
         }
         else
         {
@@ -273,7 +275,7 @@ public sealed class SafetyMonitor : IBackgroundService
 
         if (_grating.Stable)
         {
-            await HandleGratingAsync(state, enteredRunning, cancellationToken).ConfigureAwait(false);
+            HandleGrating(state, enteredRunning);
         }
         else
         {
@@ -282,14 +284,15 @@ public sealed class SafetyMonitor : IBackgroundService
 
         if (_stop.Rose && IsAgingActive(state) && state != AgingEngineState.Stopping)
         {
-            await CallEngineAsync(() => _engine.StopAsync(cancellationToken), "停止老化").ConfigureAwait(false);
+            Fire(() => _engine.StopAsync(), "停止老化");
         }
 
         if (_start.Rose && state == AgingEngineState.Paused)
         {
-            await CallEngineAsync(() => _engine.ResumeAsync(cancellationToken), "继续老化").ConfigureAwait(false);
+            Fire(() => _engine.ResumeAsync(), "继续老化");
         }
 
+        KeepSafetyAlarms(sample, state);
         await RefreshTowerAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -422,8 +425,8 @@ public sealed class SafetyMonitor : IBackgroundService
 
     private async Task EmergencyAsync(string reason, AgingEngineState? state, CancellationToken cancellationToken)
     {
-        Task? abort = null;
-        if (IsAgingActive(state) && !AbortInFlight())
+        Task? abort = AbortInFlight() ? _abortFollowUp : null;
+        if (abort is null && IsAgingActive(state))
         {
             abort = StartAbort(reason, $"{reason}中止老化");
         }
@@ -431,19 +434,14 @@ public sealed class SafetyMonitor : IBackgroundService
         await EmergencyStopHardwareAsync(cancellationToken, trackRetries: true).ConfigureAwait(false);
         if (abort is not null)
         {
-            _abortFollowUp = AfterAbortAsync(abort, reason);
+            Track(AfterAbortAsync(abort, reason));
         }
     }
 
-    private async Task HandleDoorAsync(
-        AgingEngineState? state,
-        bool enteredRunning,
-        SafetySample sample,
-        CancellationToken cancellationToken)
+    private void HandleDoor(AgingEngineState? state, bool enteredRunning, SafetySample sample)
     {
         var busy = IsAgingActive(state);
         var reason = DoorReason(sample);
-        _alarms.Raise(AlarmCode.SafetyDoorOpen, busy ? AlarmSeverity.Critical : AlarmSeverity.Warning, reason);
         if (_doorHandled && !enteredRunning)
         {
             return;
@@ -460,17 +458,13 @@ public sealed class SafetyMonitor : IBackgroundService
             return;
         }
 
-        await StopAllAxesAsync(reason, cancellationToken).ConfigureAwait(false);
+        Fire(() => StopAllAxesAsync(reason, CancellationToken.None), $"{reason}：减速停止所有轴");
     }
 
-    private async Task HandleGratingAsync(
-        AgingEngineState? state,
-        bool enteredRunning,
-        CancellationToken cancellationToken)
+    private void HandleGrating(AgingEngineState? state, bool enteredRunning)
     {
         var busy = IsAgingActive(state);
         const string reason = "安全光栅被遮挡";
-        _alarms.Raise(AlarmCode.SafetyGratingBlocked, busy ? AlarmSeverity.Critical : AlarmSeverity.Warning, reason);
         if (_gratingHandled && !enteredRunning)
         {
             return;
@@ -487,7 +481,49 @@ public sealed class SafetyMonitor : IBackgroundService
             return;
         }
 
-        await StopAllAxesAsync(reason, cancellationToken).ConfigureAwait(false);
+        Fire(() => StopAllAxesAsync(reason, CancellationToken.None), $"{reason}：减速停止所有轴");
+    }
+
+    private void KeepSafetyAlarms(SafetySample sample, AgingEngineState? state)
+    {
+        if (!_eStop.Stable && !_circuit.Stable && !_door.Stable && !_grating.Stable)
+        {
+            return;
+        }
+
+        if (_eStop.Stable)
+        {
+            RaiseIfNeeded(AlarmCode.EmergencyStop, AlarmSeverity.Critical, "急停已按下。");
+        }
+
+        if (_circuit.Stable)
+        {
+            RaiseIfNeeded(AlarmCode.SafetyInterlock, AlarmSeverity.Critical, "安全回路断开。");
+        }
+
+        var level = IsAgingActive(state) ? AlarmSeverity.Critical : AlarmSeverity.Warning;
+        if (_door.Stable && sample.OpenDoors.Count > 0)
+        {
+            RaiseIfNeeded(AlarmCode.SafetyDoorOpen, level, DoorReason(sample));
+        }
+
+        if (_grating.Stable)
+        {
+            RaiseIfNeeded(AlarmCode.SafetyGratingBlocked, level, "安全光栅被遮挡");
+        }
+    }
+
+    private void RaiseIfNeeded(AlarmCode code, AlarmSeverity severity, string message)
+    {
+        foreach (var alarm in _alarms.Active)
+        {
+            if (alarm.Code == code && alarm.Severity == severity)
+            {
+                return;
+            }
+        }
+
+        _alarms.Raise(code, severity, message);
     }
 
     private static string DoorReason(SafetySample sample) =>
@@ -616,10 +652,44 @@ public sealed class SafetyMonitor : IBackgroundService
     {
         var abort = CallEngineAsync(() => _engine.AbortAsync(reason), action);
         _abortFollowUp = abort;
+        Track(abort);
         return abort;
     }
 
     private void FireAbort(string reason, string action) => _abortFollowUp = StartAbort(reason, action);
+
+    private void Fire(Func<Task> action, string what) => Track(CallEngineAsync(action, what));
+
+    private void Track(Task task)
+    {
+        lock (_gate)
+        {
+            _background.RemoveAll(item => item.IsCompleted);
+            _background.Add(task);
+        }
+    }
+
+    private async Task DrainBackgroundAsync()
+    {
+        Task[] pending;
+        lock (_gate)
+        {
+            pending = [.. _background];
+            _background.Clear();
+        }
+
+        foreach (var task in pending)
+        {
+            try
+            {
+                await task.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "安全监控后台动作失败。");
+            }
+        }
+    }
 
     private async Task RefreshTowerAsync(CancellationToken cancellationToken)
     {

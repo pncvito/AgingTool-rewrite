@@ -112,6 +112,9 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     /// <summary>这些输出的写入返回失败。</summary>
     public HashSet<string> FailDoWrites { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>非空时 <see cref="StopAllAxesAsync"/> 等到该任务完成才真正停轴。</summary>
+    public TaskCompletionSource? StopAllHold { get; set; }
+
     public bool FailAllHomes { get; set; }
 
     public HashSet<string> AxesThatFailHome { get; } = new(StringComparer.Ordinal);
@@ -417,8 +420,15 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         return ExclusiveAsync(() => StopAxisCore(axisName), cancellationToken);
     }
 
-    public Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default) =>
-        ExclusiveAsync(StopAllCore, cancellationToken);
+    public async Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default)
+    {
+        if (StopAllHold is not null)
+        {
+            await StopAllHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExclusiveAsync(StopAllCore, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default) =>
         ExclusiveAsync(EmergencyStopCore, cancellationToken);

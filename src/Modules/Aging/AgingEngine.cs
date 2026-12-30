@@ -428,6 +428,11 @@ public sealed class AgingEngine : IAgingEngine
             {
                 return OperationResult.Fail("回零已停止。");
             }
+            catch (AxisStopUnconfirmedException ex)
+            {
+                await EmergencyHaltAsync().ConfigureAwait(false);
+                return OperationResult.Fail($"轴 {ex.AxisName} 无法确认停稳。");
+            }
             finally
             {
                 _homeCts.Dispose();
@@ -906,8 +911,16 @@ public sealed class AgingEngine : IAgingEngine
         timeout.CancelAfter(TimeSpan.FromSeconds(AgingLimits.MoveTimeoutSeconds));
         try
         {
-            var moved = await _motion.MoveAbsoluteAsync(name, position, axis.SpeedName, waitForInPosition: true, timeout.Token)
-                .ConfigureAwait(false);
+            OperationResult moved;
+            try
+            {
+                moved = await _motion.MoveAbsoluteAsync(name, position, axis.SpeedName, waitForInPosition: true, timeout.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (AxisStopUnconfirmedException)
+            {
+                throw;
+            }
             if (!moved.Success)
             {
                 return OperationResult.Fail(string.IsNullOrWhiteSpace(moved.Message)
@@ -1629,6 +1642,10 @@ public sealed class AgingEngine : IAgingEngine
                 catch (OperationCanceledException)
                 {
                 }
+                catch (AxisStopUnconfirmedException)
+                {
+                    throw;
+                }
 
                 return OperationResult.Fail(blocked);
             }
@@ -1643,6 +1660,10 @@ public sealed class AgingEngine : IAgingEngine
         catch (OperationCanceledException)
         {
             return OperationResult.Fail($"轴 {axisName} 回零超时或已停止。");
+        }
+        catch (AxisStopUnconfirmedException)
+        {
+            throw;
         }
     }
 

@@ -414,6 +414,17 @@ public sealed class DebugService : IDebugService
             Audit("寻找限位", axisName, false, cancelled.Message);
             return cancelled;
         }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "寻限位时轴无法确认停稳。");
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            var failed = FindTravelResult.Fail(escalated.Message);
+            Audit("寻找限位", axisName, false, failed.Message);
+            return failed;
+        }
         catch (Exception ex)
         {
             _log.Error(ex, "寻限位失败。");
@@ -1442,6 +1453,16 @@ public sealed class DebugService : IDebugService
             var cancelled = OperationResult.Fail("已取消。");
             Audit(action, detail, false, cancelled.Message);
             return cancelled;
+        }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "{Action}时轴无法确认停稳。", action);
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            Audit(action, detail, false, escalated.Message);
+            return escalated;
         }
         catch (Exception ex)
         {

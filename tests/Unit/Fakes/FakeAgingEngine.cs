@@ -21,6 +21,9 @@ internal sealed class FakeAgingEngine : IAgingEngine
     /// <summary>非空时 <see cref="AbortAsync"/> 等到该任务完成才返回，用来确认扫描循环不被会话退出堵住。</summary>
     public TaskCompletionSource? AbortHold { get; set; }
 
+    /// <summary>非空时 <see cref="StopAsync"/> 等到该任务完成才返回。</summary>
+    public TaskCompletionSource? StopHold { get; set; }
+
 #pragma warning disable CS0067
     public event Action<AgingEngineState>? StateChanged;
 
@@ -53,11 +56,16 @@ internal sealed class FakeAgingEngine : IAgingEngine
         return Task.FromResult(OperationResult.Ok());
     }
 
-    public Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
+    public async Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
     {
         Calls.Add(nameof(StopAsync));
+        if (StopHold is not null)
+        {
+            await StopHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         State = AgingEngineState.Stopped;
-        return Task.FromResult(OperationResult.Ok());
+        return OperationResult.Ok();
     }
 
     public async Task<OperationResult> AbortAsync(string reason, CancellationToken cancellationToken = default)

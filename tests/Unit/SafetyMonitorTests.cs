@@ -228,7 +228,7 @@ public class SafetyMonitorTests
 
         Assert.Empty(world.Engine.AbortReasons);
         Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
-        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("AbsAxis")!.Moving == false);
     }
 
     [Fact]
@@ -244,7 +244,7 @@ public class SafetyMonitorTests
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
         Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
-        Assert.True(world.Motion.EmergencyStopCalls > 0);
+        await WaitUntilAsync(() => world.Motion.EmergencyStopCalls > 0);
         Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
         Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
     }
@@ -303,7 +303,7 @@ public class SafetyMonitorTests
 
         Assert.Empty(world.Engine.AbortReasons);
         Assert.True(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
-        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("AbsAxis")!.Moving == false);
     }
 
     [Fact]
@@ -597,6 +597,75 @@ public class SafetyMonitorTests
         await world.ScanAsync();
         Assert.True(world.Motion.IsConnected);
         Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+    }
+
+    [Fact]
+    public async Task Idle_door_stop_and_stop_button_do_not_block_the_scan()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        await world.Motion.JogAsync("AbsAxis", JogDirection.Positive, 10);
+        world.Motion.StopAllHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.DoorOpen = true;
+
+        var scan = world.ScanTimesAsync(SafetyLimits.DebounceCount);
+        await scan.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+
+        world.Motion.StopAllHold.SetResult();
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("AbsAxis")!.Moving == false);
+
+        world.Motion.DoorOpen = false;
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+        world.Engine.State = AgingEngineState.Running;
+        world.Engine.StopHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.SafetyStop = true;
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount - 1);
+        var stopScan = world.ScanAsync();
+        await stopScan.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Contains(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
+        world.Engine.StopHold.SetResult();
+    }
+
+    [Fact]
+    public async Task Emergency_stop_during_an_in_flight_abort_still_re_stops_after_abort()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Engine.AbortHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.DoorOpen = true;
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+        Assert.Contains(nameof(FakeAgingEngine.AbortAsync), world.Engine.Calls);
+        var before = world.Motion.EmergencyStopCalls;
+
+        world.Motion.EmergencyStop = true;
+        await world.ScanAsync();
+        Assert.True(world.Motion.EmergencyStopCalls > before);
+
+        world.Engine.AbortHold.SetResult();
+        await WaitUntilAsync(() => world.Motion.EmergencyStopCalls > before + 1);
+    }
+
+    [Fact]
+    public async Task Door_alarm_is_kept_when_the_raw_door_list_jitters()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Idle;
+        world.Motion.DoorOpen = true;
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+        var first = world.Alarms.Active.Single(alarm => alarm.Code == AlarmCode.SafetyDoorOpen);
+        var raisedAt = first.RaisedAt;
+        var message = first.Message;
+
+        world.Motion.DoorOpen = false;
+        await world.ScanAsync();
+        var kept = world.Alarms.Active.Single(alarm => alarm.Code == AlarmCode.SafetyDoorOpen);
+        Assert.Equal(message, kept.Message);
+        Assert.Equal(raisedAt, kept.RaisedAt);
+
+        world.Alarms.ClearAll();
+        await world.ScanAsync();
+        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
     }
 
     private static AlarmSeverity SeverityOf(IAlarmService alarms, AlarmCode code) =>

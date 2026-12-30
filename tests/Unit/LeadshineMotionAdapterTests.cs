@@ -430,6 +430,79 @@ public class LeadshineMotionAdapterTests
         Assert.DoesNotContain("拒绝", thrown.Message, StringComparison.Ordinal);
     }
 
+    [Fact(Timeout = 5000)]
+    public async Task Rejected_stop_all_does_not_wait_for_other_axes_to_settle()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        Assert.True((await adapter.JogAsync("EcAxis", JogDirection.Positive, 10)).Success);
+        driver.FailStopAxes.Add(0);
+        driver.UnsettledStopAxes.Add(1);
+
+        var started = Stopwatch.StartNew();
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains("拒绝", thrown.Message, StringComparison.Ordinal);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:1:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Cancelled_move_throws_when_the_stop_cannot_be_confirmed()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+        driver.HoldMoves = true;
+        driver.FailStopAxes.Add(0);
+        using var cts = new CancellationTokenSource();
+        var move = adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true, cts.Token);
+        await Task.Delay(50);
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => move);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Stop_before_pmove_does_not_issue_the_move()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        driver.Calls.Clear();
+        driver.Entered = entered;
+        driver.DelayNext = release;
+        var move = Task.Run(() => adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 4, 10, waitForInPosition: false));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var stop = Task.Run(() => adapter.StopAxisAsync("AbsAxis"));
+        await Task.Delay(30);
+        release.TrySetResult();
+        var moved = await move.WaitAsync(TimeSpan.FromSeconds(2));
+        await stop.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(moved.Success);
+        Assert.DoesNotContain(driver.Calls, call => call.StartsWith("Pmove:0:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Mid_move_alarm_uses_an_immediate_stop()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+        driver.HoldMoves = true;
+        driver.SetAxisIo(0, 0x01);
+        driver.Calls.Clear();
+        var result = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true);
+
+        Assert.False(result.Success);
+        Assert.Contains("Stop:0:1", driver.Calls);
+    }
+
     [Theory(Timeout = 5000)]
     [InlineData(false)]
     [InlineData(true)]
