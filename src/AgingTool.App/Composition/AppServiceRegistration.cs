@@ -31,7 +31,20 @@ public static class AppServiceRegistration
         containerRegistry.Register<ICoordinateRefreshTimer, DispatcherCoordinateRefreshTimer>();
         containerRegistry.RegisterSingleton<IContentNavigator, ContentNavigator>();
         containerRegistry.RegisterSingleton<ToastHostViewModel>();
-        containerRegistry.RegisterSingleton<BoardPanelViewModel>();
+        containerRegistry.RegisterSingleton<HardwareConnectionService>(provider =>
+            new HardwareConnectionService(
+                provider.Resolve<IMotionAdapter>(),
+                provider.Resolve<IAgingEngine>(),
+                provider.Resolve<IDebugService>(),
+                provider.Resolve<IBoardOperationGate>(),
+                provider.Resolve<IOperationLog>()));
+        containerRegistry.RegisterSingleton<BoardPanelViewModel>(provider =>
+            new BoardPanelViewModel(
+                provider.Resolve<HardwareConnectionService>(),
+                provider.Resolve<IAgingEngine>(),
+                provider.Resolve<IMotionAdapter>(),
+                provider.Resolve<IToastService>(),
+                BoardPanelViewModel.DispatchToUi));
         containerRegistry.RegisterSingleton<IIdleTimeSource, Win32IdleTimeSource>();
         containerRegistry.RegisterSingleton<IVisibleDialogProbe, WpfVisibleDialogProbe>();
         containerRegistry.RegisterSingleton<IShellWindows, WpfShellWindows>();
@@ -85,6 +98,7 @@ public static class AppServiceRegistration
             provider.Resolve<IToastService>(),
             provider.Resolve<ToastHostViewModel>(),
             dispatch,
-            provider.Resolve<ISessionCoordinator>());
+            provider.Resolve<ISessionCoordinator>(),
+            provider.Resolve<HardwareConnectionService>());
     }
 }

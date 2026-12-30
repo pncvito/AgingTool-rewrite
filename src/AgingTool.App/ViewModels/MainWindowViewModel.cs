@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Windows;
 using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Auth;
@@ -7,18 +8,21 @@ using Prism.Mvvm;
 
 namespace AgingTool.App.ViewModels;
 
-public sealed class MainWindowViewModel : BindableBase
+public sealed class MainWindowViewModel : BindableBase, IDisposable
 {
     private readonly IAuthService _auth;
     private readonly IContentNavigator _navigator;
     private readonly IDialogs _dialogs;
     private readonly IToastService _toasts;
+    private readonly HardwareConnectionService? _hardware;
     private readonly ISessionCoordinator? _session;
     private readonly Action<Action> _dispatch;
     private readonly Action _currentChangedHandler;
+    private readonly EventHandler? _hardwareChangedHandler;
+    private bool _disposed;
     private string _userDisplay = Navigation.RoleDisplay.SignedOut;
     private string _roleText = Navigation.RoleDisplay.SignedOut;
-    private string _boardStatusText = "未连接";
+    private string _boardStatusText = BoardConnectionStatus.Disconnected;
     private bool _switchBusy;
 
     public MainWindowViewModel(
@@ -28,7 +32,8 @@ public sealed class MainWindowViewModel : BindableBase
         IToastService toasts,
         ToastHostViewModel toastHost,
         Action<Action>? dispatch = null,
-        ISessionCoordinator? session = null)
+        ISessionCoordinator? session = null,
+        HardwareConnectionService? hardware = null)
     {
         _auth = auth ?? throw new ArgumentNullException(nameof(auth));
         _navigator = navigator ?? throw new ArgumentNullException(nameof(navigator));
@@ -36,6 +41,7 @@ public sealed class MainWindowViewModel : BindableBase
         _toasts = toasts ?? throw new ArgumentNullException(nameof(toasts));
         ToastHost = toastHost ?? throw new ArgumentNullException(nameof(toastHost));
         _session = session;
+        _hardware = hardware;
         _dispatch = dispatch ?? (action => action());
 
         foreach (var definition in NavigationCatalog.Items)
@@ -58,7 +64,14 @@ public sealed class MainWindowViewModel : BindableBase
 
         _currentChangedHandler = OnCurrentChanged;
         _auth.CurrentChanged += _currentChangedHandler;
+        if (_hardware is not null)
+        {
+            _hardwareChangedHandler = (_, _) => Dispatch(RefreshBoardStatus);
+            _hardware.StateChanged += _hardwareChangedHandler;
+        }
+
         RefreshFromAuth();
+        RefreshBoardStatus();
     }
 
     public ObservableCollection<NavItemViewModel> NavItems { get; } = [];
@@ -187,7 +200,61 @@ public sealed class MainWindowViewModel : BindableBase
         }
     }
 
-    private void OnCurrentChanged() => _dispatch(RefreshFromAuth);
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _auth.CurrentChanged -= _currentChangedHandler;
+        if (_hardware is not null && _hardwareChangedHandler is not null)
+        {
+            _hardware.StateChanged -= _hardwareChangedHandler;
+        }
+    }
+
+    internal static void DispatchToUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        try
+        {
+            dispatcher.BeginInvoke(action);
+        }
+        catch (Exception)
+        {
+            // Dispatcher may already be shutting down.
+        }
+    }
+
+    private void RefreshBoardStatus()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        BoardStatusText = _hardware?.StatusText ?? BoardConnectionStatus.Disconnected;
+    }
+
+    private void Dispatch(Action action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _dispatch(action);
+    }
+
+    private void OnCurrentChanged() => Dispatch(RefreshFromAuth);
 
     private void SyncSelection()
     {

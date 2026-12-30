@@ -23,7 +23,8 @@ public sealed class AgingModule : IModule
                 provider.Resolve<IAlarmService>(),
                 provider.Resolve<IAuthService>(),
                 provider.Resolve<IEventAggregator>(),
-                TimeProvider.System));
+                TimeProvider.System,
+                board: provider.Resolve<IBoardOperationGate>()));
         containerRegistry.RegisterSingleton<TowerLightService>(provider =>
             new TowerLightService(
                 provider.Resolve<IMotionAdapter>(),

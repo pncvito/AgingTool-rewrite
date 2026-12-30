@@ -29,6 +29,7 @@ public sealed class AgingEngine : IAgingEngine
     private readonly TimeProvider _clock;
     private readonly ILogger _log;
     private readonly AgingPrecheck _precheck;
+    private readonly IBoardOperationGate? _board;
     private readonly object _gate = new();
 
     private AgingEngineState _state = AgingEngineState.Idle;
@@ -62,7 +63,8 @@ public sealed class AgingEngine : IAgingEngine
         IAuthService auth,
         IEventAggregator? events = null,
         TimeProvider? clock = null,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        IBoardOperationGate? board = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(validator);
@@ -79,6 +81,7 @@ public sealed class AgingEngine : IAgingEngine
         _clock = clock ?? TimeProvider.System;
         _log = logger ?? Serilog.Log.Logger;
         _precheck = new AgingPrecheck(motion, travel, validator);
+        _board = board;
     }
 
     public AgingEngineState State
@@ -126,8 +129,14 @@ public sealed class AgingEngine : IAgingEngine
     public async Task<OperationResult> StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!TryEnterBoard(BoardOperation.StartingAging, out var boardRejected))
+        {
+            return OperationResult.Fail(boardRejected);
+        }
+
         if (!TryBeginStart(cancellationToken, out var token, out var rejected))
         {
+            ExitBoard(BoardOperation.StartingAging);
             return OperationResult.Fail(rejected);
         }
 
@@ -176,6 +185,10 @@ public sealed class AgingEngine : IAgingEngine
         {
             _log.Error(ex, "老化启动失败。");
             return await FailStartAsync(ex.Message).ConfigureAwait(false);
+        }
+        finally
+        {
+            ExitBoard(BoardOperation.StartingAging);
         }
     }
 
@@ -322,6 +335,16 @@ public sealed class AgingEngine : IAgingEngine
             return OperationResult.Fail("老化进行中，不能回零。");
         }
 
+        if (_motion.ConnectionState is MotionConnectionState.Connecting or MotionConnectionState.Resetting)
+        {
+            return OperationResult.Fail(BoardOperationGate.BusyMessage);
+        }
+
+        if (!TryEnterBoard(BoardOperation.Homing, out var boardRejected))
+        {
+            return OperationResult.Fail(boardRejected);
+        }
+
         Volatile.Write(ref _homing, 1);
         try
         {
@@ -394,6 +417,7 @@ public sealed class AgingEngine : IAgingEngine
         finally
         {
             Volatile.Write(ref _homing, 0);
+            ExitBoard(BoardOperation.Homing);
         }
     }
 
@@ -1318,6 +1342,13 @@ public sealed class AgingEngine : IAgingEngine
                 return false;
             }
 
+            if (_motion.ConnectionState is MotionConnectionState.Connecting or MotionConnectionState.Resetting)
+            {
+                token = default;
+                rejected = BoardOperationGate.BusyMessage;
+                return false;
+            }
+
             ResetSessionUnlocked();
             _loop = null;
             _runCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1731,6 +1762,20 @@ public sealed class AgingEngine : IAgingEngine
 
         return ((previous * (count - 1)) + latest) / count;
     }
+
+    private bool TryEnterBoard(BoardOperation operation, out string rejected)
+    {
+        if (_board is null || _board.TryEnter(operation))
+        {
+            rejected = "";
+            return true;
+        }
+
+        rejected = BoardOperationGate.BusyMessage;
+        return false;
+    }
+
+    private void ExitBoard(BoardOperation operation) => _board?.Exit(operation);
 
     private static string StateText(AgingEngineState state) => state switch
     {

@@ -22,7 +22,8 @@ public sealed class DebugModule : IModule
                 provider.Resolve<IAxisTravelStore>(),
                 provider.Resolve<IOperationLog>(),
                 provider.Resolve<IAuthService>(),
-                provider.Resolve<IBurnInConfigStore>()));
+                provider.Resolve<IBurnInConfigStore>(),
+                board: provider.Resolve<IBoardOperationGate>()));
     }
 
     public void OnInitialized(IContainerProvider containerProvider)

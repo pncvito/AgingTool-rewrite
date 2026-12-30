@@ -20,6 +20,10 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public MotionConfigProjection Config { get; set; } = new();
 
+    public MotionConfigProjection LoadedConfig => Config;
+
+    public bool AutoOpen { get; set; } = true;
+
     public int ReadAxisStatusCalls { get; private set; }
 
     public int ReadCylinderStatusCalls { get; private set; }
@@ -30,10 +34,25 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public event Action<MotionConnectionState>? ConnectionStateChanged;
 
+    public int ConnectCalls { get; private set; }
+
+    public int ResetCalls { get; private set; }
+
+    public int CancelConnectCalls { get; private set; }
+
+    public TaskCompletionSource? ConnectHold { get; set; }
+
+    public TaskCompletionSource? ResetHold { get; set; }
+
     public void Connect()
     {
-        ConnectionState = MotionConnectionState.Connected;
-        ConnectionStateChanged?.Invoke(ConnectionState);
+        SetConnectionState(MotionConnectionState.Connected);
+    }
+
+    public void SetConnectionState(MotionConnectionState state)
+    {
+        ConnectionState = state;
+        ConnectionStateChanged?.Invoke(state);
     }
 
     public void SetAxes(params AxisStatus[] statuses)
@@ -60,10 +79,28 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
         _outputs.AddRange(samples);
     }
 
-    public Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default)
+    public async Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default)
     {
+        ConnectCalls++;
+        SetConnectionState(MotionConnectionState.Connecting);
+        if (ConnectHold is not null)
+        {
+            await ConnectHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         Connect();
-        return Task.FromResult(OperationResult.Ok());
+        return OperationResult.Ok();
+    }
+
+    public void CancelConnect()
+    {
+        CancelConnectCalls++;
+        ConnectHold?.TrySetCanceled();
+        if (ConnectionState == MotionConnectionState.Connecting)
+        {
+            SetConnectionState(MotionConnectionState.Disconnected);
+        }
     }
 
     public Task<OperationResult> DisconnectAsync(CancellationToken cancellationToken = default)
@@ -73,8 +110,44 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
         return Task.FromResult(OperationResult.Ok());
     }
 
-    public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public async Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default)
+    {
+        ResetCalls++;
+        if (ConnectionState != MotionConnectionState.Connected)
+        {
+            return OperationResult.Fail("未连接，不能复位。");
+        }
+
+        SetConnectionState(MotionConnectionState.Resetting);
+        if (Busy is not null)
+        {
+            Busy.BoardResetting = true;
+        }
+
+        try
+        {
+            if (ResetHold is not null)
+            {
+                await ResetHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            SetConnectionState(MotionConnectionState.Connected);
+            return OperationResult.Ok();
+        }
+        catch (OperationCanceledException)
+        {
+            SetConnectionState(MotionConnectionState.Disconnected);
+            throw;
+        }
+        finally
+        {
+            if (Busy is not null)
+            {
+                Busy.BoardResetting = false;
+            }
+        }
+    }
 
     public int CancelResetCalls { get; private set; }
 
@@ -90,6 +163,7 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
             return;
         }
 
+        ResetHold?.TrySetCanceled();
         if (ConnectionState == MotionConnectionState.Resetting)
         {
             ConnectionState = MotionConnectionState.Disconnected;
