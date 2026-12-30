@@ -210,7 +210,7 @@ public class SafetyMonitorTests
 
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
-        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+        Assert.Equal(["安全门打开：Door"], world.Engine.AbortReasons);
         Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
         Assert.DoesNotContain(nameof(FakeAgingEngine.StopAsync), world.Engine.Calls);
     }
@@ -258,7 +258,7 @@ public class SafetyMonitorTests
 
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
-        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+        Assert.Equal(["安全门打开：Door"], world.Engine.AbortReasons);
         Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
     }
 
@@ -331,7 +331,7 @@ public class SafetyMonitorTests
         world.Engine.State = AgingEngineState.Running;
         await world.ScanAsync();
 
-        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+        Assert.Equal(["安全门打开：Door"], world.Engine.AbortReasons);
     }
 
     [Fact]
@@ -548,6 +548,29 @@ public class SafetyMonitorTests
 
         Assert.Empty(world.Engine.Calls);
         Assert.Empty(world.Alarms.Active);
+    }
+
+    [Fact]
+    public async Task Door_and_grating_alarms_are_warning_when_idle_and_critical_while_aging()
+    {
+        await using var idle = await SafetyWorld.CreateAsync();
+        idle.Engine.State = AgingEngineState.Idle;
+        idle.Motion.DoorOpen = true;
+        await idle.ScanTimesAsync(SafetyLimits.DebounceCount);
+        Assert.Equal(AlarmSeverity.Warning, SeverityOf(idle.Alarms, AlarmCode.SafetyDoorOpen));
+        Assert.Contains("Door", idle.Alarms.Active.Single(alarm => alarm.Code == AlarmCode.SafetyDoorOpen).Message, StringComparison.Ordinal);
+
+        idle.Motion.DoorOpen = false;
+        idle.Motion.GratingBlocked = true;
+        await idle.ScanTimesAsync(SafetyLimits.DebounceCount);
+        Assert.Equal(AlarmSeverity.Warning, SeverityOf(idle.Alarms, AlarmCode.SafetyGratingBlocked));
+
+        await using var aging = await SafetyWorld.CreateAsync();
+        aging.Engine.State = AgingEngineState.Running;
+        aging.Motion.DoorOpen = true;
+        await aging.ScanTimesAsync(SafetyLimits.DebounceCount);
+        Assert.Equal(AlarmSeverity.Critical, SeverityOf(aging.Alarms, AlarmCode.SafetyDoorOpen));
+        Assert.Equal(0, aging.Motion.EmergencyStopCalls);
     }
 
     private static AlarmSeverity SeverityOf(IAlarmService alarms, AlarmCode code) =>

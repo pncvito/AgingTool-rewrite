@@ -250,7 +250,7 @@ public sealed class SafetyMonitor : IBackgroundService
 
         if (_door.Stable)
         {
-            await HandleDoorAsync(state, enteredRunning, cancellationToken).ConfigureAwait(false);
+            await HandleDoorAsync(state, enteredRunning, sample, cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -427,9 +427,12 @@ public sealed class SafetyMonitor : IBackgroundService
     private async Task HandleDoorAsync(
         AgingEngineState? state,
         bool enteredRunning,
+        SafetySample sample,
         CancellationToken cancellationToken)
     {
-        _alarms.Raise(AlarmCode.SafetyDoorOpen, AlarmSeverity.Error, "安全门打开。");
+        var busy = IsAgingActive(state);
+        var reason = DoorReason(sample);
+        _alarms.Raise(AlarmCode.SafetyDoorOpen, busy ? AlarmSeverity.Critical : AlarmSeverity.Warning, reason);
         if (_doorHandled && !enteredRunning)
         {
             return;
@@ -451,7 +454,7 @@ public sealed class SafetyMonitor : IBackgroundService
         bool enteredRunning,
         CancellationToken cancellationToken)
     {
-        _alarms.Raise(AlarmCode.SafetyGratingBlocked, AlarmSeverity.Error, "安全光栅被遮挡。");
+        _alarms.Raise(AlarmCode.SafetyGratingBlocked, IsAgingActive(state) ? AlarmSeverity.Critical : AlarmSeverity.Warning, "安全光栅被遮挡");
         if (_gratingHandled && !enteredRunning)
         {
             return;
@@ -540,6 +543,9 @@ public sealed class SafetyMonitor : IBackgroundService
             _log.Warning(ex, "刷新三色灯失败。");
         }
     }
+
+    private static string DoorReason(SafetySample sample) =>
+        sample.OpenDoors.Count > 0 ? $"安全门打开：{string.Join("、", sample.OpenDoors)}" : "安全门打开";
 
     private bool IsDoorTripped(SafetySample sample)
     {
