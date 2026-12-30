@@ -411,6 +411,21 @@ public class DebugServiceTests
     }
 
     [Fact]
+    public async Task Shield_output_does_not_bypass_door_speed_limit()
+    {
+        await using var world = await DebugWorld.CreateAsync(doorEnabled: true);
+        world.Motion.DoorOpen = true;
+        world.Motion.DoorShield = true;
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+
+        var jog = await world.Debug.JogStartAsync("AbsAxis", JogDirection.Positive, 50);
+        Assert.True(jog.Success, jog.Message);
+        Assert.Equal(10, world.Motion.LastJogVelocity);
+        Assert.True(world.Debug.GetGate().SpeedLimited);
+        Assert.True((await world.Debug.JogStopAsync("AbsAxis")).Success);
+    }
+
+    [Fact]
     public async Task Speed_above_configured_max_is_clamped()
     {
         await using var world = await DebugWorld.CreateAsync();

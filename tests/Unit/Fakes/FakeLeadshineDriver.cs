@@ -28,6 +28,8 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public bool HoldHome { get; set; }
 
+    public bool HoldMoves { get; set; }
+
     public bool FailDiRead { get; set; }
 
     public bool FailVersionProbe { get; set; }
@@ -148,7 +150,8 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
         state.Target = posiMode == 1 ? dist : state.Command + dist;
         state.Command = state.Target;
         state.Encoder = state.Target;
-        state.Done = true;
+        state.Done = !HoldMoves;
+        AfterPmove?.Invoke(axis);
         return Record($"Pmove:{axis}:{dist}:{posiMode}", 0);
     }
 
@@ -160,6 +163,11 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public short Stop(ushort cardNo, ushort axis, ushort stopMode)
     {
+        if (FailStopAxes.Contains(axis))
+        {
+            return Record($"Stop:{axis}:{stopMode}", 9);
+        }
+
         Axis(axis).Done = true;
         return Record($"Stop:{axis}:{stopMode}", 0);
     }
@@ -289,7 +297,20 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public void SetDone(ushort axis, bool done) => Axis(axis).Done = done;
 
+    public void SetCommand(ushort axis, double position) => Axis(axis).Command = position;
+
+    public void SetEncoder(ushort axis, double position) => Axis(axis).Encoder = position;
+
+    public double CommandOf(ushort axis) => Axis(axis).Command;
+
+    public double EncoderOf(ushort axis) => Axis(axis).Encoder;
+
     public void HoldNextMove(ushort axis) => Axis(axis).Done = false;
+
+    /// <summary>点位运动完成后改写指令位置、编码器或限位，用来模拟到位偏差和离限位。</summary>
+    public Action<ushort>? AfterPmove { get; set; }
+
+    public HashSet<ushort> FailStopAxes { get; } = [];
 
     public void CompleteHome(ushort axis)
     {

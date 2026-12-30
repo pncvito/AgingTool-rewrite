@@ -920,16 +920,30 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return failure;
         }
 
+        AxisStopUnconfirmedException? unconfirmed = null;
+        OperationResult? failed = null;
         foreach (var axis in _config.Axes)
         {
-            var result = StopAxisCore(axis.Name);
-            if (!result.Success)
+            try
             {
-                return result;
+                var result = StopAxisCore(axis.Name);
+                if (!result.Success)
+                {
+                    failed ??= result;
+                }
+            }
+            catch (AxisStopUnconfirmedException ex)
+            {
+                unconfirmed ??= ex;
             }
         }
 
-        return OperationResult.Ok();
+        if (unconfirmed is not null)
+        {
+            throw unconfirmed;
+        }
+
+        return failed ?? OperationResult.Ok();
     }
 
     private OperationResult EmergencyStopCore()
@@ -1184,6 +1198,14 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         else if (circuitConfigured && SafetyCircuitOpen)
         {
             blocking = "安全回路断开";
+        }
+        else if (_config.IsDoorEnable && doorConfigured && DoorOpen)
+        {
+            blocking = "安全门未关闭";
+        }
+        else if (_config.IsGratingEnable && gratingConfigured && GratingBlocked)
+        {
+            blocking = "安全光栅被遮挡";
         }
 
         return new SafetySample

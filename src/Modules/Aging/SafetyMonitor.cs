@@ -541,7 +541,7 @@ public sealed class SafetyMonitor : IBackgroundService
 
     private bool IsDoorTripped(SafetySample sample)
     {
-        if (sample.DoorOpen != true || sample.DoorShield)
+        if (sample.DoorOpen != true)
         {
             return false;
         }
@@ -558,7 +558,7 @@ public sealed class SafetyMonitor : IBackgroundService
 
     private bool IsGratingTripped(SafetySample sample)
     {
-        if (sample.GratingBlocked != true || sample.GratingShield)
+        if (sample.GratingBlocked != true)
         {
             return false;
         }

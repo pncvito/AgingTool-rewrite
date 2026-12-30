@@ -384,8 +384,9 @@ internal static class HardwareConfigReader
             var odAddress = ReadInt(row, 0, "Address");
             var subIndex = ReadInt(row, 0, "SubIndex");
             var hasEncoder = ReadBool(row, false, "IsHasEncoder", "HasEncoder");
-            var encoderGap = ReadDouble(row, 0, "EncoderAndPositionGap");
-            var encoderDelay = ReadInt(row, 0, "EncoderAndPositionStableDelayMs");
+            var encoderGap = ReadDouble(row, 0.1, "EncoderAndPositionGap");
+            var targetGap = ReadDouble(row, 0.001, "TargetAndActPositionGap");
+            var encoderDelay = ReadInt(row, 20, "EncoderAndPositionStableDelayMs");
             var equiv = channel >= 0 && channel < equivList.Count && equivList[channel] > 0
                 ? equivList[channel]
                 : ReadDouble(row, equivList.Count == 1 ? equivList[0] : 1, "Equiv", "PulseEquiv", "Gear");
@@ -416,6 +417,7 @@ internal static class HardwareConfigReader
                 SubIndex = subIndex,
                 IsHasEncoder = hasEncoder,
                 EncoderAndPositionGap = encoderGap,
+                TargetAndActPositionGap = targetGap,
                 EncoderAndPositionStableDelayMs = encoderDelay,
             });
         }
@@ -894,6 +896,7 @@ internal static class HardwareConfigReader
                 SubIndex = axis.SubIndex,
                 IsHasEncoder = axis.IsHasEncoder,
                 EncoderAndPositionGap = axis.EncoderAndPositionGap,
+                TargetAndActPositionGap = axis.TargetAndActPositionGap,
                 EncoderAndPositionStableDelayMs = axis.EncoderAndPositionStableDelayMs,
             };
         }

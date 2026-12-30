@@ -232,7 +232,24 @@ public class SafetyMonitorTests
     }
 
     [Fact]
-    public async Task Shielded_door_does_not_trip()
+    public async Task Idle_door_open_still_stops_later_axes_when_the_first_stop_fails()
+    {
+        await using var world = await SafetyWorld.CreateAsync(twoAxes: true);
+        world.Engine.State = AgingEngineState.Idle;
+        await world.Motion.JogAsync("AbsAxis", JogDirection.Positive, 10);
+        await world.Motion.JogAsync("EcAxis", JogDirection.Positive, 10);
+        world.Motion.UnconfirmedStopAxes.Add("AbsAxis");
+        world.Motion.DoorOpen = true;
+
+        await world.ScanTimesAsync(SafetyLimits.DebounceCount);
+
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+        Assert.True(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+        Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
+    }
+
+    [Fact]
+    public async Task Shielded_door_still_trips()
     {
         await using var world = await SafetyWorld.CreateAsync();
         world.Engine.State = AgingEngineState.Running;
@@ -241,8 +258,8 @@ public class SafetyMonitorTests
 
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
-        Assert.Empty(world.Engine.AbortReasons);
-        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
     }
 
     [Fact]
@@ -289,7 +306,7 @@ public class SafetyMonitorTests
     }
 
     [Fact]
-    public async Task Shielded_grating_does_not_trip()
+    public async Task Shielded_grating_still_trips()
     {
         await using var world = await SafetyWorld.CreateAsync();
         world.Engine.State = AgingEngineState.Running;
@@ -298,8 +315,8 @@ public class SafetyMonitorTests
 
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
-        Assert.Empty(world.Engine.AbortReasons);
-        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
+        Assert.Equal(["安全光栅被遮挡"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
     }
 
     [Fact]
@@ -567,14 +584,19 @@ public class SafetyMonitorTests
             bool connect = true,
             bool includeCircuit = true,
             bool doorEnable = true,
-            bool gratingEnable = true)
+            bool gratingEnable = true,
+            bool twoAxes = false)
         {
-            var motion = new FakeMotionAdapter(SafetyWorldConfig(includeCircuit, doorEnable, gratingEnable));
+            var motion = new FakeMotionAdapter(SafetyWorldConfig(includeCircuit, doorEnable, gratingEnable, twoAxes));
             if (connect)
             {
                 var connected = await motion.ConnectAsync();
                 Assert.True(connected.Success, connected.Message);
                 await motion.EnableAxisAsync("AbsAxis");
+                if (twoAxes)
+                {
+                    await motion.EnableAxisAsync("EcAxis");
+                }
             }
 
             var engine = new FakeAgingEngine();
@@ -613,7 +635,8 @@ public class SafetyMonitorTests
     private static MotionConfigProjection SafetyWorldConfig(
         bool includeCircuit,
         bool doorEnable,
-        bool gratingEnable)
+        bool gratingEnable,
+        bool twoAxes = false)
     {
         var inputs = new List<DiInfo>
         {
@@ -635,7 +658,13 @@ public class SafetyMonitorTests
         {
             IsDoorEnable = doorEnable,
             IsGratingEnable = gratingEnable,
-            Axes =
+            Axes = twoAxes
+            ?
+            [
+                new AxisInfo { Name = "AbsAxis", Channel = 0, HomeKind = AxisHomeKind.AbsoluteEncoder, HomeOrder = 1 },
+                new AxisInfo { Name = "EcAxis", Channel = 1, HomeKind = AxisHomeKind.EtherCatServo, HomeOrder = 2 },
+            ]
+            :
             [
                 new AxisInfo { Name = "AbsAxis", Channel = 0, HomeKind = AxisHomeKind.AbsoluteEncoder, HomeOrder = 1 },
             ],

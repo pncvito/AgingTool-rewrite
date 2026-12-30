@@ -12,7 +12,9 @@ namespace AgingTool.Modules.Motion;
 public sealed class LeadshineMotionAdapter : IMotionAdapter
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
+    private static readonly TimeSpan StopSettleTimeout = TimeSpan.FromSeconds(5);
     private static readonly MotionConfigProjection EmptyConfig = new();
+    private const double PositionEpsilon = 1e-6;
     private const ushort HomeDone = 1;
     private const uint AlarmBit = 0x01;
     private const uint PositiveLimitBit = 0x02;
@@ -964,6 +966,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
 
         var channel = (ushort)axis.Config.Channel;
+        if (axis.Config.IsHasEncoder && !EncoderMatches(axis, "运动前", out var encoderFailure))
+        {
+            return encoderFailure;
+        }
+
         var setup = ApplyProfile(channel, speed, velocity);
         if (!setup.Success)
         {
@@ -983,7 +990,14 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return OperationResult.Ok();
         }
 
-        return await WaitDoneAsync(axis, MotionLimits.MoveTimeoutSeconds, estop, axisStop, cancellationToken).ConfigureAwait(false);
+        var waited = await WaitDoneAsync(axis, MotionLimits.MoveTimeoutSeconds, estop, axisStop, cancellationToken)
+            .ConfigureAwait(false);
+        if (!waited.Success)
+        {
+            return waited;
+        }
+
+        return await VerifyArrivalAsync(axis, position, estop, axisStop, cancellationToken).ConfigureAwait(false);
     }
 
     private OperationResult ApplyProfile(ushort channel, HardwareSpeed speed, double velocity)
@@ -1076,13 +1090,63 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             return failure;
         }
 
-        foreach (var axis in _hardware.Axes)
+        string? unconfirmed = null;
+        var issued = new List<AxisRuntime>();
+        foreach (var axisConfig in _hardware.Axes)
         {
-            var result = await StopAxisCore(axis.Name, cancellationToken).ConfigureAwait(false);
-            if (!result.Success)
+            if (!TryAxis(axisConfig.Name, out var axis, out _))
             {
-                return result;
+                unconfirmed ??= axisConfig.Name;
+                continue;
             }
+
+            try
+            {
+                if (_card.Call(driver => driver.Stop(_hardware.CardNo, (ushort)axis.Config.Channel, 0)) != 0)
+                {
+                    unconfirmed ??= axis.Config.Name;
+                    continue;
+                }
+
+                issued.Add(axis);
+            }
+            catch (Exception)
+            {
+                unconfirmed ??= axis.Config.Name;
+            }
+        }
+
+        foreach (var axis in issued)
+        {
+            try
+            {
+                var waited = await WaitDoneAsync(
+                        axis,
+                        MotionLimits.MoveTimeoutSeconds,
+                        Volatile.Read(ref _emergencyStopEpoch),
+                        ReadAxisStop(axis.Config.Name),
+                        cancellationToken,
+                        checkStop: false,
+                        checkAlarm: false)
+                    .ConfigureAwait(false);
+                if (!waited.Success)
+                {
+                    unconfirmed ??= axis.Config.Name;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                unconfirmed ??= axis.Config.Name;
+            }
+        }
+
+        if (unconfirmed is not null)
+        {
+            throw new AxisStopUnconfirmedException(unconfirmed, $"轴 {unconfirmed} 减速停被拒绝。");
         }
 
         return OperationResult.Ok();
@@ -1437,46 +1501,171 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     {
         var deadline = _clock.GetUtcNow() + TimeSpan.FromSeconds(timeoutSeconds);
         var readFailures = 0;
-        while (_clock.GetUtcNow() < deadline)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (checkStop && StopRequested(axis.Config.Name, estop, axisStop))
+            while (_clock.GetUtcNow() < deadline)
             {
-                StopQuiet(axis);
-                return FailAxis(axis, "运动被停止。");
-            }
-
-            if (checkAlarm && HasAlarm(axis))
-            {
-                StopQuiet(axis);
-                return FailAxis(axis, $"轴 {axis.Config.Name} 运动报警。");
-            }
-
-            var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
-            if (done < 0)
-            {
-                readFailures++;
-                if (readFailures >= MotionLimits.StatusReadFailureLimit)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (checkStop && StopRequested(axis.Config.Name, estop, axisStop))
                 {
                     StopQuiet(axis);
-                    return FailAxis(axis, "到位状态连续读取失败。");
+                    return FailAxis(axis, "运动被停止。");
                 }
-            }
-            else
-            {
-                readFailures = 0;
-                if (done == 1)
+
+                if (checkAlarm && HasAlarm(axis))
                 {
-                    axis.Error = null;
-                    return OperationResult.Ok();
+                    StopQuiet(axis);
+                    return FailAxis(axis, $"轴 {axis.Config.Name} 运动报警。");
                 }
+
+                var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
+                if (done < 0)
+                {
+                    readFailures++;
+                    if (readFailures >= MotionLimits.StatusReadFailureLimit)
+                    {
+                        StopQuiet(axis);
+                        return FailAxis(axis, "到位状态连续读取失败。");
+                    }
+                }
+                else
+                {
+                    readFailures = 0;
+                    if (done == 1)
+                    {
+                        if (checkStop && StopRequested(axis.Config.Name, estop, axisStop))
+                        {
+                            return FailAxis(axis, "运动被停止。");
+                        }
+
+                        if (checkAlarm)
+                        {
+                            var io = ReadIo(axis);
+                            if ((io & (AlarmBit | PositiveLimitBit | NegativeLimitBit)) != 0)
+                            {
+                                return FailAxis(
+                                    axis,
+                                    (io & AlarmBit) != 0
+                                        ? $"轴 {axis.Config.Name} 运动结束时处于伺服报警状态。"
+                                        : $"轴 {axis.Config.Name} 运动结束时处于限位触发状态。");
+                            }
+                        }
+
+                        axis.Error = null;
+                        return OperationResult.Ok();
+                    }
+                }
+
+                await _delay(PollInterval, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (checkStop)
+            {
+                await StopAndSettleAsync(axis).ConfigureAwait(false);
             }
 
-            await _delay(PollInterval, cancellationToken).ConfigureAwait(false);
+            throw;
         }
 
         StopQuiet(axis);
         return FailAxis(axis, "运动超时。");
+    }
+
+    private async Task<OperationResult> VerifyArrivalAsync(
+        AxisRuntime axis,
+        double target,
+        int estop,
+        int axisStop,
+        CancellationToken cancellationToken)
+    {
+        if (!axis.Config.IsHasEncoder)
+        {
+            return OperationResult.Ok();
+        }
+
+        var settleMs = Math.Max(0, axis.Config.EncoderAndPositionStableDelayMs);
+        if (settleMs > 0)
+        {
+            await _delay(TimeSpan.FromMilliseconds(settleMs), cancellationToken).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (StopRequested(axis.Config.Name, estop, axisStop))
+        {
+            return FailAxis(axis, "运动被停止。");
+        }
+
+        if (!EncoderMatches(axis, "到位后", out var encoderFailure))
+        {
+            return encoderFailure;
+        }
+
+        if (!TryReadPosition(axis, out var actual, out var failure))
+        {
+            return failure;
+        }
+
+        if (StopRequested(axis.Config.Name, estop, axisStop))
+        {
+            return FailAxis(axis, "运动被停止。");
+        }
+
+        var gap = axis.Config.TargetAndActPositionGap;
+        if (Math.Abs(actual - target) <= gap + PositionEpsilon)
+        {
+            axis.Error = null;
+            return OperationResult.Ok();
+        }
+
+        return FailAxis(
+            axis,
+            $"轴 {axis.Config.Name} 到位校验失败：目标 {target:F3}，实际 {actual:F3}，允许偏差 {gap}。");
+    }
+
+    private bool EncoderMatches(AxisRuntime axis, string stage, out OperationResult failure)
+    {
+        if (!TryReadPosition(axis, out var command, out failure)
+            || !TryReadEncoder(axis, out var encoder, out failure))
+        {
+            return false;
+        }
+
+        var gap = axis.Config.EncoderAndPositionGap;
+        if (Math.Abs(command - encoder) <= gap + PositionEpsilon)
+        {
+            failure = OperationResult.Ok();
+            return true;
+        }
+
+        failure = FailAxis(
+            axis,
+            $"轴 {axis.Config.Name} {stage}编码器校验失败：指令位置 {command:F3}，编码器 {encoder:F3}，允许偏差 {gap}。");
+        return false;
+    }
+
+    private async Task StopAndSettleAsync(AxisRuntime axis)
+    {
+        StopQuiet(axis);
+        var deadline = _clock.GetUtcNow() + StopSettleTimeout;
+        while (_clock.GetUtcNow() < deadline)
+        {
+            var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
+            if (done == 1)
+            {
+                return;
+            }
+
+            try
+            {
+                await _delay(PollInterval, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
     }
 
     private AxisStatus? ReadAxisStatusCore(string axisName)
@@ -1605,6 +1794,14 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             else if (circuitConfigured && circuitOpen)
             {
                 blocking = "安全回路断开";
+            }
+            else if (doorOpen == true)
+            {
+                blocking = "安全门未关闭";
+            }
+            else if (gratingBlocked == true)
+            {
+                blocking = "安全光栅被遮挡";
             }
 
             return new SafetySample
@@ -2079,6 +2276,24 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         return false;
     }
 
+    private bool TryReadEncoder(AxisRuntime axis, out double encoder, out OperationResult failure)
+    {
+        double value = 0;
+        var result = _card.Call(driver => driver.GetEncoderUnit(_hardware.CardNo, (ushort)axis.Config.Channel, out value));
+        encoder = value;
+        if (result == 0)
+        {
+            failure = OperationResult.Ok();
+            return true;
+        }
+
+        failure = FailAxis(axis, "读取编码器失败。");
+        return false;
+    }
+
+    private uint ReadIo(AxisRuntime axis) =>
+        _card.Call(driver => driver.AxisIoStatus(_hardware.CardNo, (ushort)axis.Config.Channel));
+
     private bool RequireConnected(out OperationResult failure)
     {
         if (ConnectionState == MotionConnectionState.Connected)
@@ -2194,8 +2409,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     private bool StopRequested(string axisName, int estop, int axisStop) =>
         Volatile.Read(ref _emergencyStopEpoch) != estop || ReadAxisStop(axisName) != axisStop;
 
-    private bool HasAlarm(AxisRuntime axis) =>
-        (_card.Call(driver => driver.AxisIoStatus(_hardware.CardNo, (ushort)axis.Config.Channel)) & AlarmBit) != 0;
+    private bool HasAlarm(AxisRuntime axis) => (ReadIo(axis) & AlarmBit) != 0;
 
     private bool TryHomeSpeeds(
         AxisRuntime axis,
