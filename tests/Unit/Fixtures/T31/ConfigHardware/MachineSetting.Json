@@ -1,0 +1,15 @@
+{
+  "$type": "CustomLogic.EyepieceIQCMachineSetting, CustomLogic",
+  "LoadUnLoadAreaHolderYMax": 5.0,
+  "MachineId": "1045-001",
+  "MachineName": "EPIQC",
+  "FlickerFrequency": 500,
+  "BuzzerFrequency": 1,
+  "IsDoorEnable": false,
+  "IsGratingEnable": false,
+  "IsFoldingDoorEnable": false,
+  "RecoverTime": 0,
+  "RecoverLogOut": 0,
+  "IsSimulation": false,
+  "IsAlgorithmEnable": false
+}

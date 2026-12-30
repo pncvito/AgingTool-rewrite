@@ -1,0 +1,28 @@
+{
+  "TypeName": "McPlugin.McBAC632E, Plugin.MC.BAC632E",
+  "Address": "192.168.5.11",
+  "CardNo": 0,
+  "AxisCount": 15,
+  "AxisNames": [
+    "HolderX",
+    "HolderZ",
+    "HolderRx",
+    "HolderRy",
+    "HolderRz",
+    "HolderY",
+    "LevelingY",
+    "RainbowX",
+    "RainbowRy",
+    "LevelingX",
+    "LevelingZ",
+    "RainbowRz",
+    "RainbowRx",
+    "RainbowY",
+    "RainbowZ"
+  ],
+  "MachineId": "1045-001",
+  "MachineName": "EPIQC",
+  "MachineType": "EyepieceIQC",
+  "InputCount": 14,
+  "OutputCount": 13
+}

@@ -1,0 +1,311 @@
+{
+  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+  "$values": [
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "0662F56DCD824FF5B793C45B3272AA05",
+      "Name": "HomeSpeed",
+      "Remark": "回零速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 15.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "AD1FA70E663B4E958B3B00E78F98425F",
+      "Name": "HighHomeSpeed",
+      "Remark": "高速回零速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "79A91CA82D5C411EAEB6874A69D4F00B",
+      "Name": "RotateHomeSpeed",
+      "Remark": "旋转轴回零速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 0.003,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "0DC8447B8AD144F280D9E8C1CE902FEB",
+      "Name": "KaifullAxisHomeSpeed",
+      "Remark": "凯福回零速度，以转/s为单位的凯福电机回零速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "66D99F61997E4AEBB0EDEB10CA3DC1DA",
+      "Name": "LowWorkSpeed",
+      "Remark": "低速运行速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "5C9F587E2E1D4272BD7FAED67EB81D26",
+      "Name": "WorkSpeed",
+      "Remark": "运行速度，一般为XYZ短轴移动速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 40.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "24E5755F7350461E85765DA01D6490F4",
+      "Name": "HighWorkSpeed",
+      "Remark": "高速运行速度，一般为XYZ长轴移动速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 25.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "C2740DCBF2C94F79823BDBCB17FC76AF",
+      "Name": "UltraHighWorkSpeed",
+      "Remark": "超高速运行速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 30.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "5BD28A18C15240A2BB855E8E9709B797",
+      "Name": "RainbowZMoveSpeed",
+      "Remark": "RainbowZ轴速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 5.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "CACDFC35664547648C4881CF74C7BD12",
+      "Name": "WorkRotateAxisSpeed",
+      "Remark": "旋转轴速度，一般为RxRyRz短轴移动速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 5.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "B2ECCD72026B4C31A4C006AF5DBE6777",
+      "Name": "WorkHighRotateAxisSpeed",
+      "Remark": "旋转轴大轴运行速度，一般为RxRyRz长轴移动速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 5.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "26662194973846EFBC3854EABBA02478",
+      "Name": "AaWorkSpeed",
+      "Remark": "Aa运行速度，不区分XyzRxRyRz"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "8E0072EAAF6E4459AB26EB60A66834D5",
+      "Name": "AaXyzWorkSpeed",
+      "Remark": "Aa Xyz运行速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "3033A95F838A43EB9B2F656957543778",
+      "Name": "AaRxRyRzWorkSpeed",
+      "Remark": "Aa RxRyRz运行速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 5.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "3619224E83AF493C8A183B80A62803AA",
+      "Name": "AutoAdjustXyzWorkSpeed",
+      "Remark": "自动化校准相对移动Xyz速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "D3C4FC8AE93C413CB7B8BD462BD5314F",
+      "Name": "AutoAdjustRxRyRzWorkSpeed",
+      "Remark": "自动化校准相对移动RxRyRz速度"
+    },
+    {
+      "$type": "McBase.SpeedPlugin, HwCore",
+      "Speed": {
+        "$type": "McBase.Speed, HwCore",
+        "MoveVel": 3.0,
+        "StartVel": 1.0,
+        "StopVel": 0.0,
+        "Acc": 0.1,
+        "Dec": 0.1
+      },
+      "GroupName": "Speed",
+      "ChildGroupName": "",
+      "PluginName": "Speed",
+      "PluginUiName": "",
+      "Id": "E43A0BEEE3D944C3B9DFD3370BFB9E7C",
+      "Name": "WorkLowSpeed",
+      "Remark": "底层point移动到调用速度"
+    }
+  ]
+}

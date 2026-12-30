@@ -1,0 +1,86 @@
+[
+  {
+    "Id": "t31-run-complete",
+    "RecipeId": "BurnIn",
+    "RecipeName": "\u5408\u6210\u8001\u5316",
+    "MachineType": "EPIQC",
+    "Operator": "t31-admin",
+    "StartTime": "2024-06-01T10:00:00",
+    "EndTime": "2024-06-01T11:30:00",
+    "TotalCycles": 10,
+    "CompletedCycles": 10,
+    "IsSuccess": true,
+    "FailureReason": null,
+    "Faults": [],
+    "MachineId": "T31-001",
+    "MachineName": "\u5408\u6210\u673A\u53F0",
+    "RunMode": "Cycle",
+    "DurationHours": 0,
+    "FinalState": "Completed",
+    "Stats": {
+      "AxisCycles": 10,
+      "CylinderActions": 4,
+      "DoToggles": 2,
+      "DiEvents": 1,
+      "AlarmCount": 0,
+      "DiAssertFails": 0,
+      "CycleCount": 10,
+      "LastCycleSeconds": 12.5,
+      "AvgCycleSeconds": 12,
+      "AccuracyChecks": 1,
+      "AccuracyFails": 0
+    },
+    "Events": [
+      {
+        "Time": "2024-06-01T10:00:00",
+        "Level": "Info",
+        "Message": "\u5F00\u59CB"
+      }
+    ],
+    "AccuracyRecords": null,
+    "AccuracyTolerance": 0.05,
+    "DryRun": false
+  },
+  {
+    "Id": "t31-run-overnight",
+    "RecipeId": "BurnIn",
+    "RecipeName": "\u5408\u6210\u8001\u5316",
+    "MachineType": "EPIQC",
+    "Operator": "t31-admin",
+    "StartTime": "2024-06-01T23:00:00",
+    "EndTime": "2024-06-02T01:00:00",
+    "TotalCycles": 10,
+    "CompletedCycles": 10,
+    "IsSuccess": false,
+    "FailureReason": "\u7528\u6237\u505C\u6B62",
+    "Faults": [],
+    "MachineId": "T31-001",
+    "MachineName": "\u5408\u6210\u673A\u53F0",
+    "RunMode": "Cycle",
+    "DurationHours": 0,
+    "FinalState": "Stopped",
+    "Stats": {
+      "AxisCycles": 10,
+      "CylinderActions": 4,
+      "DoToggles": 2,
+      "DiEvents": 1,
+      "AlarmCount": 0,
+      "DiAssertFails": 0,
+      "CycleCount": 10,
+      "LastCycleSeconds": 12.5,
+      "AvgCycleSeconds": 12,
+      "AccuracyChecks": 1,
+      "AccuracyFails": 0
+    },
+    "Events": [
+      {
+        "Time": "2024-06-01T10:00:00",
+        "Level": "Info",
+        "Message": "\u5F00\u59CB"
+      }
+    ],
+    "AccuracyRecords": null,
+    "AccuracyTolerance": 0.05,
+    "DryRun": false
+  }
+]

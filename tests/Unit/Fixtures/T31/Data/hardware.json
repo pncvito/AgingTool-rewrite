@@ -1,0 +1,4 @@
+{
+  // relative ConfigDirectory is resolved against the program directory
+  "ConfigDirectory": "ConfigHardware"
+}

@@ -1,0 +1,2 @@
+{"Time":"2026-12-30T09:08:24.6294361+00:00","User":"系统","Category":"报表","Action":"生成报表","Detail":"BurnInReport_20240601.xlsx","Success":true,"Prev":"","Chain":"B7D7B5C14CB24B15B9B8160FFCDECEB9"}
+{"Time":"2026-12-30T09:08:24.6294977+00:00","User":"t31-admin","Category":"老化","Action":"开始老化","Detail":null,"Success":true,"Prev":"B7D7B5C14CB24B15B9B8160FFCDECEB9","Chain":"6E837766A2F75D6FBD5D087D0379EEC3"}
