@@ -1,0 +1,62 @@
+{
+  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+  "$values": [
+    {
+      "$type": "McPlugin.McBAC632E, Plugin.MC.BAC632E",
+      "ChannelNum": 0,
+      "CardNo": 0,
+      "Address": "192.168.5.11",
+      "Baud": 115200,
+      "MaxAxis": 32,
+      "MaxDi": 64,
+      "MaxDo": 64,
+      "Equiv": {
+        "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+        "$values": [
+          10000.0,
+          10000.0,
+          4714.53491113102,
+          9775.17106549365,
+          9775.17106549365,
+          1000.0,
+          1000.0,
+          1000.0,
+          1000.0,
+          10000.0,
+          10000.0,
+          4714.53491113102,
+          1000.0,
+          1000.0,
+          1000.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "AutoOpen": true,
+      "EncoderExEquiv": 1,
+      "IsConnected": true,
+      "GroupName": "MotionCard",
+      "ChildGroupName": "",
+      "PluginName": "LeadShine-BAC632E",
+      "PluginUiName": "",
+      "Id": "1B1DD969C4C54FBA9BDEB624B1DA7F27",
+      "Name": "board",
+      "Remark": ""
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+[{"Time":"2024-06-01T10:20:00","Cycle":5,"AxisId":0,"AxisName":"HolderX","AxisGroup":"Carrier","Target":"End","TargetPos":12.5,"ActualPos":12.48,"Deviation":-0.02,"Pass":true,"SpeedName":"WorkSpeed","SpeedValue":20,"AccTime":0.1,"DecTime":0.1,"LoadStatus":"NoLoad"}]

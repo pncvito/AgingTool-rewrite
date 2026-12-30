@@ -1,0 +1,74 @@
+{
+  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+  "$values": [
+    {
+      "$type": "HwManager.McDevice.AxisGroup, HwManager",
+      "AxisNum": 6,
+      "McName": "board",
+      "AxisNameList": {
+        "$type": "System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib",
+        "$values": [
+          "HolderX",
+          "HolderY",
+          "HolderZ",
+          "HolderRx",
+          "HolderRy",
+          "HolderRz"
+        ]
+      },
+      "GroupName": "AxisGroup",
+      "ChildGroupName": "",
+      "PluginName": "AxisGroup",
+      "PluginUiName": "",
+      "Id": "8C33F4F1FB544FC7ABE39809FE314655",
+      "Name": "Holder",
+      "Remark": null
+    },
+    {
+      "$type": "HwManager.McDevice.AxisGroup, HwManager",
+      "AxisNum": 3,
+      "McName": "board",
+      "AxisNameList": {
+        "$type": "System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib",
+        "$values": [
+          "LevelingX",
+          "LevelingY",
+          "LevelingZ",
+          null,
+          null,
+          null
+        ]
+      },
+      "GroupName": "AxisGroup",
+      "ChildGroupName": "",
+      "PluginName": "AxisGroup",
+      "PluginUiName": "",
+      "Id": "D1B413FD4D614DD8A5D967A09D6FB676",
+      "Name": "Leveling",
+      "Remark": null
+    },
+    {
+      "$type": "HwManager.McDevice.AxisGroup, HwManager",
+      "AxisNum": 6,
+      "McName": "board",
+      "AxisNameList": {
+        "$type": "System.Collections.Generic.List`1[[System.String, mscorlib]], mscorlib",
+        "$values": [
+          "RainbowX",
+          "RainbowY",
+          "RainbowZ",
+          "RainbowRx",
+          "RainbowRy",
+          "RainbowRz"
+        ]
+      },
+      "GroupName": "AxisGroup",
+      "ChildGroupName": "",
+      "PluginName": "AxisGroup",
+      "PluginUiName": "",
+      "Id": "F8E8B1EC442A48F5BEB2E47C717381BB",
+      "Name": "Rainbow",
+      "Remark": null
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+// T31 AxisTravel golden file with original store output and handwritten comments.
+{
+  "HolderX": {
+    "Min": -1.5,
+    "Max": 20.25,
+    "Source": "自动寻限位",
+    "UpdatedAt": "2024-06-01T12:00:00"
+  },
+  "HolderY": {
+    "Min": 0,
+    "Max": 15,
+    "Source": "手工填写",
+    "UpdatedAt": "2024-06-01T12:05:00"
+  }
+}

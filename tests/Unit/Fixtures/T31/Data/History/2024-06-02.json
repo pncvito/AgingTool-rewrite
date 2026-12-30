@@ -1,0 +1,44 @@
+[
+  {
+    "Id": "t31-run-snapshot",
+    "RecipeId": "BurnIn",
+    "RecipeName": "\u5408\u6210\u8001\u5316",
+    "MachineType": "EPIQC",
+    "Operator": "t31-admin",
+    "StartTime": "2024-06-02T22:00:00",
+    "EndTime": null,
+    "TotalCycles": 10,
+    "CompletedCycles": 3,
+    "IsSuccess": false,
+    "FailureReason": null,
+    "Faults": [],
+    "MachineId": "T31-001",
+    "MachineName": "\u5408\u6210\u673A\u53F0",
+    "RunMode": "Cycle",
+    "DurationHours": 0,
+    "FinalState": null,
+    "Stats": {
+      "AxisCycles": 3,
+      "CylinderActions": 1,
+      "DoToggles": 0,
+      "DiEvents": 0,
+      "AlarmCount": 0,
+      "DiAssertFails": 0,
+      "CycleCount": 3,
+      "LastCycleSeconds": 11,
+      "AvgCycleSeconds": 11,
+      "AccuracyChecks": 0,
+      "AccuracyFails": 0
+    },
+    "Events": [
+      {
+        "Time": "2024-06-02T22:10:00",
+        "Level": "Info",
+        "Message": "\u8FD0\u884C\u4E2D\u5FEB\u7167"
+      }
+    ],
+    "AccuracyRecords": null,
+    "AccuracyTolerance": 0.05,
+    "DryRun": false
+  }
+]

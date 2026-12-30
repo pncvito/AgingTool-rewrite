@@ -1,0 +1,97 @@
+// T31 golden BurnIn.json produced from original JsonBurnInConfigStore, then comments and an unknown field were added.
+{
+  "StationNote": "合成线体A",
+  "SchemaRevision": 3,
+  "RepeatTimes": 2,
+  "Tasks": [
+    {
+      "TaskName": "往复夹紧",
+      "Enabled": true,
+      "Axes": [
+        {
+          "AxisGroup": "Carrier",
+          "AxisIndex": 0,
+          "AxisName": "HolderX",
+          "StartPos": 0,
+          "EndPos": 12.5,
+          "SafePos": 1.5,
+          "SpeedName": "WorkSpeed",
+          "MutexGroup": "Table",
+          "Enabled": true,
+          "Remark": "水平",
+          "LoadStatus": 1
+        }
+      ],
+      "Cylinders": [
+        {
+          "CylinderName": "Clamp",
+          "Enabled": true,
+          "DelayMs": 500,
+          "Remark": ""
+        }
+      ],
+      "DiSignals": [
+        {
+          "DiName": "ClampSensor",
+          "Enabled": true,
+          "SampleSeconds": 4,
+          "MinToggleCount": 2,
+          "ExpectedLevel": 1,
+          "Remark": ""
+        }
+      ],
+      "DoSignals": [
+        {
+          "DoName": "Lamp",
+          "Enabled": true,
+          "DelayMs": 250.5,
+          "Remark": ""
+        }
+      ],
+      "SafeAxes": [
+        {
+          "AxisGroup": "Carrier",
+          "AxisIndex": 2,
+          "AxisName": "HolderZ",
+          "StartPos": 0,
+          "EndPos": 0,
+          "SafePos": 8,
+          "SpeedName": "WorkSpeed",
+          "MutexGroup": "",
+          "Enabled": true,
+          "Remark": "",
+          "LoadStatus": 0
+        }
+      ]
+    }
+  ],
+  "MutexGroups": [
+    {
+      "GroupName": "Table",
+      "Axes": [
+        {
+          "AxisGroup": "Carrier",
+          "AxisIndex": 0,
+          "AxisName": "HolderX",
+          "StartPos": 0,
+          "EndPos": 12.5,
+          "SafePos": 1.5,
+          "SpeedName": "WorkSpeed",
+          "MutexGroup": "Table",
+          "Enabled": true,
+          "Remark": "水平",
+          "LoadStatus": 1
+        }
+      ]
+    }
+  ],
+  "EndStep": null,
+  "RunMode": 1,
+  "DurationHours": 1.5,
+  "DryRun": true,
+  "MaxConsecutiveFailures": 3,
+  "StopOnDiAssertFail": false,
+  "StopOnAxisAlarm": false,
+  "AccuracyTolerance": 0.5,
+  "AccuracySampleInterval": 10
+}

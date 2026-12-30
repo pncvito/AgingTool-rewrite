@@ -1,0 +1,22 @@
+{
+  "Data": "Data",
+  "Accounts": "Data/Auth/accounts.json",
+  "AccountsKey": "Data/Auth/accounts.key",
+  "Settings": "Data/settings.json",
+  "HardwareConfigOverride": "Data/hardware.json",
+  "AxisTravel": "Data/AxisTravel.json",
+  "History": "Data/History",
+  "HistoryFile": "Data/History/2024-06-01.json",
+  "HistoryAccuracy": "Data/History/Accuracy",
+  "AccuracyFile": "Data/History/Accuracy/t31-run-complete.json",
+  "AuditLog": "Data/Audit",
+  "AuditFile": "Data/Audit/2024-06-01.jsonl",
+  "Logs": "Data/Logs",
+  "BurnInDir": "Burnin",
+  "BurnInConfigFile": "Burnin/Config/BurnIn.json",
+  "Reports": "Burnin/Report",
+  "ReportTemplate": "Burnin/Report/BurnInReportTemplate.xlsx",
+  "DailyReport": "Burnin/Report/BurnInReport_20240601.xlsx",
+  "OperationLogExport": "Burnin/Report/OperationLog_20240601_120000.csv",
+  "HardwareDefault": "D:\\MotionConfig\\ConfigHardware"
+}

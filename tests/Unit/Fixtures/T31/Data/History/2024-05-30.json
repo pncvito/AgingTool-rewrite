@@ -1,0 +1,62 @@
+[
+  {
+    "Id": "t31-run-embedded",
+    "RecipeId": "BurnIn",
+    "RecipeName": "\u5408\u6210\u8001\u5316",
+    "MachineType": "EPIQC",
+    "Operator": "t31-admin",
+    "StartTime": "2024-05-30T08:00:00",
+    "EndTime": "2024-05-30T09:00:00",
+    "TotalCycles": 10,
+    "CompletedCycles": 10,
+    "IsSuccess": true,
+    "FailureReason": null,
+    "Faults": [],
+    "MachineId": "T31-001",
+    "MachineName": "\u5408\u6210\u673A\u53F0",
+    "RunMode": "Cycle",
+    "DurationHours": 0,
+    "FinalState": "Completed",
+    "Stats": {
+      "AxisCycles": 10,
+      "CylinderActions": 4,
+      "DoToggles": 2,
+      "DiEvents": 1,
+      "AlarmCount": 0,
+      "DiAssertFails": 0,
+      "CycleCount": 10,
+      "LastCycleSeconds": 12.5,
+      "AvgCycleSeconds": 12,
+      "AccuracyChecks": 1,
+      "AccuracyFails": 0
+    },
+    "Events": [
+      {
+        "Time": "2024-06-01T10:00:00",
+        "Level": "Info",
+        "Message": "\u5F00\u59CB"
+      }
+    ],
+    "AccuracyRecords": [
+      {
+        "Time": "2024-05-30T08:20:00",
+        "Cycle": 2,
+        "AxisId": 1,
+        "AxisName": "HolderY",
+        "AxisGroup": "Carrier",
+        "Target": "Start",
+        "TargetPos": 0,
+        "ActualPos": 0.01,
+        "Deviation": 0.01,
+        "Pass": true,
+        "SpeedName": "WorkSpeed",
+        "SpeedValue": 20,
+        "AccTime": 0.1,
+        "DecTime": 0.1,
+        "LoadStatus": "Load"
+      }
+    ],
+    "AccuracyTolerance": 0.05,
+    "DryRun": false
+  }
+]

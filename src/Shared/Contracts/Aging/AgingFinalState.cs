@@ -23,8 +23,11 @@ public static class StoredFinalState
 
     public const string Interrupted = "Interrupted";
 
-    /// <summary>中断原因必须包含这段文字（SPEC FR-33）。</summary>
-    public const string InterruptedReason = "程序异常退出或断电";
+    /// <summary>
+    /// 启动补记中断运行时写入的失败原因，与原 <c>HistoryRecorder.InterruptedReason</c> 全文一致。
+    /// SPEC FR-33 要求原因含「程序异常退出或断电」。
+    /// </summary>
+    public const string InterruptedReason = "程序异常退出或断电，运行未正常结束（下次启动时补记，结束时间按最后的记录估算）";
 
     public static string From(AgingFinalState state) => state switch
     {

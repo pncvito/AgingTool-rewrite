@@ -1,0 +1,1685 @@
+{
+  "$type": "System.Collections.Generic.List`1[[Plugin.IPluginBase, Core]], mscorlib",
+  "$values": [
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -27.951,
+            2.925,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -27.951,
+        "Y": 2.925,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "WorkSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "64EA3C594E4847518719CDB87CA33B5D",
+      "Name": "AALeftEyePhotoPosition",
+      "Remark": "左目 拍照位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -27.951,
+            2.925,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -27.951,
+        "Y": 2.925,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "WorkSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "CE64D84450EC43EC9382A2C386F77AAD",
+      "Name": "AARightEyePhotoPosition",
+      "Remark": "右目 拍照位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -43.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -43.0,
+        "Y": 0.0,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "WorkSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "F20524100051403CB7ACEE3DAD326767",
+      "Name": "SlbAvoidPosition",
+      "Remark": "右目 拍照位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -35.391,
+            101.961,
+            26.176,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -35.391,
+        "Y": 101.961,
+        "Z": 26.176,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "72BA6214A32C4E0D940B8C0D338D1714",
+      "Name": "LeftEyeConfocalPosition",
+      "Remark": "左目 confocal位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -36.491,
+            101.771,
+            26.176,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -36.491,
+        "Y": 101.771,
+        "Z": 26.176,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "33110710EA454C1EA889F54108C1CA48",
+      "Name": "RightEyeConfocalPosition",
+      "Remark": "右目 confocal位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -39.892,
+            -0.519,
+            26.176,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -39.892,
+        "Y": -0.519,
+        "Z": 26.176,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "E2C7C49C13A946CFB06CCB5364712B94",
+      "Name": "LeftEyeCollimatorPosition",
+      "Remark": "左目 角度校准仪位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": 0.0,
+        "Y": 0.0,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "CAAB9ED03A924E26B1F10828C000B2C5",
+      "Name": "RightEyeCollimatorPosition",
+      "Remark": "左目 角度校准仪位"
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": 0.0,
+        "Y": 0.0,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "59C1C0B860964D06985F63EB45C8E7C1",
+      "Name": "LeftEyeShadingPosition",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": 0.0,
+        "Y": 0.0,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "2F5489EC3CEE42E89010D7D03A8DB7BA",
+      "Name": "RightEyeShadingPosition",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -34.752,
+            17.773,
+            0.67,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -34.752,
+        "Y": 17.773,
+        "Z": 0.67,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "CEA9C8DE32214468B6925B6F96CDFF50",
+      "Name": "projector_reticle下准直仪对齐位_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -34.752,
+            111.968,
+            0.67,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -34.752,
+        "Y": 111.968,
+        "Z": 0.67,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "C34C8684A9C74CE89A610CE32883C574",
+      "Name": "rainbow_reticle下准直仪对齐位_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -31.401,
+            56.145,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -31.401,
+        "Y": 56.145,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "57D0209B84AF48D0A7D4EDC12092A940",
+      "Name": "holder右目测试角度校准位_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -41.142,
+            24.003,
+            0.67,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -41.142,
+        "Y": 24.003,
+        "Z": 0.67,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "3F6F51829DA643459B75AA2C1D6CA67F",
+      "Name": "holder左目测试角度校准位_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -38.506,
+            194.483,
+            15.261,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -38.506,
+        "Y": 194.483,
+        "Z": 15.261,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "8485604D4B714FA4B8777E769A0600D0",
+      "Name": "projector_pupilXY寻找_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -37.097,
+            101.616,
+            33.013,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -37.097,
+        "Y": 101.616,
+        "Z": 33.013,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "62922048FA22469DB4508970ABC65E9F",
+      "Name": "projector_pupilZ寻找_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -37.097,
+            99.81,
+            24.435,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -37.097,
+        "Y": 99.81,
+        "Z": 24.435,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "4879EA3E3038459C96A73C9BA4DD98CD",
+      "Name": "projector_pupilZ寻找_P2_Copy",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -41.951,
+            24.297,
+            2.919,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -41.951,
+        "Y": 24.297,
+        "Z": 2.919,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "0C14CA1FF2124039A7304C9BD5163282",
+      "Name": "左目测试位置_P2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -41.142,
+            34.031,
+            0.67,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -41.142,
+        "Y": 34.031,
+        "Z": 0.67,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "6AE5FFC8AA9C4CF3806F9C0B4AC8EF3C",
+      "Name": "右目测试位置_P2_2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -27.951,
+            2.925,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -27.951,
+        "Y": 2.925,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "E586FE691B214D9594F0C161248D26FC",
+      "Name": "MVCalibPoint",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -27.951,
+            2.925,
+            12.598,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -27.951,
+        "Y": 2.925,
+        "Z": 12.598,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "2B8789551E344ED2BC8C1BF17C36A4D7",
+      "Name": "测高位",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -27.951,
+            2.925,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -27.951,
+        "Y": 2.925,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "D6CE925F836D449BB832356DBFA21D31",
+      "Name": "RegistPoint",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -30.176,
+            278.152,
+            50.14,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -30.176,
+        "Y": 278.152,
+        "Z": 50.14,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "C67348FEC69E409F8F3D8BB6AE47D8E7",
+      "Name": "Beam_Dump_position",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -30.176,
+            278.152,
+            50.14,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -30.176,
+        "Y": 278.152,
+        "Z": 50.14,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "C834011DAE6D4CAE80B18E4AADF9DAFA",
+      "Name": "LeftEyeShadingPosition_Copy",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -38.542,
+            199.412,
+            23.845,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -38.542,
+        "Y": 199.412,
+        "Z": 23.845,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "42B14766E9534E26B76B8BB4CC273869",
+      "Name": "LeftEyePupilPhotoPosition",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -38.542,
+            199.412,
+            23.845,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -38.542,
+        "Y": 199.412,
+        "Z": 23.845,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "39F1036AD97B43C6A3A638BCC2F5E29B",
+      "Name": "RightEyePupilPhotoPosition",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -35.562,
+            21.31,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -35.562,
+        "Y": 21.31,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "486C797ADBC0469FA717CA9E2180C51B",
+      "Name": "Projector-Collimator",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -35.562,
+            -1.187,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -35.562,
+        "Y": -1.187,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "56E03EDD68664E08ACF44FDA02073ED6",
+      "Name": "MWG-collimator",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -37.312,
+            194.977,
+            29.908,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -37.312,
+        "Y": 194.977,
+        "Z": 29.908,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "7C5038D69814438FB542639E6C3532F3",
+      "Name": "MV-VS-projector",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -34.13,
+            51.019,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -34.13,
+        "Y": 51.019,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "315265604244408FAD406E17B86026FB",
+      "Name": "验证右目rxry_P2",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -35.485,
+            83.681,
+            0.723,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -35.485,
+        "Y": 83.681,
+        "Z": 0.723,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "D44D62AB285848F4A07AC4BFC2E0355D",
+      "Name": "验证左目rxry",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -29.823,
+            21.602,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -29.823,
+        "Y": 21.602,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "FF1F3919080F4891BC797C890DF66A87",
+      "Name": "projector_reticle下准直仪对齐位_P2_3",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -38.968,
+            62.39,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -38.968,
+        "Y": 62.39,
+        "Z": 0.0,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "9C66D4B5547743FD97007EF710F96D7D",
+      "Name": "左右准直仪校准位",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -34.432,
+            193.962,
+            15.261,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -34.432,
+        "Y": 193.962,
+        "Z": 15.261,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "B31CDD456C7348BE8483D651E2F5A7E3",
+      "Name": "projector_pupilXY寻找_P2_3",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -34.065,
+            99.913,
+            32.529,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -34.065,
+        "Y": 99.913,
+        "Z": 32.529,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "56279D787A5140AA84D35FA65A4F99B7",
+      "Name": "projector_pupilZ寻找_P2_3",
+      "Remark": null
+    },
+    {
+      "$type": "McBase.PointPlugin, HwCore",
+      "Point": {
+        "$type": "McBase.MyPoint, HwCore",
+        "Pos": {
+          "$type": "System.Collections.Generic.List`1[[System.Double, mscorlib]], mscorlib",
+          "$values": [
+            -35.596,
+            99.837,
+            25.3,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "X": -35.596,
+        "Y": 99.837,
+        "Z": 25.3,
+        "R": 0.0,
+        "Ry": 0.0,
+        "Rz": 0.0,
+        "Order": {
+          "$type": "System.Collections.Generic.List`1[[System.Int32, mscorlib]], mscorlib",
+          "$values": [
+            2,
+            2,
+            1,
+            2,
+            2,
+            2
+          ]
+        },
+        "XOrder": 2,
+        "YOrder": 2,
+        "ZOrder": 1,
+        "ROrder": 2,
+        "RyOrder": 2,
+        "RzOrder": 2
+      },
+      "SpeedName": "HomeSpeed",
+      "GroupName": "",
+      "ChildGroupName": "",
+      "PluginName": "",
+      "PluginUiName": "",
+      "Id": "23D48CFC3929481D855F0224CD5D8E92",
+      "Name": "projector_pupilZ寻找_P2_3_工装",
+      "Remark": null
+    }
+  ]
+}
