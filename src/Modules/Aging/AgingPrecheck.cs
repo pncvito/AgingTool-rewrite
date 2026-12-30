@@ -116,12 +116,14 @@ internal sealed class AgingPrecheck
     private OperationResult CheckShields()
     {
         var config = _motion.Config;
-        if (config.IsDoorEnable && _motion.ReadDo(ShieldOutputs.SafetyDoorShielding) == true)
+        var doorMustStayOff = !config.HasMachineSetting || config.IsDoorEnable;
+        if (doorMustStayOff && _motion.ReadDo(ShieldOutputs.SafetyDoorShielding) == true)
         {
             return OperationResult.Fail("安全门屏蔽输出已打开，不能开始老化。");
         }
 
-        if (config.IsGratingEnable && _motion.ReadDo(ShieldOutputs.GratingShielding) == true)
+        var gratingMustStayOff = !config.HasMachineSetting || config.IsGratingEnable;
+        if (gratingMustStayOff && _motion.ReadDo(ShieldOutputs.GratingShielding) == true)
         {
             return OperationResult.Fail("光栅屏蔽输出已打开，不能开始老化。");
         }

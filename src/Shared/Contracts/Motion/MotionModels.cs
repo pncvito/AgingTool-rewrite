@@ -99,6 +99,9 @@ public sealed record MotionConfigProjection
 
     public bool IsGratingEnable { get; init; }
 
+    /// <summary>硬件目录中是否读到了 MachineSetting.Json。缺失时屏蔽输出必须保持关闭。</summary>
+    public bool HasMachineSetting { get; init; }
+
     public IReadOnlyList<AxisInfo> Axes { get; init; } = [];
 
     public IReadOnlyList<SpeedProfile> Speeds { get; init; } = [];

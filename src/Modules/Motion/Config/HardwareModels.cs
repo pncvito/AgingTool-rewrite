@@ -158,6 +158,7 @@ internal sealed class HardwareConfig
         },
         IsDoorEnable = IsDoorEnable,
         IsGratingEnable = IsGratingEnable,
+        HasMachineSetting = HasMachineSetting,
         Axes = Axes.Select(axis => axis.ToInfo()).ToArray(),
         Speeds = Speeds,
         DigitalInputs = DigitalInputs,

@@ -620,6 +620,25 @@ public class AgingEngineTests
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
     }
 
+    [Fact]
+    public async Task Missing_machine_setting_refuses_start_when_shield_output_is_on()
+    {
+        var projection = ConfigHardwareFixture.ReadProjection() with
+        {
+            HasMachineSetting = false,
+            IsDoorEnable = false,
+            IsGratingEnable = false,
+        };
+        await using var world = await EngineWorld.ReadyAsync(projection: projection);
+        Assert.True((await world.Motion.WriteDoAsync(ShieldOutputs.SafetyDoorShielding, true)).Success);
+
+        var started = await world.Engine.StartAsync();
+
+        Assert.False(started.Success);
+        Assert.Contains("屏蔽", started.Message, StringComparison.Ordinal);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+    }
+
     private static async Task WaitUntil(Func<bool> condition, int timeoutMs = 6000)
     {
         var start = Environment.TickCount64;

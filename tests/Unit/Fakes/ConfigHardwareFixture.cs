@@ -96,6 +96,7 @@ public static class ConfigHardwareFixture
             },
             IsDoorEnable = machine?.IsDoorEnable ?? false,
             IsGratingEnable = machine?.IsGratingEnable ?? false,
+            HasMachineSetting = machine is not null,
             Axes = ToAxes(axes),
             Speeds = ToSpeeds(speeds),
             DigitalInputs = ToInputs(inputs),

@@ -498,6 +498,23 @@ public class DebugServiceTests
     }
 
     [Fact]
+    public async Task Missing_machine_setting_cannot_turn_shield_outputs_on()
+    {
+        await using var world = await DebugWorld.CreateAsync(
+            doorEnabled: false,
+            gratingEnabled: false,
+            hasMachineSetting: false);
+
+        var doorOn = await world.Debug.WriteOutputAsync(ShieldOutputs.SafetyDoorShielding, true);
+        var gratingOn = await world.Debug.WriteOutputAsync(ShieldOutputs.GratingShielding, true);
+
+        Assert.False(doorOn.Success);
+        Assert.Contains("屏蔽", doorOn.Message, StringComparison.Ordinal);
+        Assert.False(gratingOn.Success);
+        Assert.NotEqual(true, world.Motion.ReadDo(ShieldOutputs.SafetyDoorShielding));
+    }
+
+    [Fact]
     public async Task Axis_cylinder_and_output_operations_run_when_the_gate_is_open()
     {
         await using var world = await DebugWorld.CreateAsync();
@@ -761,10 +778,15 @@ public class DebugServiceTests
             bool gratingEnabled = false,
             string? safetyAxis = null,
             Func<TimeSpan, CancellationToken, Task>? delay = null,
-            IOperationLog? operationLog = null)
+            IOperationLog? operationLog = null,
+            bool hasMachineSetting = true)
         {
             var program = new TempProgram();
-            var projection = WithSafetyFlags(ConfigHardwareFixture.ReadProjection(), doorEnabled, gratingEnabled);
+            var projection = WithSafetyFlags(
+                ConfigHardwareFixture.ReadProjection(),
+                doorEnabled,
+                gratingEnabled,
+                hasMachineSetting);
             var motion = new FakeMotionAdapter(projection);
             if (connect)
             {
@@ -810,13 +832,15 @@ public class DebugServiceTests
         private static MotionConfigProjection WithSafetyFlags(
             MotionConfigProjection source,
             bool doorEnabled,
-            bool gratingEnabled) =>
+            bool gratingEnabled,
+            bool hasMachineSetting) =>
             new()
             {
                 AutoOpen = source.AutoOpen,
                 Machine = source.Machine,
                 IsDoorEnable = doorEnabled,
                 IsGratingEnable = gratingEnabled,
+                HasMachineSetting = hasMachineSetting,
                 Axes = source.Axes,
                 Speeds = source.Speeds,
                 DigitalInputs = source.DigitalInputs,

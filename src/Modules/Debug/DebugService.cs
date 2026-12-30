@@ -380,7 +380,8 @@ public sealed class DebugService : IDebugService
 
                 if (on && IsShieldOutput(name) && ShieldMustStayOff(name))
                 {
-                    return Task.FromResult(OperationResult.Fail("检测启用时，对应屏蔽输出只能关不能开。"));
+                    return Task.FromResult(OperationResult.Fail(
+                        "机台启用了该检测或未读到 MachineSetting 时，对应屏蔽输出只能关不能开。"));
                 }
 
                 return _motion.WriteDoAsync(name, on, cancellationToken);
@@ -1737,12 +1738,12 @@ public sealed class DebugService : IDebugService
         var config = _motion.Config;
         if (string.Equals(name, ShieldOutputs.SafetyDoorShielding, StringComparison.Ordinal))
         {
-            return config.IsDoorEnable;
+            return !config.HasMachineSetting || config.IsDoorEnable;
         }
 
         if (string.Equals(name, ShieldOutputs.GratingShielding, StringComparison.Ordinal))
         {
-            return config.IsGratingEnable;
+            return !config.HasMachineSetting || config.IsGratingEnable;
         }
 
         return false;
