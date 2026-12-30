@@ -141,6 +141,17 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     /// <summary>只让伸出失败，预检缩回复位仍可通过。</summary>
     public bool FailCylinderExtend { get; set; }
 
+    /// <summary>气缸等待传感器期间保持，直到取消。取消时按真适配器返回「已取消。」。</summary>
+    public bool HoldCylinderMoves { get; set; }
+
+    /// <summary>DO 写入期间保持，直到取消。取消时按真适配器返回「已取消。」。</summary>
+    public bool HoldDoWrites { get; set; }
+
+    private readonly TaskCompletionSource _heldIoReleased =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void ReleaseHeldIo() => _heldIoReleased.TrySetResult();
+
     public bool FailSearch { get; set; }
 
     /// <summary>点动中读取状态时立刻走到行程端并置限位。寻限位测试打开它。</summary>
@@ -494,7 +505,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cylinderName);
-        return ExclusiveAsync(() => ExtendCore(cylinderName, waitForSensor), cancellationToken);
+        return HoldIoAsync(() => ExtendCore(cylinderName, waitForSensor), HoldCylinderMoves && waitForSensor, cancellationToken);
     }
 
     public Task<OperationResult> CylinderRetractAsync(
@@ -503,7 +514,7 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(cylinderName);
-        return ExclusiveAsync(() => RetractCore(cylinderName, waitForSensor), cancellationToken);
+        return HoldIoAsync(() => RetractCore(cylinderName, waitForSensor), HoldCylinderMoves && waitForSensor, cancellationToken);
     }
 
     public Task<OperationResult> CylinderActAsync(string cylinderName, CancellationToken cancellationToken = default)
@@ -548,7 +559,27 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     public Task<OperationResult> WriteDoAsync(string name, bool value, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return ExclusiveAsync(() => WriteDoCore(name, value), cancellationToken);
+        return HoldIoAsync(() => WriteDoCore(name, value), HoldDoWrites, cancellationToken);
+    }
+
+    private async Task<OperationResult> HoldIoAsync(
+        Func<OperationResult> body,
+        bool hold,
+        CancellationToken cancellationToken)
+    {
+        if (hold && cancellationToken.CanBeCanceled)
+        {
+            try
+            {
+                await _heldIoReleased.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return OperationResult.Fail("已取消。");
+            }
+        }
+
+        return await ExclusiveAsync(body, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>改已装载轴的回零方向、回零速度档、回零坐标或绝对值编码器标志。</summary>
