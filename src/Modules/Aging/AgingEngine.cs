@@ -325,7 +325,8 @@ public sealed class AgingEngine : IAgingEngine
             out _);
         CancelQuietly(runCts);
         CancelQuietly(finishCts);
-        await EmergencyHaltAsync().ConfigureAwait(false);
+        // 原版 AbortAsync 只取消会话，进行中的运动减速停止；急停由安全监控在急停/回路路径另行下发。
+        await StopMotionAsync().ConfigureAwait(false);
         await WaitForSessionAsync(cancellationToken).ConfigureAwait(false);
         if (State != AgingEngineState.Faulted)
         {
@@ -413,7 +414,37 @@ public sealed class AgingEngine : IAgingEngine
 
                     var names = batch.Select(axis => axis.Name).ToArray();
                     var homes = names.Select(name => HomeOneAsync(name, token)).ToArray();
-                    var results = await Task.WhenAll(homes).ConfigureAwait(false);
+                    OperationResult[] results = [];
+                    try
+                    {
+                        results = await Task.WhenAll(homes).ConfigureAwait(false);
+                    }
+                    catch (Exception)
+                    {
+                        AxisStopUnconfirmedException? unconfirmed = null;
+                        foreach (var home in homes)
+                        {
+                            try
+                            {
+                                await home.ConfigureAwait(false);
+                            }
+                            catch (AxisStopUnconfirmedException ex)
+                            {
+                                unconfirmed ??= ex;
+                            }
+                            catch (Exception)
+                            {
+                            }
+                        }
+
+                        if (unconfirmed is not null)
+                        {
+                            throw unconfirmed;
+                        }
+
+                        throw;
+                    }
+
                     var failed = results.FirstOrDefault(result => !result.Success);
                     if (failed is not null)
                     {
@@ -426,6 +457,11 @@ public sealed class AgingEngine : IAgingEngine
             catch (OperationCanceledException)
             {
                 return OperationResult.Fail("回零已停止。");
+            }
+            catch (AxisStopUnconfirmedException ex)
+            {
+                await EmergencyHaltAsync().ConfigureAwait(false);
+                return OperationResult.Fail($"轴 {ex.AxisName} 无法确认停稳。");
             }
             finally
             {
@@ -560,6 +596,25 @@ public sealed class AgingEngine : IAgingEngine
         }
         finally
         {
+            try
+            {
+                if (State is not (AgingEngineState.Idle or AgingEngineState.Stopped or AgingEngineState.Faulted))
+                {
+                    _skipFinishMove = true;
+                    await EmergencyHaltAsync().ConfigureAwait(false);
+                    await FinishFaultedAsync("老化循环异常结束。", wrapUp: false).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Error(ex, "老化循环收尾失败。");
+                TryTransition(
+                    [AgingEngineState.Stopping, AgingEngineState.Running, AgingEngineState.Paused, AgingEngineState.Prechecking],
+                    AgingEngineState.Faulted,
+                    "老化循环异常结束。",
+                    out _);
+            }
+
             _sessionDone?.TrySetResult();
         }
     }
@@ -638,16 +693,35 @@ public sealed class AgingEngine : IAgingEngine
         {
             var finished = await Task.WhenAny(pending).ConfigureAwait(false);
             pending.Remove(finished);
-            var result = await finished.ConfigureAwait(false);
+            OperationResult result;
+            try
+            {
+                result = await finished.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                stepCts.Cancel();
+                var drained = await DrainStepJobsAsync(pending).ConfigureAwait(false);
+                if (drained is not null)
+                {
+                    throw drained;
+                }
+
+                if (ex is AxisStopUnconfirmedException)
+                {
+                    throw;
+                }
+
+                throw;
+            }
+
             if (!result.Success)
             {
                 stepCts.Cancel();
-                try
+                var drained = await DrainStepJobsAsync(pending).ConfigureAwait(false);
+                if (drained is not null)
                 {
-                    await Task.WhenAll(pending).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
+                    throw drained;
                 }
 
                 if (!config.DryRun)
@@ -660,6 +734,27 @@ public sealed class AgingEngine : IAgingEngine
         }
 
         return OperationResult.Ok();
+    }
+
+    private static async Task<AxisStopUnconfirmedException?> DrainStepJobsAsync(List<Task<OperationResult>> pending)
+    {
+        AxisStopUnconfirmedException? unconfirmed = null;
+        foreach (var job in pending)
+        {
+            try
+            {
+                await job.ConfigureAwait(false);
+            }
+            catch (AxisStopUnconfirmedException ex)
+            {
+                unconfirmed ??= ex;
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return unconfirmed;
     }
 
     private async Task<OperationResult> RunAxisAsync(
@@ -679,6 +774,11 @@ public sealed class AgingEngine : IAgingEngine
         }
 
         SampleAxisIfDue(config, axis, "End", axis.EndPos);
+
+        if (_abortRequested || _stopRequested || stepCts.IsCancellationRequested)
+        {
+            return OperationResult.Fail(_abortReason ?? AgingReasons.UserStop);
+        }
 
         var toStart = await MoveAxisAsync(axis, axis.StartPos, stepCts.Token).ConfigureAwait(false);
         if (!toStart.Success)
@@ -901,12 +1001,25 @@ public sealed class AgingEngine : IAgingEngine
             return OperationResult.Fail($"轴 {name} 报警。");
         }
 
+        if (_abortRequested)
+        {
+            return OperationResult.Fail(_abortReason ?? "安全中止");
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(AgingLimits.MoveTimeoutSeconds));
         try
         {
-            var moved = await _motion.MoveAbsoluteAsync(name, position, axis.SpeedName, waitForInPosition: true, timeout.Token)
-                .ConfigureAwait(false);
+            OperationResult moved;
+            try
+            {
+                moved = await _motion.MoveAbsoluteAsync(name, position, axis.SpeedName, waitForInPosition: true, timeout.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (AxisStopUnconfirmedException)
+            {
+                throw;
+            }
             if (!moved.Success)
             {
                 return OperationResult.Fail(string.IsNullOrWhiteSpace(moved.Message)
@@ -1117,7 +1230,14 @@ public sealed class AgingEngine : IAgingEngine
         }
         else if (!wrapUp)
         {
-            await EmergencyHaltAsync().ConfigureAwait(false);
+            if (_abortRequested)
+            {
+                await StopMotionAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                await EmergencyHaltAsync().ConfigureAwait(false);
+            }
         }
 
         if (wrapUp && !_skipFinishMove && !_abortRequested)
@@ -1172,6 +1292,11 @@ public sealed class AgingEngine : IAgingEngine
 
             try
             {
+                if (_abortRequested || finishToken.IsCancellationRequested)
+                {
+                    return OperationResult.Fail(_abortReason ?? "安全中止");
+                }
+
                 var moved = await MoveAxisAsync(axis, axis.StartPos, finishToken).ConfigureAwait(false);
                 if (!moved.Success)
                 {
@@ -1182,6 +1307,12 @@ public sealed class AgingEngine : IAgingEngine
             catch (OperationCanceledException) when (_abortRequested || finishToken.IsCancellationRequested)
             {
                 return OperationResult.Fail(_abortReason ?? "安全中止");
+            }
+            catch (AxisStopUnconfirmedException ex)
+            {
+                _skipFinishMove = true;
+                await EmergencyHaltAsync().ConfigureAwait(false);
+                return OperationResult.Fail($"轴 {ex.AxisName} 无法确认停稳。");
             }
         }
 
@@ -1608,33 +1739,47 @@ public sealed class AgingEngine : IAgingEngine
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(AgingLimits.HomeTimeoutSeconds));
         var home = _motion.HomeAxisAsync(axisName, timeout.Token);
-        while (!home.IsCompleted)
-        {
-            var blocked = HomeBlocked();
-            if (blocked is not null)
-            {
-                timeout.Cancel();
-                try
-                {
-                    await home.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-
-                return OperationResult.Fail(blocked);
-            }
-
-            await Task.Delay(AgingLimits.HomePollInterval, cancellationToken).ConfigureAwait(false);
-        }
-
         try
         {
+            while (!home.IsCompleted)
+            {
+                var blocked = HomeBlocked();
+                if (blocked is not null)
+                {
+                    timeout.Cancel();
+                    await ObserveHomeAsync(home).ConfigureAwait(false);
+                    return OperationResult.Fail(blocked);
+                }
+
+                await Task.Delay(AgingLimits.HomePollInterval, cancellationToken).ConfigureAwait(false);
+            }
+
             return await home.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
+            timeout.Cancel();
+            await ObserveHomeAsync(home).ConfigureAwait(false);
             return OperationResult.Fail($"轴 {axisName} 回零超时或已停止。");
+        }
+        catch (AxisStopUnconfirmedException)
+        {
+            throw;
+        }
+    }
+
+    private static async Task ObserveHomeAsync(Task<OperationResult> home)
+    {
+        try
+        {
+            await home.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (AxisStopUnconfirmedException)
+        {
+            throw;
         }
     }
 

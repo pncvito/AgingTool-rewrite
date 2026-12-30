@@ -135,8 +135,16 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
     public short SetProfileUnit(ushort cardNo, ushort axis, double minVel, double maxVel, double tacc, double tdec, double stopVel) =>
         Record($"SetProfile:{axis}:{minVel}:{maxVel}:{tacc}:{tdec}:{stopVel}", 0);
 
+    public short DecStopResult { get; set; }
+
+    public short? CheckDoneResult { get; set; }
+
+    public bool ThrowOnCheckDone { get; set; }
+
+    public HashSet<ushort> UnsettledStopAxes { get; } = [];
+
     public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
-        Record($"DecStop:{axis}:{stopTime}", 0);
+        Record($"DecStop:{axis}:{stopTime}", DecStopResult);
 
     public short ReadCurrentSpeedUnit(ushort cardNo, ushort axis, out double speed)
     {
@@ -168,7 +176,11 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
             return Record($"Stop:{axis}:{stopMode}", 9);
         }
 
-        Axis(axis).Done = true;
+        if (!UnsettledStopAxes.Contains(axis))
+        {
+            Axis(axis).Done = true;
+        }
+
         return Record($"Stop:{axis}:{stopMode}", 0);
     }
 
@@ -182,8 +194,18 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
         return Record($"Emg:{cardNo}", 0);
     }
 
-    public short CheckDone(ushort cardNo, ushort axis) =>
-        Record($"CheckDone:{axis}", Axis(axis).Done ? (short)1 : (short)0);
+    public short CheckDone(ushort cardNo, ushort axis)
+    {
+        if (ThrowOnCheckDone)
+        {
+            Record($"CheckDone:{axis}", 0);
+            throw new InvalidOperationException("到位状态读取异常。");
+        }
+
+        return Record(
+            $"CheckDone:{axis}",
+            CheckDoneResult ?? (UnsettledStopAxes.Contains(axis) ? (short)0 : Axis(axis).Done ? (short)1 : (short)0));
+    }
 
     public short GetPositionUnit(ushort cardNo, ushort axis, out double position)
     {

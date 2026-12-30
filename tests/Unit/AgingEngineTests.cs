@@ -1,3 +1,4 @@
+using System.Linq;
 using AgingTool.Modules.Aging;
 using AgingTool.Modules.Alarm;
 using AgingTool.Modules.Recipe;
@@ -280,7 +281,7 @@ public class AgingEngineTests
     {
         await using var world = await EngineWorld.ReadyAsync();
         var config = world.CycleConfig();
-        config.RepeatTimes = 2;
+        config.RepeatTimes = 20;
         config.AccuracyTolerance = 0.1;
         config.AccuracySampleInterval = 1;
         await world.WriteConfigAsync(config);
@@ -295,6 +296,7 @@ public class AgingEngineTests
             world.SnapshotLogs(),
             entry => entry.Level == "Warning" && entry.Message.Contains("超差", StringComparison.Ordinal));
 
+        Assert.True((await world.Engine.StopAsync()).Success);
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
         Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
         Assert.True(world.Engine.Current.Stats.AccuracyFails > 0);
@@ -340,14 +342,17 @@ public class AgingEngineTests
         var started = await world.Engine.StartAsync();
         Assert.True(started.Success, started.Message);
         await WaitUntil(() => world.Motion.MoveSpans.Count > 0);
+        world.Motion.MoveHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         world.Motion.ClearCalls();
         var aborted = await world.Engine.AbortAsync("急停");
+        world.Motion.MoveHold.TrySetResult();
         Assert.True(aborted.Success, aborted.Message);
         await WaitUntil(() => world.Engine.State == AgingEngineState.Faulted);
 
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
         Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal));
-        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.Contains(world.Motion.Calls, call => call == "StopAll");
+        Assert.DoesNotContain(world.Motion.Calls, call => call == "EStop");
     }
 
     [Fact(Timeout = 8000)]
@@ -365,11 +370,13 @@ public class AgingEngineTests
         Assert.True(started.Success, started.Message);
         await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
 
+        world.Motion.MoveHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stop = world.Engine.StopAsync();
         await WaitUntil(() => world.Engine.State == AgingEngineState.Stopping);
         await WaitUntil(() => world.Motion.Calls.Contains("StopAll"));
         world.Motion.ClearCalls();
         var aborted = await world.Engine.AbortAsync("急停");
+        world.Motion.MoveHold.TrySetResult();
         await stop;
 
         Assert.True(aborted.Success, aborted.Message);
@@ -521,7 +528,7 @@ public class AgingEngineTests
         Assert.True(world.Engine.Current.CompletedCycles >= 2);
     }
 
-    [Fact(Timeout = 8000)]
+    [Fact(Timeout = 20000)]
     public async Task Pause_and_resume_api_hold_the_run_and_duration_clock()
     {
         await using var world = await EngineWorld.ReadyAsync();
@@ -538,7 +545,17 @@ public class AgingEngineTests
         Assert.True((await world.Engine.PauseAsync()).Success);
         Assert.Equal(AgingEngineState.Paused, world.Engine.State);
         Assert.Equal("用户暂停", world.Engine.Current.Message);
-        await Task.Delay(150);
+        world.Motion.Inner.HoldWaitedMoves = true;
+        var idleSince = Environment.TickCount64;
+        await WaitUntil(() =>
+        {
+            if (world.Motion.Inner.ReadAxisStatuses().Any(axis => axis.Moving))
+            {
+                return true;
+            }
+
+            return Environment.TickCount64 - idleSince >= 200;
+        });
         var pausedCycles = world.Engine.Current.CompletedCycles;
         var pausedElapsed = world.Engine.Current.Elapsed;
         await Task.Delay(150);
@@ -546,6 +563,8 @@ public class AgingEngineTests
         Assert.Equal(pausedCycles, world.Engine.Current.CompletedCycles);
         Assert.Equal(pausedElapsed, world.Engine.Current.Elapsed);
 
+        world.Motion.Inner.HoldWaitedMoves = false;
+        world.Motion.Inner.ReleaseWaitedMoves();
         Assert.True((await world.Engine.ResumeAsync()).Success);
         Assert.Equal(AgingEngineState.Running, world.Engine.State);
         await world.Engine.StopAsync();
@@ -572,6 +591,69 @@ public class AgingEngineTests
 
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
         Assert.Contains("未回起点", world.Engine.Current.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Unconfirmed_stop_during_wrap_up_escalates_and_faults()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.Tasks[0].Axes[0].StartPos = 0;
+        config.Tasks[0].Axes[0].EndPos = 10;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(40);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+        world.Motion.Inner.UnconfirmedMoveAxes.Add("AbsAxis");
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.Contains("无法确认停稳", world.Engine.Current.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Step_fault_cancels_siblings_and_unconfirmed_stop_wins()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 1;
+        config.MaxConsecutiveFailures = 1;
+        config.Tasks = [world.AxisTask("并行", ("AbsAxis", 0, 0, 8), ("EcAxis", 1, 0, 6))];
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.HoldWaitedMoves = true;
+        world.Motion.Inner.UnconfirmedMoveAxes.Add("AbsAxis");
+        world.Motion.Inner.UnconfirmedStopAxes.Add("EcAxis");
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.Contains("无法确认停稳", world.Engine.Current.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Cancelling_home_waits_for_the_axis_and_escalates_unconfirmed_stop()
+    {
+        await using var world = await EngineWorld.ReadyAsync(home: false);
+        world.Motion.Inner.HomeHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.Inner.UnconfirmedStopAxes.Add("AbsAxis");
+        using var cts = new CancellationTokenSource();
+        var home = world.Engine.HomeAgingAxesAsync(cts.Token);
+        await WaitUntil(() => world.Motion.Inner.GetAxisStatus("AbsAxis")?.Moving == true);
+        cts.Cancel();
+        var result = await home.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.False(result.Success);
+        Assert.Contains("无法确认停稳", result.Message, StringComparison.Ordinal);
+        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.False(world.Motion.Inner.GetAxisStatus("AbsAxis")!.Moving);
     }
 
     [Fact(Timeout = 8000)]
@@ -617,6 +699,48 @@ public class AgingEngineTests
         var result = await world.Engine.StartAsync();
         Assert.False(result.Success);
         Assert.Contains("读取软行程失败", result.Message, StringComparison.Ordinal);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Door_abort_decelerates_instead_of_emergency_stop()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.MoveSpans.Count > 0);
+        world.Motion.ClearCalls();
+
+        var aborted = await world.Engine.AbortAsync("安全门打开");
+        Assert.True(aborted.Success, aborted.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Faulted);
+
+        Assert.Contains(world.Motion.Calls, call => call == "StopAll");
+        Assert.DoesNotContain(world.Motion.Calls, call => call == "EStop");
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal) && call.EndsWith(":0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Missing_machine_setting_refuses_start_when_shield_output_is_on()
+    {
+        var projection = ConfigHardwareFixture.ReadProjection() with
+        {
+            HasMachineSetting = false,
+            IsDoorEnable = false,
+            IsGratingEnable = false,
+        };
+        await using var world = await EngineWorld.ReadyAsync(projection: projection);
+        Assert.True((await world.Motion.WriteDoAsync(ShieldOutputs.SafetyDoorShielding, true)).Success);
+
+        var started = await world.Engine.StartAsync();
+
+        Assert.False(started.Success);
+        Assert.Contains("屏蔽", started.Message, StringComparison.Ordinal);
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
     }
 
@@ -815,6 +939,8 @@ public class AgingEngineTests
 
         public TimeSpan MoveDelay { get; set; }
 
+        public TaskCompletionSource? MoveHold { get; set; }
+
         public TimeSpan ConnectDelay { get; set; }
 
         public int FailNextMoves { get; set; }
@@ -927,6 +1053,11 @@ public class AgingEngineTests
             bool waitForInPosition,
             CancellationToken cancellationToken = default)
         {
+            if (MoveHold is not null)
+            {
+                await MoveHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             Record("Move:" + axisName + ":" + position);
             var started = DateTime.UtcNow;
             var now = Interlocked.Increment(ref _activeMoves);

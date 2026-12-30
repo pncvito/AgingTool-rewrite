@@ -140,6 +140,21 @@ public class TowerLightServiceTests
     }
 
     [Fact]
+    public async Task Failed_do_write_retries_on_the_next_refresh()
+    {
+        await using var world = await TowerWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Motion.FailDoWrites.Add(TowerLightOutputs.TriColorGreenLight);
+
+        await world.Tower.RefreshAsync();
+        Assert.NotEqual(true, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+
+        world.Motion.FailDoWrites.Clear();
+        await world.Tower.RefreshAsync();
+        Assert.Equal(true, world.Motion.ReadDo(TowerLightOutputs.TriColorGreenLight));
+    }
+
+    [Fact]
     public async Task Missing_tower_outputs_are_skipped()
     {
         var motion = new FakeMotionAdapter(new MotionConfigProjection

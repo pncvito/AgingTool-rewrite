@@ -42,7 +42,7 @@ public interface IAgingEngine
     /// <summary>取消流程并减速停。预检期间保持 Stopping，最终为 Stopped，不进入 Running。无安全中止时关闭 DO 并收尾回起点。</summary>
     Task<OperationResult> StopAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>安全中止。不回起点，结束本次运行，状态为 Faulted。<paramref name="reason"/> 写入本次失败原因。</summary>
+    /// <summary>安全中止。进行中的运动减速停止，不回起点，结束本次运行，状态为 Faulted。<paramref name="reason"/> 写入本次失败原因。急停全轴由急停/安全回路处理路径另行下发。</summary>
     Task<OperationResult> AbortAsync(string reason, CancellationToken cancellationToken = default);
 
     /// <summary>

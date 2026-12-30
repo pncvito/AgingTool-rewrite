@@ -104,27 +104,34 @@ public sealed class TowerLightService
             }
         }
 
-        await WriteAsync(TowerLightOutputs.TriColorGreenLight, pattern.Green, cancellationToken)
+        var wrote = await WriteAsync(TowerLightOutputs.TriColorGreenLight, pattern.Green, cancellationToken)
             .ConfigureAwait(false);
-        await WriteAsync(TowerLightOutputs.TriColorYellowLight, pattern.Yellow, cancellationToken)
+        wrote &= await WriteAsync(TowerLightOutputs.TriColorYellowLight, pattern.Yellow, cancellationToken)
             .ConfigureAwait(false);
-        await WriteAsync(TowerLightOutputs.TriColorRedLight, pattern.Red, cancellationToken)
+        wrote &= await WriteAsync(TowerLightOutputs.TriColorRedLight, pattern.Red, cancellationToken)
             .ConfigureAwait(false);
-        await WriteAsync(TowerLightOutputs.Buzzer, pattern.Buzzer, cancellationToken).ConfigureAwait(false);
+        wrote &= await WriteAsync(TowerLightOutputs.Buzzer, pattern.Buzzer, cancellationToken).ConfigureAwait(false);
 
         lock (_gate)
         {
+            if (!wrote)
+            {
+                _lastPattern = null;
+                _outputsOff = true;
+                return;
+            }
+
             _lastPattern = pattern;
             _lastWriteAt = now;
             _outputsOff = pattern == TowerPattern.Off;
         }
     }
 
-    private async Task WriteAsync(string name, bool value, CancellationToken cancellationToken)
+    private async Task<bool> WriteAsync(string name, bool value, CancellationToken cancellationToken)
     {
         if (!HasOutput(name))
         {
-            return;
+            return true;
         }
 
         try
@@ -133,11 +140,15 @@ public sealed class TowerLightService
             if (!result.Success)
             {
                 _log.Warning("写三色灯输出 {Output} 失败：{Message}", name, result.Message);
+                return false;
             }
+
+            return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log.Warning(ex, "写三色灯输出 {Output} 异常。", name);
+            return false;
         }
     }
 

@@ -103,12 +103,33 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     /// <summary>为 true 时每次已连接的心跳都算一次通讯失败。</summary>
     public bool FailHeartbeat { get; set; }
 
+    /// <summary>为 true 时全轴急停返回失败，轴保持原运动状态。</summary>
+    public bool FailEmergencyStop { get; set; }
+
+    /// <summary>为 true 时 <see cref="ResetAsync"/> 停在 Resetting，直到 <see cref="CompleteReset"/>。</summary>
+    public bool HoldResetting { get; set; }
+
+    /// <summary>这些输出的写入返回失败。</summary>
+    public HashSet<string> FailDoWrites { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>非空时 <see cref="StopAllAxesAsync"/> 等到该任务完成才真正停轴。</summary>
+    public TaskCompletionSource? StopAllHold { get; set; }
+
     public bool FailAllHomes { get; set; }
 
     public HashSet<string> AxesThatFailHome { get; } = new(StringComparer.Ordinal);
 
     /// <summary>这些轴的减速停抛出 <see cref="AxisStopUnconfirmedException"/>，并保持运动标志。</summary>
     public HashSet<string> UnconfirmedStopAxes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>这些轴的等待到位运动抛出 <see cref="AxisStopUnconfirmedException"/>。</summary>
+    public HashSet<string> UnconfirmedMoveAxes { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>非空时回零等到该任务完成或取消。</summary>
+    public TaskCompletionSource? HomeHold { get; set; }
+
+    /// <summary>为 true 时门已打开但原始开门列表为空。</summary>
+    public bool DoorOpenWithoutNames { get; set; }
 
     /// <summary>
     /// 大于等于 <see cref="MotionLimits.StatusReadFailureLimit"/> 时，等待到位的运动和减速停立即失败，并清运动标志。
@@ -263,10 +284,33 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         return ExclusiveAsync(() => EnableCore(axisName), cancellationToken);
     }
 
-    public Task<OperationResult> HomeAxisAsync(string axisName, CancellationToken cancellationToken = default)
+    public async Task<OperationResult> HomeAxisAsync(string axisName, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
-        return ExclusiveAsync(() => HomeAxisCore(axisName), cancellationToken);
+        if (HomeHold is not null)
+        {
+            Exclusive(() =>
+            {
+                var axis = AxisCore(axisName);
+                if (axis is not null)
+                {
+                    axis.Moving = true;
+                }
+
+                return true;
+            });
+            try
+            {
+                await HomeHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                await StopAxisAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        return await ExclusiveAsync(() => HomeAxisCore(axisName), cancellationToken).ConfigureAwait(false);
     }
 
     public Task<OperationResult> HomeAxesAsync(IReadOnlyList<string> axisNames, CancellationToken cancellationToken = default)
@@ -311,6 +355,11 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
         ArgumentException.ThrowIfNullOrWhiteSpace(speedName);
+        if (UnconfirmedMoveAxes.Contains(axisName))
+        {
+            throw new AxisStopUnconfirmedException(axisName);
+        }
+
         if (HoldWaitedMoves && waitForInPosition)
         {
             return HoldWaitedMoveAsync(axisName, position, speedName, cancellationToken);
@@ -408,8 +457,15 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         return ExclusiveAsync(() => StopAxisCore(axisName), cancellationToken);
     }
 
-    public Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default) =>
-        ExclusiveAsync(StopAllCore, cancellationToken);
+    public async Task<OperationResult> StopAllAxesAsync(CancellationToken cancellationToken = default)
+    {
+        if (StopAllHold is not null)
+        {
+            await StopAllHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ExclusiveAsync(StopAllCore, cancellationToken).ConfigureAwait(false);
+    }
 
     public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default) =>
         ExclusiveAsync(EmergencyStopCore, cancellationToken);
@@ -652,9 +708,39 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
 
         SetState(MotionConnectionState.Resetting);
+        if (HoldResetting)
+        {
+            return OperationResult.Ok();
+        }
+
         ClearMotion();
         SetState(MotionConnectionState.Connected);
         return OperationResult.Ok();
+    }
+
+    public void CompleteReset()
+    {
+        lock (_gate)
+        {
+            if (_state != MotionConnectionState.Resetting)
+            {
+                return;
+            }
+
+            ClearMotion();
+            HoldResetting = false;
+            SetState(MotionConnectionState.Connected);
+        }
+    }
+
+    public void FailLink()
+    {
+        lock (_gate)
+        {
+            ClearMotion();
+            _lastError = "通讯连续失败，板卡已关闭。";
+            SetState(MotionConnectionState.Failed);
+        }
     }
 
     private void PulseCore()
@@ -954,6 +1040,10 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
 
         EmergencyStopCalls++;
+        if (FailEmergencyStop)
+        {
+            return OperationResult.Fail("全轴急停失败。");
+        }
 
         foreach (var axis in _axes.Values)
         {
@@ -1129,6 +1219,11 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return OperationResult.Fail($"输出不存在：{name}");
         }
 
+        if (FailDoWrites.Contains(name))
+        {
+            return OperationResult.Fail($"写输出失败：{name}");
+        }
+
         _outputs[name] = value;
         return OperationResult.Ok();
     }
@@ -1220,6 +1315,9 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             Stop = SafetyStop,
             Reset = SafetyReset,
             DoorOpen = doorConfigured ? DoorOpen : null,
+            OpenDoors = doorConfigured && DoorOpen && !DoorOpenWithoutNames
+                ? inputs.Where(input => input.Func == DiFuncType.Door).Select(input => input.Name).ToArray()
+                : [],
             GratingBlocked = gratingConfigured ? GratingBlocked : null,
             DoorShield = DoorShield,
             GratingShield = GratingShield,

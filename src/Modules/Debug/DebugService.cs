@@ -380,7 +380,8 @@ public sealed class DebugService : IDebugService
 
                 if (on && IsShieldOutput(name) && ShieldMustStayOff(name))
                 {
-                    return Task.FromResult(OperationResult.Fail("检测启用时，对应屏蔽输出只能关不能开。"));
+                    return Task.FromResult(OperationResult.Fail(
+                        "机台启用了该检测或未读到 MachineSetting 时，对应屏蔽输出只能关不能开。"));
                 }
 
                 return _motion.WriteDoAsync(name, on, cancellationToken);
@@ -412,6 +413,17 @@ public sealed class DebugService : IDebugService
             var cancelled = FindTravelResult.Fail("已取消。");
             Audit("寻找限位", axisName, false, cancelled.Message);
             return cancelled;
+        }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "寻限位时轴无法确认停稳。");
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            var failed = FindTravelResult.Fail(escalated.Message);
+            Audit("寻找限位", axisName, false, failed.Message);
+            return failed;
         }
         catch (Exception ex)
         {
@@ -471,6 +483,16 @@ public sealed class DebugService : IDebugService
             var cancelled = OperationResult.Fail("已取消。");
             Audit("定位等待", axisName, false, cancelled.Message);
             return cancelled;
+        }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "定位等待时轴无法确认停稳。");
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            Audit("定位等待", axisName, false, escalated.Message);
+            return escalated;
         }
         catch (Exception ex)
         {
@@ -596,6 +618,15 @@ public sealed class DebugService : IDebugService
             }
 
             return FindTravelBatchResult.Fail("寻限位已停止。", completed, stopped: true);
+        }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "整批寻限位时轴无法确认停稳。");
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            return FindTravelBatchResult.Fail(escalated.Message, completed);
         }
         catch (Exception ex)
         {
@@ -985,6 +1016,10 @@ public sealed class DebugService : IDebugService
             await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
             throw;
         }
+        catch (AxisStopUnconfirmedException)
+        {
+            throw;
+        }
         catch (Exception)
         {
             await StopAxisQuietlyAsync(axisName).ConfigureAwait(false);
@@ -1094,11 +1129,31 @@ public sealed class DebugService : IDebugService
                     CancelExclusive();
                     try
                     {
-                        await _motion.StopAllAxesAsync(CancellationToken.None).ConfigureAwait(false);
+                        var stopped = await _motion.StopAllAxesAsync(CancellationToken.None).ConfigureAwait(false);
+                        if (!stopped.Success)
+                        {
+                            _log.Warning("寻限位安全中断后停轴失败：{Message}", stopped.Message);
+                            await EscalateEmergencyStopAsync(
+                                    string.IsNullOrWhiteSpace(stopped.Message)
+                                        ? "寻限位安全中断后停轴失败，已全轴急停。"
+                                        : $"寻限位安全中断后停轴失败，已全轴急停。{stopped.Message}",
+                                    CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    catch (AxisStopUnconfirmedException ex)
+                    {
+                        _log.Warning(ex, "寻限位安全中断后无法确认停稳。");
+                        await EscalateEmergencyStopAsync(
+                                $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                                CancellationToken.None)
+                            .ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
                         _log.Warning(ex, "寻限位安全中断后停轴失败。");
+                        await EscalateEmergencyStopAsync("寻限位安全中断后停轴失败，已全轴急停。", CancellationToken.None)
+                            .ConfigureAwait(false);
                     }
 
                     return;
@@ -1442,6 +1497,16 @@ public sealed class DebugService : IDebugService
             Audit(action, detail, false, cancelled.Message);
             return cancelled;
         }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "{Action}时轴无法确认停稳。", action);
+            var escalated = await EscalateEmergencyStopAsync(
+                    $"轴 {ex.AxisName} 无法确认停稳，已全轴急停。",
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            Audit(action, detail, false, escalated.Message);
+            return escalated;
+        }
         catch (Exception ex)
         {
             _log.Error(ex, "{Action}失败。", action);
@@ -1737,12 +1802,12 @@ public sealed class DebugService : IDebugService
         var config = _motion.Config;
         if (string.Equals(name, ShieldOutputs.SafetyDoorShielding, StringComparison.Ordinal))
         {
-            return config.IsDoorEnable;
+            return !config.HasMachineSetting || config.IsDoorEnable;
         }
 
         if (string.Equals(name, ShieldOutputs.GratingShielding, StringComparison.Ordinal))
         {
-            return config.IsGratingEnable;
+            return !config.HasMachineSetting || config.IsGratingEnable;
         }
 
         return false;

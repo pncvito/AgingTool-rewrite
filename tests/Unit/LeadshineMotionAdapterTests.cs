@@ -234,6 +234,7 @@ public class LeadshineMotionAdapterTests
             driver.SetPhysicalInput(5, high: true);
             var door = adapter.ReadSafetySample();
             Assert.Equal(true, door.DoorOpen);
+            Assert.Contains(door.OpenDoors, name => name.Length > 0);
             Assert.Contains("安全门", door.BlockingReason, StringComparison.Ordinal);
 
             driver.SetPhysicalInput(5, high: false);
@@ -409,9 +410,342 @@ public class LeadshineMotionAdapterTests
 
         var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
         Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains("拒绝", thrown.Message, StringComparison.Ordinal);
         Assert.Contains(driver.Calls, call => call.StartsWith("Stop:0:", StringComparison.Ordinal));
         Assert.Contains(driver.Calls, call => call.StartsWith("Stop:1:", StringComparison.Ordinal));
         Assert.Contains(driver.Calls, call => call.StartsWith("Stop:2:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Stop_all_reports_unsettled_when_stop_was_accepted()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        driver.UnsettledStopAxes.Add(0);
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains("无法确认停稳", thrown.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("拒绝", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Rejected_stop_all_does_not_wait_for_other_axes_to_settle()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        Assert.True((await adapter.JogAsync("EcAxis", JogDirection.Positive, 10)).Success);
+        driver.FailStopAxes.Add(0);
+        driver.UnsettledStopAxes.Add(1);
+
+        var started = Stopwatch.StartNew();
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains("拒绝", thrown.Message, StringComparison.Ordinal);
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(2));
+        Assert.Contains(driver.Calls, call => call.StartsWith("Stop:1:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Stop_all_unsettled_axes_share_one_settle_deadline()
+    {
+        var (adapter, driver, clock, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        Assert.True((await adapter.JogAsync("EcAxis", JogDirection.Positive, 10)).Success);
+        driver.UnsettledStopAxes.Add(0);
+        driver.UnsettledStopAxes.Add(1);
+        var started = clock.GetUtcNow();
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+
+        Assert.Contains("无法确认停稳", thrown.Message, StringComparison.Ordinal);
+        Assert.True(clock.GetUtcNow() - started < TimeSpan.FromSeconds(8));
+        Assert.True(clock.GetUtcNow() - started >= TimeSpan.FromSeconds(5));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Cancelled_move_does_not_treat_settle_cancellation_as_unconfirmed()
+    {
+        var loaded = HardwareConfigReader.Load(ConfigHardwareFixture.Location);
+        Assert.True(loaded.Success, loaded.Error);
+        var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+        var clock = new ManualClock();
+        var adapter = new LeadshineMotionAdapter(
+            loaded.Config,
+            driver,
+            clock,
+            (delay, token) =>
+            {
+                clock.Advance(delay);
+                return Task.Delay(1, token);
+            });
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+        driver.HoldMoves = true;
+        using var cts = new CancellationTokenSource();
+        var move = adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true, cts.Token);
+        await Task.Delay(40);
+        cts.Cancel();
+
+        var result = await move;
+        Assert.False(result.Success);
+        Assert.Contains("取消", result.Message, StringComparison.Ordinal);
+        Assert.False(adapter.GetAxisStatus("AbsAxis")!.Moving);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Stop_all_check_done_exception_is_an_unconfirmed_stop()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        driver.ThrowOnCheckDone = true;
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Contains("未确认停稳", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Cancelled_stop_all_still_confirms_or_reports_unsettled()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        driver.UnsettledStopAxes.Add(0);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(
+            () => adapter.StopAllAxesAsync(cts.Token));
+        Assert.Contains("无法确认停稳", thrown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Home_offset_honors_a_stop_requested_since_homing_started()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-home-offset-stop-");
+        try
+        {
+            WriteMotionFixture(directory.FullName, motorType: 2, homeOffset: 1.25, maxVel: 20);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind) { HoldHome = true };
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                async (_, token) =>
+                {
+                    started.TrySetResult();
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    clock.Advance(TimeSpan.FromMilliseconds(20));
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            var home = adapter.HomeAxisAsync("EcAxis");
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var stop = adapter.StopAxisAsync("EcAxis");
+            driver.CompleteHome(1);
+            release.TrySetResult();
+            var result = await home.WaitAsync(TimeSpan.FromSeconds(2));
+            await stop.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.False(result.Success);
+            Assert.DoesNotContain(driver.Calls, call => call.StartsWith("Pmove:1:", StringComparison.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Cancelled_move_throws_when_the_stop_cannot_be_confirmed()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+        driver.HoldMoves = true;
+        driver.FailStopAxes.Add(0);
+        using var cts = new CancellationTokenSource();
+        var move = adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true, cts.Token);
+        await Task.Delay(50);
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => move);
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Stop_before_pmove_does_not_issue_the_move()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        driver.Calls.Clear();
+        driver.Entered = entered;
+        driver.DelayNext = release;
+        var move = Task.Run(() => adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 4, 10, waitForInPosition: false));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var stopBefore = adapter.AxisStopRequests("AbsAxis");
+        var stop = Task.Run(() => adapter.StopAxisAsync("AbsAxis"));
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (adapter.AxisStopRequests("AbsAxis") == stopBefore && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5);
+        }
+
+        Assert.True(adapter.AxisStopRequests("AbsAxis") > stopBefore);
+        release.TrySetResult();
+        var moved = await move.WaitAsync(TimeSpan.FromSeconds(2));
+        await stop.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(moved.Success);
+        Assert.DoesNotContain(driver.Calls, call => call.StartsWith("Pmove:0:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Mid_move_alarm_uses_an_immediate_stop()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+        driver.HoldMoves = true;
+        driver.SetAxisIo(0, 0x01);
+        driver.Calls.Clear();
+        var result = await adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true);
+
+        Assert.False(result.Success);
+        Assert.Contains("Stop:0:1", driver.Calls);
+    }
+
+    [Theory(Timeout = 5000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Zero_deceleration_ignores_dec_stop_time_result_on_both_card_types(bool dmc)
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-dec0-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            if (dmc)
+            {
+                File.WriteAllText(Path.Combine(directory.FullName, "MC.json"), """
+                    { "$type": "McEMC5000E", "AutoOpen": true, "CardNo": 0, "Equiv": 1000 }
+                    """);
+                File.WriteAllText(Path.Combine(directory.FullName, "脉冲当量配置.ini"), """
+                    [Equiv]
+                    0=1000
+                    """);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Speed.json"), """
+                {
+                  "Speeds": [
+                    { "Name": "Move", "MoveVel": 50, "MaxVel": 100, "Dec": 0 }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            Assert.Equal(dmc ? LeadshineCardKind.Dmc : LeadshineCardKind.Smc, loaded.Config!.CardKind);
+            var driver = new FakeLeadshineDriver(loaded.Config.CardKind) { DecStopResult = 7 };
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            Assert.True((await adapter.HomeAxisAsync("AbsAxis")).Success);
+
+            var moved = await adapter.MoveAbsoluteAsync("AbsAxis", 1, "Move", waitForInPosition: true);
+            Assert.True(moved.Success, moved.Message);
+            Assert.Contains(driver.Calls, call => call.StartsWith("DecStop:0:0", StringComparison.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Absolute_encoder_connect_uses_home_offset_not_home_coordinate()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-abs-homeoffset-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Axis.Json"), """
+                {
+                  "Axes": [
+                    {
+                      "Name": "AbsAxis",
+                      "Channel": 0,
+                      "HomeKind": "AbsoluteEncoder",
+                      "HomeOrder": 1,
+                      "IsAbsEncoder": true,
+                      "HomeProperty": { "HomeOffset": 1.25, "HomeCoordinate": 9 }
+                    },
+                    { "Name": "EcAxis", "Channel": 1, "HomeKind": "EtherCatServo", "HomeOrder": 2 },
+                    { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            Assert.Contains(driver.Calls, call => call.StartsWith("SetOffset:0:1.25", StringComparison.Ordinal));
+            Assert.DoesNotContain(driver.Calls, call => call.StartsWith("SetOffset:0:9", StringComparison.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
+    public async Task Check_done_error_reports_axis_as_moving()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        driver.SetDone(0, true);
+        Assert.False(adapter.GetAxisStatus("AbsAxis")!.Moving);
+
+        driver.CheckDoneResult = -3;
+        var status = adapter.GetAxisStatus("AbsAxis");
+        Assert.NotNull(status);
+        Assert.True(status.Moving);
     }
 
     [Fact(Timeout = 5000)]

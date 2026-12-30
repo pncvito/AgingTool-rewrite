@@ -410,7 +410,7 @@ internal static class HardwareConfigReader
                 IsAbsEncoder = isAbs || homeKind == AxisHomeKind.AbsoluteEncoder,
                 MaxVel = maxVel,
                 Equiv = equiv,
-                OffsetPos = homeCoordinate != 0 ? homeCoordinate : homeOffset,
+                OffsetPos = homeOffset,
                 HasSlaveId = hasSlaveId,
                 SlaveId = slaveId,
                 Address = odAddress,
