@@ -775,6 +775,11 @@ public sealed class AgingEngine : IAgingEngine
 
         SampleAxisIfDue(config, axis, "End", axis.EndPos);
 
+        if (_abortRequested || _stopRequested || stepCts.IsCancellationRequested)
+        {
+            return OperationResult.Fail(_abortReason ?? AgingReasons.UserStop);
+        }
+
         var toStart = await MoveAxisAsync(axis, axis.StartPos, stepCts.Token).ConfigureAwait(false);
         if (!toStart.Success)
         {
@@ -994,6 +999,11 @@ public sealed class AgingEngine : IAgingEngine
         if (configStopOnAlarm(name))
         {
             return OperationResult.Fail($"轴 {name} 报警。");
+        }
+
+        if (_abortRequested)
+        {
+            return OperationResult.Fail(_abortReason ?? "安全中止");
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1282,6 +1292,11 @@ public sealed class AgingEngine : IAgingEngine
 
             try
             {
+                if (_abortRequested || finishToken.IsCancellationRequested)
+                {
+                    return OperationResult.Fail(_abortReason ?? "安全中止");
+                }
+
                 var moved = await MoveAxisAsync(axis, axis.StartPos, finishToken).ConfigureAwait(false);
                 if (!moved.Success)
                 {

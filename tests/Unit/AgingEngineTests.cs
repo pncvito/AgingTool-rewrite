@@ -1,3 +1,4 @@
+using System.Linq;
 using AgingTool.Modules.Aging;
 using AgingTool.Modules.Alarm;
 using AgingTool.Modules.Recipe;
@@ -280,7 +281,7 @@ public class AgingEngineTests
     {
         await using var world = await EngineWorld.ReadyAsync();
         var config = world.CycleConfig();
-        config.RepeatTimes = 2;
+        config.RepeatTimes = 20;
         config.AccuracyTolerance = 0.1;
         config.AccuracySampleInterval = 1;
         await world.WriteConfigAsync(config);
@@ -295,6 +296,7 @@ public class AgingEngineTests
             world.SnapshotLogs(),
             entry => entry.Level == "Warning" && entry.Message.Contains("超差", StringComparison.Ordinal));
 
+        Assert.True((await world.Engine.StopAsync()).Success);
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
         Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
         Assert.True(world.Engine.Current.Stats.AccuracyFails > 0);
@@ -340,8 +342,10 @@ public class AgingEngineTests
         var started = await world.Engine.StartAsync();
         Assert.True(started.Success, started.Message);
         await WaitUntil(() => world.Motion.MoveSpans.Count > 0);
+        world.Motion.MoveHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         world.Motion.ClearCalls();
         var aborted = await world.Engine.AbortAsync("急停");
+        world.Motion.MoveHold.TrySetResult();
         Assert.True(aborted.Success, aborted.Message);
         await WaitUntil(() => world.Engine.State == AgingEngineState.Faulted);
 
@@ -366,11 +370,13 @@ public class AgingEngineTests
         Assert.True(started.Success, started.Message);
         await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
 
+        world.Motion.MoveHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stop = world.Engine.StopAsync();
         await WaitUntil(() => world.Engine.State == AgingEngineState.Stopping);
         await WaitUntil(() => world.Motion.Calls.Contains("StopAll"));
         world.Motion.ClearCalls();
         var aborted = await world.Engine.AbortAsync("急停");
+        world.Motion.MoveHold.TrySetResult();
         await stop;
 
         Assert.True(aborted.Success, aborted.Message);
@@ -522,7 +528,7 @@ public class AgingEngineTests
         Assert.True(world.Engine.Current.CompletedCycles >= 2);
     }
 
-    [Fact(Timeout = 8000)]
+    [Fact(Timeout = 20000)]
     public async Task Pause_and_resume_api_hold_the_run_and_duration_clock()
     {
         await using var world = await EngineWorld.ReadyAsync();
@@ -539,7 +545,17 @@ public class AgingEngineTests
         Assert.True((await world.Engine.PauseAsync()).Success);
         Assert.Equal(AgingEngineState.Paused, world.Engine.State);
         Assert.Equal("用户暂停", world.Engine.Current.Message);
-        await Task.Delay(150);
+        world.Motion.Inner.HoldWaitedMoves = true;
+        var idleSince = Environment.TickCount64;
+        await WaitUntil(() =>
+        {
+            if (world.Motion.Inner.ReadAxisStatuses().Any(axis => axis.Moving))
+            {
+                return true;
+            }
+
+            return Environment.TickCount64 - idleSince >= 200;
+        });
         var pausedCycles = world.Engine.Current.CompletedCycles;
         var pausedElapsed = world.Engine.Current.Elapsed;
         await Task.Delay(150);
@@ -547,6 +563,8 @@ public class AgingEngineTests
         Assert.Equal(pausedCycles, world.Engine.Current.CompletedCycles);
         Assert.Equal(pausedElapsed, world.Engine.Current.Elapsed);
 
+        world.Motion.Inner.HoldWaitedMoves = false;
+        world.Motion.Inner.ReleaseWaitedMoves();
         Assert.True((await world.Engine.ResumeAsync()).Success);
         Assert.Equal(AgingEngineState.Running, world.Engine.State);
         await world.Engine.StopAsync();
@@ -921,6 +939,8 @@ public class AgingEngineTests
 
         public TimeSpan MoveDelay { get; set; }
 
+        public TaskCompletionSource? MoveHold { get; set; }
+
         public TimeSpan ConnectDelay { get; set; }
 
         public int FailNextMoves { get; set; }
@@ -1033,6 +1053,11 @@ public class AgingEngineTests
             bool waitForInPosition,
             CancellationToken cancellationToken = default)
         {
+            if (MoveHold is not null)
+            {
+                await MoveHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             Record("Move:" + axisName + ":" + position);
             var started = DateTime.UtcNow;
             var now = Interlocked.Increment(ref _activeMoves);

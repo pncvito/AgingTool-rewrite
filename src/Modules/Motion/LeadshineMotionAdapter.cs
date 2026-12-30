@@ -62,6 +62,8 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
     internal int MaxConcurrentDriverCalls => _card.MaxConcurrent;
 
+    internal int AxisStopRequests(string axisName) => ReadAxisStop(axisName);
+
     internal HardwareConfig Hardware => _hardware;
 
     public MotionConnectionState ConnectionState => (MotionConnectionState)Volatile.Read(ref _state);
@@ -1762,43 +1764,62 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
     private async Task<string?> WaitIssuedAxesAsync(List<AxisRuntime> issued, int estop)
     {
-        var deadline = _clock.GetUtcNow() + StopSettleTimeout;
-        while (_clock.GetUtcNow() < deadline)
+        try
+        {
+            var deadline = _clock.GetUtcNow() + StopSettleTimeout;
+            while (_clock.GetUtcNow() < deadline)
+            {
+                if (StopAborted(estop))
+                {
+                    return null;
+                }
+
+                var pending = false;
+                foreach (var axis in issued)
+                {
+                    var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
+                    if (done != 1)
+                    {
+                        pending = true;
+                        break;
+                    }
+                }
+
+                if (!pending)
+                {
+                    return null;
+                }
+
+                await _delay(PollInterval, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            foreach (var axis in issued)
+            {
+                var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
+                if (done != 1)
+                {
+                    return axis.Config.Name;
+                }
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is not AxisStopUnconfirmedException)
         {
             if (StopAborted(estop))
             {
                 return null;
             }
 
-            var pending = false;
-            foreach (var axis in issued)
+            var axisName = issued.Count > 0 ? issued[0].Config.Name : "";
+            var message = $"轴 {axisName} 未确认停稳：{ex.Message}";
+            if (issued.Count > 0)
             {
-                var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
-                if (done != 1)
-                {
-                    pending = true;
-                    break;
-                }
+                issued[0].Error = message;
             }
 
-            if (!pending)
-            {
-                return null;
-            }
-
-            await _delay(PollInterval, CancellationToken.None).ConfigureAwait(false);
+            throw new AxisStopUnconfirmedException(axisName, message, ex);
         }
-
-        foreach (var axis in issued)
-        {
-            var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, (ushort)axis.Config.Channel));
-            if (done != 1)
-            {
-                return axis.Config.Name;
-            }
-        }
-
-        return null;
     }
 
     private AxisStatus? ReadAxisStatusCore(string axisName)

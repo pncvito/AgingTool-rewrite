@@ -1129,7 +1129,17 @@ public sealed class DebugService : IDebugService
                     CancelExclusive();
                     try
                     {
-                        await _motion.StopAllAxesAsync(CancellationToken.None).ConfigureAwait(false);
+                        var stopped = await _motion.StopAllAxesAsync(CancellationToken.None).ConfigureAwait(false);
+                        if (!stopped.Success)
+                        {
+                            _log.Warning("寻限位安全中断后停轴失败：{Message}", stopped.Message);
+                            await EscalateEmergencyStopAsync(
+                                    string.IsNullOrWhiteSpace(stopped.Message)
+                                        ? "寻限位安全中断后停轴失败，已全轴急停。"
+                                        : $"寻限位安全中断后停轴失败，已全轴急停。{stopped.Message}",
+                                    CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
                     }
                     catch (AxisStopUnconfirmedException ex)
                     {

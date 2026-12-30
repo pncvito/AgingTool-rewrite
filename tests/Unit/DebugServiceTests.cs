@@ -594,6 +594,25 @@ public class DebugServiceTests
     }
 
     [Fact]
+    public async Task Batch_safety_stop_escalates_when_stop_all_returns_failure()
+    {
+        await using var world = await DebugWorld.CreateAsync(
+            delay: (span, token) => Task.Delay(span, token));
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Assert.True((await world.Motion.HomeAxisAsync("EcAxis")).Success);
+        world.Motion.HoldWaitedMoves = true;
+
+        var batch = world.Debug.RunFindTravelBatchAsync(SafetyThenTarget());
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("EcAxis")?.Moving == true);
+        world.Motion.StatusReadFailures = MotionLimits.StatusReadFailureLimit;
+        world.Motion.EmergencyStop = true;
+
+        var result = await batch;
+        Assert.False(result.Success);
+        Assert.True(world.Motion.EmergencyStopCalls > 0);
+    }
+
+    [Fact]
     public async Task Stop_during_the_safety_move_stops_the_axis()
     {
         await using var world = await DebugWorld.CreateAsync();

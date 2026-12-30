@@ -139,6 +139,8 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public short? CheckDoneResult { get; set; }
 
+    public bool ThrowOnCheckDone { get; set; }
+
     public HashSet<ushort> UnsettledStopAxes { get; } = [];
 
     public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
@@ -192,10 +194,18 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
         return Record($"Emg:{cardNo}", 0);
     }
 
-    public short CheckDone(ushort cardNo, ushort axis) =>
-        Record(
+    public short CheckDone(ushort cardNo, ushort axis)
+    {
+        if (ThrowOnCheckDone)
+        {
+            Record($"CheckDone:{axis}", 0);
+            throw new InvalidOperationException("到位状态读取异常。");
+        }
+
+        return Record(
             $"CheckDone:{axis}",
             CheckDoneResult ?? (UnsettledStopAxes.Contains(axis) ? (short)0 : Axis(axis).Done ? (short)1 : (short)0));
+    }
 
     public short GetPositionUnit(ushort cardNo, ushort axis, out double position)
     {

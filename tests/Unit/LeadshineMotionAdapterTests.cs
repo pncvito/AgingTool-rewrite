@@ -496,6 +496,18 @@ public class LeadshineMotionAdapterTests
         Assert.False(adapter.GetAxisStatus("AbsAxis")!.Moving);
     }
 
+    [Fact(Timeout = 5000)]
+    public async Task Stop_all_check_done_exception_is_an_unconfirmed_stop()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        driver.ThrowOnCheckDone = true;
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Contains("未确认停稳", thrown.Message, StringComparison.Ordinal);
+    }
+
     [Fact(Timeout = 8000)]
     public async Task Cancelled_stop_all_still_confirms_or_reports_unsettled()
     {
@@ -582,8 +594,15 @@ public class LeadshineMotionAdapterTests
         driver.DelayNext = release;
         var move = Task.Run(() => adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 4, 10, waitForInPosition: false));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var stopBefore = adapter.AxisStopRequests("AbsAxis");
         var stop = Task.Run(() => adapter.StopAxisAsync("AbsAxis"));
-        await Task.Delay(30);
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (adapter.AxisStopRequests("AbsAxis") == stopBefore && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5);
+        }
+
+        Assert.True(adapter.AxisStopRequests("AbsAxis") > stopBefore);
         release.TrySetResult();
         var moved = await move.WaitAsync(TimeSpan.FromSeconds(2));
         await stop.WaitAsync(TimeSpan.FromSeconds(2));
