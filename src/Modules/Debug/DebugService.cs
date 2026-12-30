@@ -400,20 +400,24 @@ public sealed class DebugService : IDebugService
                     maxTravel,
                     cancellationToken)
                 .ConfigureAwait(false);
-            Audit("寻限位", axisName, result.Success, result.Message);
+            if (!result.Success)
+            {
+                Audit("寻找限位", axisName, false, result.Message);
+            }
+
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             var cancelled = FindTravelResult.Fail("已取消。");
-            Audit("寻限位", axisName, false, cancelled.Message);
+            Audit("寻找限位", axisName, false, cancelled.Message);
             return cancelled;
         }
         catch (Exception ex)
         {
             _log.Error(ex, "寻限位失败。");
             var failed = FindTravelResult.Fail(string.IsNullOrWhiteSpace(ex.Message) ? "寻限位失败。" : ex.Message);
-            Audit("寻限位", axisName, false, failed.Message);
+            Audit("寻找限位", axisName, false, failed.Message);
             return failed;
         }
     }
@@ -737,28 +741,76 @@ public sealed class DebugService : IDebugService
         var min = Math.Min(start, end);
         var max = Math.Max(start, end);
 
-        var saved = await _travel.SaveAxisAsync(
-                axisName,
-                new AxisTravel
-                {
-                    Min = min,
-                    Max = max,
-                    Source = "FindLimit",
-                    UpdatedAt = _clock.GetUtcNow(),
-                },
-                cancellationToken)
-            .ConfigureAwait(false);
-        if (!saved.Success)
+        var saveNote = await SaveTravelNoteAsync(axisName, min, max, cancellationToken).ConfigureAwait(false);
+        var message = $"轴 {axisName} 寻限位完成。";
+        if (!string.IsNullOrWhiteSpace(saveNote))
         {
-            return FindTravelResult.Fail(saved.Message);
+            message += saveNote;
         }
+
+        // 配方页整批寻限位直接走这里，成功结果也要立刻记操作日志，回起点失败时这条仍保留。
+        AuditFindTravelSuccess(axisName, safetyDistance, maxTravel, negative, positive, start, end, saveNote);
 
         return FindTravelResult.Ok(
             min,
             max,
             Math.Round(start, 3),
             Math.Round(end, 3),
-            $"轴 {axisName} 寻限位完成。");
+            message);
+    }
+
+    private void AuditFindTravelSuccess(
+        string axisName,
+        double safetyDistance,
+        double maxTravel,
+        double negative,
+        double positive,
+        double start,
+        double end,
+        string? saveNote)
+    {
+        var detail =
+            $"{axisName}，安全距离 {safetyDistance:0.###}，最大寻找行程 {maxTravel:0.###}；负限位 {negative:0.###}，正限位 {positive:0.###}，起点 {start:0.###}，终点 {end:0.###}{saveNote}";
+        Audit("寻找限位", detail, true, null);
+    }
+
+    /// <summary>
+    /// 寻限位已经成功。软行程保存失败只记入操作日志附注，不让结果作废。取消仍向上抛出。
+    /// </summary>
+    private async Task<string?> SaveTravelNoteAsync(
+        string axisName,
+        double min,
+        double max,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var saved = await _travel.SaveAxisAsync(
+                    axisName,
+                    new AxisTravel
+                    {
+                        Min = min,
+                        Max = max,
+                        Source = "自动寻限位",
+                        UpdatedAt = _clock.GetUtcNow(),
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (saved.Success)
+            {
+                return $"；软行程已记录为 [{min:0.###}, {max:0.###}]";
+            }
+
+            return $"；软行程保存失败：{saved.Message}";
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return $"；软行程保存失败：{ex.Message}";
+        }
     }
 
     private async Task<(bool Success, string Message, double Position)> SeekLimitAsync(
