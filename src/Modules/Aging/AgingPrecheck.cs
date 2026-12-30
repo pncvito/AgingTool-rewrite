@@ -225,7 +225,9 @@ internal sealed class AgingPrecheck
             return OperationResult.Fail($"读取软行程失败：{ex.Message}");
         }
 
-        foreach (var axis in UsedAxes(config))
+        // 原版按轴角色校验：往复轴查起点/终点，安全轴查安全位，收尾轴查回起点位置。
+        // 重写版实际只会把轴移到这些位置，因此按同样角色检查，避免把未使用的坐标误拦。
+        foreach (var (axis, label, position) in SoftTravelTargets(config))
         {
             var name = ResolvedName(_motion.Config, axis);
             if (name is null || !TryFindTravel(travels, name, out var travel))
@@ -233,18 +235,10 @@ internal sealed class AgingPrecheck
                 continue;
             }
 
-            foreach (var (label, position) in new (string Label, double Position)[]
-                     {
-                         ("起点", axis.StartPos),
-                         ("终点", axis.EndPos),
-                         ("安全位", axis.SafePos),
-                     })
+            if (position < travel.Min - SoftTravelMargin || position > travel.Max + SoftTravelMargin)
             {
-                if (position < travel.Min - SoftTravelMargin || position > travel.Max + SoftTravelMargin)
-                {
-                    return OperationResult.Fail(
-                        $"轴 {name} 的{label} {position} 超出软行程 [{travel.Min}, {travel.Max}]。");
-                }
+                return OperationResult.Fail(
+                    $"轴 {name} 的{label} {position} 超出软行程 [{travel.Min}, {travel.Max}]。");
             }
         }
 
@@ -353,6 +347,28 @@ internal sealed class AgingPrecheck
         EnabledTasks(config)
             .SelectMany(task => EnabledAxes(task.Axes).Concat(EnabledAxes(task.SafeAxes)))
             .Concat(FinishAxes(config));
+
+    internal static IEnumerable<(BurnInAxis Axis, string Label, double Position)> SoftTravelTargets(BurnInConfig config)
+    {
+        foreach (var task in EnabledTasks(config))
+        {
+            foreach (var axis in EnabledAxes(task.Axes))
+            {
+                yield return (axis, "起点", axis.StartPos);
+                yield return (axis, "终点", axis.EndPos);
+            }
+
+            foreach (var axis in EnabledAxes(task.SafeAxes))
+            {
+                yield return (axis, "安全位", axis.SafePos);
+            }
+        }
+
+        foreach (var axis in FinishAxes(config))
+        {
+            yield return (axis, "收尾回起点位置", axis.StartPos);
+        }
+    }
 
     internal IReadOnlyList<string> UsedAxisNames(BurnInConfig config)
     {

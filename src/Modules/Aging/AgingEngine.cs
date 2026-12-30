@@ -18,7 +18,9 @@ public sealed class AgingEngine : IAgingEngine
 {
     private static readonly TimeSpan DiPollInterval = TimeSpan.FromMilliseconds(20);
     private static readonly TimeSpan PausePollInterval = TimeSpan.FromMilliseconds(20);
-    private static readonly TimeSpan DryRunCycleDelay = TimeSpan.FromMilliseconds(20);
+    private static readonly TimeSpan DryRunStepDelay = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan DefaultFailedCycleRetryDelay = TimeSpan.FromSeconds(1);
+    private const string AdapterCancelled = "已取消。";
 
     private readonly IBurnInConfigStore _store;
     private readonly IMotionAdapter _motion;
@@ -30,6 +32,8 @@ public sealed class AgingEngine : IAgingEngine
     private readonly ILogger _log;
     private readonly AgingPrecheck _precheck;
     private readonly IBoardOperationGate? _board;
+    private readonly TimeSpan _failedCycleRetryDelay;
+    private readonly TimeSpan _moveTimeout;
     private readonly object _gate = new();
 
     private AgingEngineState _state = AgingEngineState.Idle;
@@ -51,6 +55,7 @@ public sealed class AgingEngine : IAgingEngine
     private DateTimeOffset? _pauseStartedAt;
     private TimeSpan _pausedTotal;
     private int _consecutiveFailures;
+    private int _attemptedCycles;
     private readonly List<RunEvent> _runEvents = [];
     private readonly List<AccuracyRecord> _accuracy = [];
     private readonly List<SessionFaultLog> _faults = [];
@@ -65,7 +70,9 @@ public sealed class AgingEngine : IAgingEngine
         IEventAggregator? events = null,
         TimeProvider? clock = null,
         ILogger? logger = null,
-        IBoardOperationGate? board = null)
+        IBoardOperationGate? board = null,
+        TimeSpan? failedCycleRetryDelay = null,
+        TimeSpan? moveTimeout = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(validator);
@@ -83,6 +90,8 @@ public sealed class AgingEngine : IAgingEngine
         _log = logger ?? Serilog.Log.Logger;
         _precheck = new AgingPrecheck(motion, travel, validator);
         _board = board;
+        _failedCycleRetryDelay = failedCycleRetryDelay ?? DefaultFailedCycleRetryDelay;
+        _moveTimeout = moveTimeout ?? TimeSpan.FromSeconds(AgingLimits.MoveTimeoutSeconds);
     }
 
     public AgingEngineState State
@@ -494,7 +503,7 @@ public sealed class AgingEngine : IAgingEngine
                     break;
                 }
 
-                if (config.RunMode == RunMode.Cycle && _current.CompletedCycles >= config.RepeatTimes)
+                if (config.RunMode == RunMode.Cycle && _attemptedCycles >= config.RepeatTimes)
                 {
                     break;
                 }
@@ -521,21 +530,17 @@ public sealed class AgingEngine : IAgingEngine
 
                     _consecutiveFailures++;
                     Log("Error", cycle.Message);
-                    Raise(AlarmCode.PrecheckFailed, AlarmSeverity.Error, cycle.Message);
+                    _attemptedCycles++;
                     var limit = config.MaxConsecutiveFailures;
                     if (limit > 0 && _consecutiveFailures >= limit)
                     {
-                        await FinishFaultedAsync(cycle.Message, wrapUp: !_skipFinishMove).ConfigureAwait(false);
+                        await FinishFaultedAsync(cycle.Message, wrapUp: !_skipFinishMove, raiseAlarm: false)
+                            .ConfigureAwait(false);
                         return;
                     }
 
-                    lock (_gate)
-                    {
-                        _current.CompletedCycles++;
-                        _current.Stats.CycleCount = _current.CompletedCycles;
-                    }
-
                     PublishProgress();
+                    await DelayRetryAsync(cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -543,6 +548,7 @@ public sealed class AgingEngine : IAgingEngine
                     var cycleSeconds = (_clock.GetUtcNow() - cycleStarted).TotalSeconds;
                     lock (_gate)
                     {
+                        _attemptedCycles++;
                         _current.CompletedCycles++;
                         _current.Stats.CycleCount = _current.CompletedCycles;
                         _current.Stats.LastCycleSeconds = cycleSeconds;
@@ -550,11 +556,6 @@ public sealed class AgingEngine : IAgingEngine
                     }
 
                     PublishProgress();
-                }
-
-                if (config.DryRun)
-                {
-                    await Task.Delay(DryRunCycleDelay, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -587,12 +588,14 @@ public sealed class AgingEngine : IAgingEngine
         {
             _skipFinishMove = true;
             await EmergencyHaltAsync().ConfigureAwait(false);
-            await FinishFaultedAsync($"轴 {ex.AxisName} 无法确认停稳。", wrapUp: false).ConfigureAwait(false);
+            await FinishFaultedAsync($"轴 {ex.AxisName} 无法确认停稳。", wrapUp: false, unconfirmed: true)
+                .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _log.Error(ex, "老化循环失败。");
-            await FinishFaultedAsync(ex.Message, wrapUp: !_skipFinishMove).ConfigureAwait(false);
+            await FinishFaultedAsync($"调度循环异常中断: {ex.Message}", wrapUp: !_skipFinishMove, unexpected: true)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -602,7 +605,7 @@ public sealed class AgingEngine : IAgingEngine
                 {
                     _skipFinishMove = true;
                     await EmergencyHaltAsync().ConfigureAwait(false);
-                    await FinishFaultedAsync("老化循环异常结束。", wrapUp: false).ConfigureAwait(false);
+                    await FinishFaultedAsync("老化循环异常结束。", wrapUp: false, unexpected: true).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -621,7 +624,13 @@ public sealed class AgingEngine : IAgingEngine
 
     private async Task<OperationResult> RunCycleAsync(BurnInConfig config, CancellationToken cancellationToken)
     {
-        foreach (var task in BuildPlan(config))
+        var plan = BuildPlan(config);
+        if (plan.Count == 0)
+        {
+            return FailCycle(AlarmCode.PrecheckFailed, "没有可执行的步骤。");
+        }
+
+        foreach (var task in plan)
         {
             await WaitIfPausedAsync(cancellationToken).ConfigureAwait(false);
             if (ShouldLeaveLoop())
@@ -633,6 +642,11 @@ public sealed class AgingEngine : IAgingEngine
             if (!step.Success)
             {
                 return step;
+            }
+
+            if (config.DryRun)
+            {
+                await Task.Delay(DryRunStepDelay, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -652,7 +666,7 @@ public sealed class AgingEngine : IAgingEngine
                 var moved = await MoveAxisAsync(axis, axis.SafePos, cancellationToken).ConfigureAwait(false);
                 if (!moved.Success)
                 {
-                    return moved;
+                    return FailIfCycleFault(moved, AlarmCode.AxisAlarm, cancellationToken);
                 }
             }
         }
@@ -665,9 +679,10 @@ public sealed class AgingEngine : IAgingEngine
             jobs.Add(RunAxisAsync(config, axis, stepCts));
         }
 
-        foreach (var cylinder in AgingPrecheck.EnabledCylinders(task.Cylinders))
+        var cylinders = AgingPrecheck.EnabledCylinders(task.Cylinders).ToList();
+        if (cylinders.Count > 0)
         {
-            jobs.Add(RunCylinderAsync(config, cylinder, stepCts.Token));
+            jobs.Add(RunCylindersAsync(config, cylinders, stepCts.Token));
         }
 
         foreach (var signal in AgingPrecheck.EnabledDo(task.DoSignals))
@@ -764,13 +779,18 @@ public sealed class AgingEngine : IAgingEngine
     {
         if (config.DryRun)
         {
+            lock (_gate)
+            {
+                _current.Stats.AxisCycles++;
+            }
+
             return OperationResult.Ok();
         }
 
         var toEnd = await MoveAxisAsync(axis, axis.EndPos, stepCts.Token).ConfigureAwait(false);
         if (!toEnd.Success)
         {
-            return toEnd;
+            return FailIfCycleFault(toEnd, AlarmCode.AxisAlarm, stepCts.Token);
         }
 
         SampleAxisIfDue(config, axis, "End", axis.EndPos);
@@ -783,7 +803,7 @@ public sealed class AgingEngine : IAgingEngine
         var toStart = await MoveAxisAsync(axis, axis.StartPos, stepCts.Token).ConfigureAwait(false);
         if (!toStart.Success)
         {
-            return toStart;
+            return FailIfCycleFault(toStart, AlarmCode.AxisAlarm, stepCts.Token);
         }
 
         SampleAxisIfDue(config, axis, "Start", axis.StartPos);
@@ -856,28 +876,69 @@ public sealed class AgingEngine : IAgingEngine
 
     private static string AxisKey(BurnInAxis axis) => $"{axis.AxisGroup}:{axis.AxisIndex}";
 
-    private async Task<OperationResult> RunCylinderAsync(
+    private async Task<OperationResult> RunCylindersAsync(
         BurnInConfig config,
-        BurnInCylinder cylinder,
+        IReadOnlyList<BurnInCylinder> cylinders,
         CancellationToken cancellationToken)
     {
         if (config.DryRun)
         {
+            lock (_gate)
+            {
+                _current.Stats.CylinderActions += cylinders.Count;
+            }
+
             return OperationResult.Ok();
         }
 
-        await DelayMsAsync(cylinder.DelayMs, cancellationToken).ConfigureAwait(false);
-        var acted = await _motion.CylinderActAsync(cylinder.CylinderName, cancellationToken).ConfigureAwait(false);
-        if (!acted.Success)
+        foreach (var cylinder in cylinders)
         {
-            return OperationResult.Fail(string.IsNullOrWhiteSpace(acted.Message)
-                ? $"气缸 {cylinder.CylinderName} 动作失败。"
-                : acted.Message);
-        }
+            var interval = cylinder.DelayMs;
+            try
+            {
+                var extended = await _motion.CylinderExtendAsync(cylinder.CylinderName, waitForSensor: true, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!extended.Success)
+                {
+                    return FailIfCycleFault(
+                        OperationResult.Fail(string.IsNullOrWhiteSpace(extended.Message)
+                            ? $"气缸 {cylinder.CylinderName} 伸出失败。"
+                            : extended.Message),
+                        AlarmCode.CylinderFault,
+                        cancellationToken);
+                }
 
-        lock (_gate)
-        {
-            _current.Stats.CylinderActions++;
+                await DelayMsAsync(interval, cancellationToken).ConfigureAwait(false);
+                var retracted = await _motion.CylinderRetractAsync(cylinder.CylinderName, waitForSensor: true, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!retracted.Success)
+                {
+                    return FailIfCycleFault(
+                        OperationResult.Fail(string.IsNullOrWhiteSpace(retracted.Message)
+                            ? $"气缸 {cylinder.CylinderName} 缩回失败。"
+                            : retracted.Message),
+                        AlarmCode.CylinderFault,
+                        cancellationToken);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return OperationResult.Fail(_abortReason ?? AgingReasons.UserStop);
+            }
+
+            lock (_gate)
+            {
+                _current.Stats.CylinderActions++;
+            }
+
+            try
+            {
+                await DelayMsAsync(interval, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return OperationResult.Fail(_abortReason ?? AgingReasons.UserStop);
+            }
         }
 
         return OperationResult.Ok();
@@ -890,32 +951,67 @@ public sealed class AgingEngine : IAgingEngine
     {
         if (config.DryRun)
         {
+            lock (_gate)
+            {
+                _current.Stats.DoToggles += 2;
+            }
+
             return OperationResult.Ok();
         }
 
-        var on = await _motion.WriteDoAsync(signal.DoName, true, cancellationToken).ConfigureAwait(false);
-        if (!on.Success)
+        try
         {
-            return OperationResult.Fail(string.IsNullOrWhiteSpace(on.Message)
-                ? $"DO {signal.DoName} 打开失败。"
-                : on.Message);
-        }
+            var on = await _motion.WriteDoAsync(signal.DoName, true, cancellationToken).ConfigureAwait(false);
+            if (!on.Success)
+            {
+                return FailIfCycleFault(
+                    OperationResult.Fail(string.IsNullOrWhiteSpace(on.Message)
+                        ? $"DO {signal.DoName} 打开失败。"
+                        : on.Message),
+                    AlarmCode.IoFault,
+                    cancellationToken);
+            }
 
-        await DelayMsAsync(signal.DelayMs, cancellationToken).ConfigureAwait(false);
-        var off = await _motion.WriteDoAsync(signal.DoName, false, cancellationToken).ConfigureAwait(false);
-        if (!off.Success)
+            lock (_gate)
+            {
+                _current.Stats.DoToggles++;
+            }
+
+            await DelayMsAsync(signal.DelayMs, cancellationToken).ConfigureAwait(false);
+            var off = await _motion.WriteDoAsync(signal.DoName, false, cancellationToken).ConfigureAwait(false);
+            if (!off.Success)
+            {
+                return FailIfCycleFault(
+                    OperationResult.Fail(string.IsNullOrWhiteSpace(off.Message)
+                        ? $"DO {signal.DoName} 关闭失败。"
+                        : off.Message),
+                    AlarmCode.IoFault,
+                    cancellationToken);
+            }
+
+            lock (_gate)
+            {
+                _current.Stats.DoToggles++;
+            }
+
+            await DelayMsAsync(signal.DelayMs, cancellationToken).ConfigureAwait(false);
+            return OperationResult.Ok();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return OperationResult.Fail(string.IsNullOrWhiteSpace(off.Message)
-                ? $"DO {signal.DoName} 关闭失败。"
-                : off.Message);
+            return OperationResult.Fail(_abortReason ?? AgingReasons.UserStop);
         }
-
-        lock (_gate)
+        finally
         {
-            _current.Stats.DoToggles++;
+            try
+            {
+                await _motion.WriteDoAsync(signal.DoName, false, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // 收尾会再关断一次
+            }
         }
-
-        return OperationResult.Ok();
     }
 
     private async Task<OperationResult> RunDiAsync(
@@ -935,7 +1031,8 @@ public sealed class AgingEngine : IAgingEngine
             latest = _motion.ReadDi(signal.DiName);
             if (latest is null)
             {
-                return FailDi(config, signal, $"DI {signal.DiName} 读取失败。");
+                var readFail = FailDi(config, signal, $"DI {signal.DiName} 读取失败。");
+                return readFail.Success ? readFail : FailIfCycleFault(readFail, AlarmCode.IoFault, cancellationToken);
             }
 
             if (last is not null && last != latest)
@@ -954,7 +1051,8 @@ public sealed class AgingEngine : IAgingEngine
 
         if (signal.MinToggleCount > 0 && toggles < signal.MinToggleCount)
         {
-            return FailDi(config, signal, $"DI {signal.DiName} 翻转次数 {toggles} 少于 {signal.MinToggleCount}。");
+            var toggleFail = FailDi(config, signal, $"DI {signal.DiName} 翻转次数 {toggles} 少于 {signal.MinToggleCount}。");
+            return toggleFail.Success ? toggleFail : FailIfCycleFault(toggleFail, AlarmCode.IoFault, cancellationToken);
         }
 
         if (signal.ExpectedLevel is 0 or 1)
@@ -962,7 +1060,8 @@ public sealed class AgingEngine : IAgingEngine
             var expected = signal.ExpectedLevel == 1;
             if (latest != expected)
             {
-                return FailDi(config, signal, $"DI {signal.DiName} 电平不符合期望。");
+                var levelFail = FailDi(config, signal, $"DI {signal.DiName} 电平不符合期望。");
+                return levelFail.Success ? levelFail : FailIfCycleFault(levelFail, AlarmCode.IoFault, cancellationToken);
             }
         }
 
@@ -1007,7 +1106,7 @@ public sealed class AgingEngine : IAgingEngine
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(AgingLimits.MoveTimeoutSeconds));
+        timeout.CancelAfter(_moveTimeout);
         try
         {
             OperationResult moved;
@@ -1020,8 +1119,18 @@ public sealed class AgingEngine : IAgingEngine
             {
                 throw;
             }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return OperationResult.Fail($"轴 {name} 运动超时（{_moveTimeout.TotalSeconds:0} 秒）。");
+            }
+
             if (!moved.Success)
             {
+                if (IsAdapterCancelled(moved.Message) && !cancellationToken.IsCancellationRequested)
+                {
+                    return OperationResult.Fail($"轴 {name} 运动超时（{_moveTimeout.TotalSeconds:0} 秒）。");
+                }
+
                 return OperationResult.Fail(string.IsNullOrWhiteSpace(moved.Message)
                     ? $"轴 {name} 运动失败。"
                     : moved.Message);
@@ -1029,7 +1138,7 @@ public sealed class AgingEngine : IAgingEngine
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return OperationResult.Fail($"轴 {name} 运动超时（{AgingLimits.MoveTimeoutSeconds} 秒）。");
+            return OperationResult.Fail($"轴 {name} 运动超时（{_moveTimeout.TotalSeconds:0} 秒）。");
         }
 
         if (configStopOnAlarm(name))
@@ -1052,12 +1161,7 @@ public sealed class AgingEngine : IAgingEngine
 
     private void SampleAxisIfDue(BurnInConfig config, BurnInAxis axis, string target, double targetPos)
     {
-        int nextCycle;
-        lock (_gate)
-        {
-            nextCycle = _current.CompletedCycles + 1;
-        }
-
+        var nextCycle = _attemptedCycles + 1;
         if (!ShouldSample(config, nextCycle))
         {
             return;
@@ -1070,7 +1174,10 @@ public sealed class AgingEngine : IAgingEngine
         }
 
         var status = _motion.GetAxisStatus(name);
-        var actual = status?.EncoderPosition ?? status?.CommandPosition ?? 0;
+        var hasEncoder = _motion.Config.Axes.FirstOrDefault(item => item.Name == name)?.IsHasEncoder == true;
+        var actual = hasEncoder
+            ? status?.EncoderPosition ?? status?.CommandPosition ?? 0
+            : status?.CommandPosition ?? 0;
         RecordAccuracy(config, axis, name, target, targetPos, actual);
     }
 
@@ -1089,7 +1196,7 @@ public sealed class AgingEngine : IAgingEngine
         var record = new AccuracyRecord
         {
             Time = _clock.GetUtcNow().LocalDateTime,
-            Cycle = _current.CompletedCycles + 1,
+            Cycle = _attemptedCycles + 1,
             AxisId = axisInfo?.Channel ?? axis.AxisIndex,
             AxisName = axisName,
             AxisGroup = axis.AxisGroup,
@@ -1140,7 +1247,7 @@ public sealed class AgingEngine : IAgingEngine
 
         if (!wrap.Success)
         {
-            await FinishFaultedAsync(wrap.Message, wrapUp: false).ConfigureAwait(false);
+            await FinishFaultedAsync(wrap.Message, wrapUp: false, raiseAlarm: false).ConfigureAwait(false);
             return;
         }
 
@@ -1191,7 +1298,7 @@ public sealed class AgingEngine : IAgingEngine
 
         if (!wrap.Success)
         {
-            await FinishFaultedAsync(wrap.Message, wrapUp: false).ConfigureAwait(false);
+            await FinishFaultedAsync(wrap.Message, wrapUp: false, raiseAlarm: false).ConfigureAwait(false);
             return;
         }
 
@@ -1208,7 +1315,12 @@ public sealed class AgingEngine : IAgingEngine
         Log("Information", "老化已停止并收尾。");
     }
 
-    private async Task FinishFaultedAsync(string reason, bool wrapUp)
+    private async Task FinishFaultedAsync(
+        string reason,
+        bool wrapUp,
+        bool raiseAlarm = false,
+        bool unconfirmed = false,
+        bool unexpected = false)
     {
         if (State is AgingEngineState.Running or AgingEngineState.Paused or AgingEngineState.Prechecking)
         {
@@ -1262,6 +1374,8 @@ public sealed class AgingEngine : IAgingEngine
             reason = _abortReason;
         }
 
+        unconfirmed |= reason.Contains("无法确认停稳", StringComparison.Ordinal);
+
         TryTransition(
             [AgingEngineState.Stopping, AgingEngineState.Running, AgingEngineState.Paused, AgingEngineState.Prechecking, AgingEngineState.Stopped],
             AgingEngineState.Faulted,
@@ -1269,7 +1383,18 @@ public sealed class AgingEngine : IAgingEngine
             out _);
         CompleteSession(AgingFinalState.Failed, success: false, reason);
         Log("Error", reason);
-        Raise(AlarmCode.PrecheckFailed, AlarmSeverity.Error, reason);
+        if (unconfirmed)
+        {
+            Raise(AlarmCode.AxisAlarm, AlarmSeverity.Critical, reason);
+        }
+        else if (unexpected)
+        {
+            Raise(AlarmCode.AxisAlarm, AlarmSeverity.Critical, reason);
+        }
+        else if (raiseAlarm && !_abortRequested)
+        {
+            Raise(AlarmCode.AxisAlarm, AlarmSeverity.Error, reason);
+        }
     }
 
     private async Task<OperationResult> WrapUpAsync(bool skipFinish)
@@ -1301,7 +1426,12 @@ public sealed class AgingEngine : IAgingEngine
                 if (!moved.Success)
                 {
                     Log("Error", moved.Message);
-                    return OperationResult.Fail(moved.Message);
+                    if (_abortRequested || finishToken.IsCancellationRequested)
+                    {
+                        return moved;
+                    }
+
+                    return FailCycle(AlarmCode.AxisAlarm, moved.Message);
                 }
             }
             catch (OperationCanceledException) when (_abortRequested || finishToken.IsCancellationRequested)
@@ -1312,7 +1442,9 @@ public sealed class AgingEngine : IAgingEngine
             {
                 _skipFinishMove = true;
                 await EmergencyHaltAsync().ConfigureAwait(false);
-                return OperationResult.Fail($"轴 {ex.AxisName} 无法确认停稳。");
+                var unconfirmed = $"轴 {ex.AxisName} 无法确认停稳。";
+                Raise(AlarmCode.AxisAlarm, AlarmSeverity.Critical, unconfirmed);
+                return OperationResult.Fail(unconfirmed);
             }
         }
 
@@ -1449,6 +1581,7 @@ public sealed class AgingEngine : IAgingEngine
         _startedAt = _clock.GetUtcNow();
         _pausedTotal = TimeSpan.Zero;
         _pauseStartedAt = null;
+        _attemptedCycles = 0;
         var machine = _motion.Config.Machine;
         lock (_gate)
         {
@@ -1563,6 +1696,7 @@ public sealed class AgingEngine : IAgingEngine
         _skipFinishMove = false;
         _abortReason = null;
         _consecutiveFailures = 0;
+        _attemptedCycles = 0;
         _config = null;
         _session = null;
         _runEvents.Clear();
@@ -1631,10 +1765,10 @@ public sealed class AgingEngine : IAgingEngine
         _current.Elapsed = ElapsedUnlocked();
         if (_current.RunMode == RunMode.Cycle && _current.PlannedCycles is > 0)
         {
-            _current.Progress = Math.Clamp(_current.CompletedCycles / (double)_current.PlannedCycles.Value, 0, 1);
+            _current.Progress = Math.Clamp(_attemptedCycles / (double)_current.PlannedCycles.Value, 0, 1);
             if (_current.Stats.AvgCycleSeconds > 0)
             {
-                var remain = Math.Max(0, _current.PlannedCycles.Value - _current.CompletedCycles);
+                var remain = Math.Max(0, _current.PlannedCycles.Value - _attemptedCycles);
                 _current.EstimatedRemaining = TimeSpan.FromSeconds(remain * _current.Stats.AvgCycleSeconds);
             }
         }
@@ -1830,19 +1964,6 @@ public sealed class AgingEngine : IAgingEngine
         lock (_gate)
         {
             _runEvents.Add(entry);
-            if (level is "Error" or "Warning")
-            {
-                if (level == "Error")
-                {
-                    _faults.Add(new SessionFaultLog
-                    {
-                        Timestamp = entry.Time,
-                        Code = level,
-                        Message = message,
-                    });
-                    _current.Stats.AlarmCount++;
-                }
-            }
         }
 
         InvokeRunLog(entry);
@@ -1861,8 +1982,47 @@ public sealed class AgingEngine : IAgingEngine
         }
     }
 
+    private OperationResult FailCycle(AlarmCode code, string message)
+    {
+        Raise(code, AlarmSeverity.Error, message);
+        return OperationResult.Fail(message);
+    }
+
+    private OperationResult FailIfCycleFault(OperationResult result, AlarmCode code, CancellationToken cancellationToken = default)
+    {
+        if (result.Success || IsCycleCancellation(result.Message, cancellationToken))
+        {
+            return result;
+        }
+
+        return FailCycle(code, result.Message);
+    }
+
+    /// <summary>
+    /// 循环内动作的取消：用户停止会取消运行令牌。收尾在用户停止后仍要执行，不能把 <c>_stopRequested</c> 当成收尾取消。
+    /// </summary>
+    private bool IsCycleCancellation(string? message, CancellationToken cancellationToken) =>
+        _abortRequested
+        || cancellationToken.IsCancellationRequested
+        || message == AgingReasons.UserStop
+        || IsAdapterCancelled(message);
+
+    private static bool IsAdapterCancelled(string? message) =>
+        string.Equals(message, AdapterCancelled, StringComparison.Ordinal);
+
+    private async Task DelayRetryAsync(CancellationToken cancellationToken)
+    {
+        if (_failedCycleRetryDelay <= TimeSpan.Zero)
+        {
+            return;
+        }
+
+        await Task.Delay(_failedCycleRetryDelay, cancellationToken).ConfigureAwait(false);
+    }
+
     private void Raise(AlarmCode code, AlarmSeverity severity, string message)
     {
+        RecordFault(code, message);
         try
         {
             _alarms.Raise(code, severity, message);
@@ -1870,6 +2030,25 @@ public sealed class AgingEngine : IAgingEngine
         catch (Exception ex)
         {
             _log.Error(ex, "老化告警发布失败。");
+        }
+    }
+
+    private void RecordFault(AlarmCode code, string message)
+    {
+        lock (_gate)
+        {
+            if (_session is null)
+            {
+                return;
+            }
+
+            _faults.Add(new SessionFaultLog
+            {
+                Timestamp = _clock.GetUtcNow().LocalDateTime,
+                Code = code.ToString(),
+                Message = message,
+            });
+            _current.Stats.AlarmCount++;
         }
     }
 

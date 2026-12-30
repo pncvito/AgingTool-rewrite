@@ -112,6 +112,32 @@ public class DialogAndToastTests
         Assert.Empty(host.Items);
     }
 
+    [Fact]
+    public void Toast_host_view_model_refreshes_when_show_runs_off_the_ui_thread()
+    {
+        var toasts = new ToastService(new ManualTimeProvider());
+        var host = new ToastHostViewModel(toasts);
+        Exception? error = null;
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                toasts.Show("后台提示", ToastKind.Warning);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+        worker.Start();
+        worker.Join();
+
+        Assert.Null(error);
+        Assert.Single(host.Items);
+        Assert.Equal("后台提示", host.Items[0].Message);
+        Assert.Equal(ToastKind.Warning, host.Items[0].Kind);
+    }
+
     private static string RepoRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

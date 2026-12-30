@@ -4,6 +4,7 @@ using AgingTool.Modules.Alarm;
 using AgingTool.Modules.Recipe;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Aging;
+using AgingTool.Shared.Contracts.Alarm;
 using AgingTool.Shared.Contracts.Auth;
 using AgingTool.Shared.Contracts.Events;
 using AgingTool.Shared.Contracts.Motion;
@@ -274,12 +275,16 @@ public class AgingEngineTests
 
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
         Assert.Contains("失败", world.Engine.Current.Message, StringComparison.Ordinal);
+        Assert.Equal(0, world.Engine.Current.CompletedCycles);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.False(world.Alarms.IsActive(AlarmCode.PrecheckFailed));
     }
 
     [Fact(Timeout = 8000)]
     public async Task AC173_Accuracy_out_of_tolerance_records_warning_and_keeps_running()
     {
-        await using var world = await EngineWorld.ReadyAsync();
+        var projection = EngineWorld.WithEncoder("AbsAxis");
+        await using var world = await EngineWorld.ReadyAsync(projection: projection);
         var config = world.CycleConfig();
         config.RepeatTimes = 20;
         config.AccuracyTolerance = 0.1;
@@ -301,6 +306,27 @@ public class AgingEngineTests
         Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
         Assert.True(world.Engine.Current.Stats.AccuracyFails > 0);
         Assert.True(world.Engine.Current.Stats.AccuracyChecks > 0);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Accuracy_sampling_uses_command_position_when_the_axis_has_no_encoder()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 1;
+        config.AccuracyTolerance = 0.1;
+        config.AccuracySampleInterval = 1;
+        config.Tasks = [world.AxisTask("脉冲", ("PulseAxis", 2, 0, 5))];
+        await world.WriteConfigAsync(config);
+        world.Motion.EncoderOffset = 1.5;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.True(world.Engine.Current.Stats.AccuracyChecks > 0);
+        Assert.Equal(0, world.Engine.Current.Stats.AccuracyFails);
     }
 
     [Fact(Timeout = 8000)]
@@ -421,6 +447,94 @@ public class AgingEngineTests
     }
 
     [Fact(Timeout = 8000)]
+    public async Task Soft_travel_checks_only_the_positions_each_axis_role_moves_to()
+    {
+        await using (var safeOnly = await EngineWorld.ReadyAsync())
+        {
+            safeOnly.Travel["PulseAxis"] = new AxisTravel { Min = 2, Max = 10 };
+            var config = safeOnly.CycleConfig();
+            config.EndStep = [];
+            config.Tasks[0].SafeAxes.Add(new BurnInAxis
+            {
+                AxisGroup = "Carrier",
+                AxisIndex = 2,
+                AxisName = "PulseAxis",
+                StartPos = 0,
+                EndPos = 0,
+                SafePos = 3,
+                SpeedName = "Move",
+                Enabled = true,
+            });
+            await safeOnly.WriteConfigAsync(config);
+            var started = await safeOnly.Engine.StartAsync();
+            Assert.True(started.Success, started.Message);
+            await WaitUntil(() => safeOnly.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+            Assert.Equal(AgingEngineState.Stopped, safeOnly.Engine.State);
+        }
+
+        await using (var unusedSafe = await EngineWorld.ReadyAsync())
+        {
+            unusedSafe.Travel["AbsAxis"] = new AxisTravel { Min = 0, Max = 10 };
+            var config = unusedSafe.CycleConfig();
+            config.Tasks[0].Axes[0].SafePos = 99;
+            await unusedSafe.WriteConfigAsync(config);
+            var started = await unusedSafe.Engine.StartAsync();
+            Assert.True(started.Success, started.Message);
+            await WaitUntil(() => unusedSafe.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+            Assert.Equal(AgingEngineState.Stopped, unusedSafe.Engine.State);
+        }
+
+        await using (var safeOut = await EngineWorld.ReadyAsync())
+        {
+            safeOut.Travel["PulseAxis"] = new AxisTravel { Min = 2, Max = 10 };
+            var config = safeOut.CycleConfig();
+            config.EndStep = [];
+            config.Tasks[0].SafeAxes.Add(new BurnInAxis
+            {
+                AxisGroup = "Carrier",
+                AxisIndex = 2,
+                AxisName = "PulseAxis",
+                StartPos = 0,
+                EndPos = 0,
+                SafePos = 12,
+                SpeedName = "Move",
+                Enabled = true,
+            });
+            await safeOut.WriteConfigAsync(config);
+            var failed = await safeOut.Engine.StartAsync();
+            Assert.False(failed.Success);
+            Assert.Contains("安全位", failed.Message, StringComparison.Ordinal);
+            Assert.Contains("PulseAxis", failed.Message, StringComparison.Ordinal);
+        }
+
+        await using (var finishOut = await EngineWorld.ReadyAsync())
+        {
+            finishOut.Travel["AbsAxis"] = new AxisTravel { Min = 0, Max = 4 };
+            var config = finishOut.CycleConfig();
+            config.Tasks[0].Axes[0].StartPos = 1;
+            config.Tasks[0].Axes[0].EndPos = 3;
+            config.EndStep =
+            [
+                new BurnInAxis
+                {
+                    AxisGroup = "Carrier",
+                    AxisIndex = 0,
+                    AxisName = "AbsAxis",
+                    StartPos = 8,
+                    EndPos = 3,
+                    SafePos = 1,
+                    SpeedName = "Move",
+                    Enabled = true,
+                },
+            ];
+            await finishOut.WriteConfigAsync(config);
+            var failed = await finishOut.Engine.StartAsync();
+            Assert.False(failed.Success);
+            Assert.Contains("收尾回起点位置", failed.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact(Timeout = 8000)]
     public async Task Soft_travel_allows_the_reference_rounding_margin()
     {
         await using var world = await EngineWorld.ReadyAsync();
@@ -508,6 +622,30 @@ public class AgingEngineTests
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
         Assert.Contains("失败", world.Engine.Current.Message, StringComparison.Ordinal);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Wrap_up_failure_after_user_stop_raises_axis_alarm()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.Tasks[0].Axes[0].StartPos = 0;
+        config.Tasks[0].Axes[0].EndPos = 8;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+        world.Motion.FailMovesStartingAt = 2;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call.StartsWith("Move:", StringComparison.Ordinal)));
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.False(world.Alarms.IsActive(AlarmCode.PrecheckFailed));
     }
 
     [Fact(Timeout = 8000)]
@@ -525,7 +663,9 @@ public class AgingEngineTests
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
 
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
-        Assert.True(world.Engine.Current.CompletedCycles >= 2);
+        Assert.Equal(0, world.Engine.Current.CompletedCycles);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.False(world.Alarms.IsActive(AlarmCode.PrecheckFailed));
     }
 
     [Fact(Timeout = 20000)]
@@ -744,6 +884,450 @@ public class AgingEngineTests
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
     }
 
+    [Fact(Timeout = 8000)]
+    public async Task Cylinders_extend_dwell_retract_and_dwell_in_list_order()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withCylinder: true);
+        config.Tasks[0].Cylinders[0].DelayMs = 60;
+        await world.WriteConfigAsync(config);
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call == "Cylinder:Clamp:Extend"));
+        Assert.Equal(1, world.Motion.Calls.Count(call => call == "Cylinder:Clamp:Retract"));
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        var cylinderCalls = world.Motion.Calls.Where(call => call.StartsWith("Cylinder:Clamp:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["Cylinder:Clamp:Retract", "Cylinder:Clamp:Extend", "Cylinder:Clamp:Retract"], cylinderCalls);
+        Assert.True(world.Motion.CylinderRetractAt >= world.Motion.CylinderExtendAt + TimeSpan.FromMilliseconds(40));
+        Assert.Equal(1, world.Engine.Current.Stats.CylinderActions);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Do_toggle_counts_on_and_off_and_dwells_after_turning_off()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withDo: true);
+        config.Tasks[0].DoSignals[0].DelayMs = 50;
+        config.EndStep = [];
+        await world.WriteConfigAsync(config);
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call == "Do:TriColorGreenLight:True"));
+        Assert.DoesNotContain(world.Motion.Calls, call => call == "Do:TriColorGreenLight:False");
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.Equal(2, world.Engine.Current.Stats.DoToggles);
+        Assert.True(world.Motion.DoOffAt >= world.Motion.DoOnAt + TimeSpan.FromMilliseconds(30));
+        Assert.True(DateTime.UtcNow - DateTime.UnixEpoch >= world.Motion.DoOffAt + TimeSpan.FromMilliseconds(30));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task DryRun_counts_axis_cylinder_and_do_statistics_without_outputs()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        await world.WriteConfigAsync(world.CycleConfig(dryRun: true, withDo: true, withCylinder: true));
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.Equal(1, world.Engine.Current.Stats.AxisCycles);
+        Assert.Equal(1, world.Engine.Current.Stats.CylinderActions);
+        Assert.Equal(2, world.Engine.Current.Stats.DoToggles);
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Cylinder:", StringComparison.Ordinal));
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Do:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Stop_cancels_cylinder_dwell_without_waiting_out_the_delay()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withCylinder: true);
+        config.RepeatTimes = 5;
+        config.Tasks[0].Cylinders[0].DelayMs = 4000;
+        await world.WriteConfigAsync(config);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call == "Cylinder:Clamp:Extend"));
+        var stopping = world.Engine.StopAsync();
+        await stopping.WaitAsync(TimeSpan.FromSeconds(3));
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Cylinder_failure_raises_cylinder_fault_and_does_not_count_the_cycle()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withCylinder: true);
+        config.MaxConsecutiveFailures = 1;
+        config.Tasks[0].Cylinders[0].DelayMs = 1;
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.FailCylinderExtend = true;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal(0, world.Engine.Current.CompletedCycles);
+        Assert.Equal([AlarmCode.CylinderFault], world.Alarms.Active.Select(alarm => alarm.Code));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Do_failure_raises_only_io_fault()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withDo: true);
+        config.MaxConsecutiveFailures = 1;
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.FailDoWrites.Add("TriColorGreenLight");
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal([AlarmCode.IoFault], world.Alarms.Active.Select(alarm => alarm.Code));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Di_failure_raises_only_io_fault()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.MaxConsecutiveFailures = 1;
+        config.Tasks[0].DiSignals.Add(new BurnInDiSignal
+        {
+            DiName = "ClampExtended",
+            Enabled = true,
+            SampleSeconds = 0.05,
+            ExpectedLevel = 1,
+        });
+        await world.WriteConfigAsync(config);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal([AlarmCode.IoFault], world.Alarms.Active.Select(alarm => alarm.Code));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Wrap_up_failure_after_user_stop_raises_only_axis_alarm()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+        world.Motion.FailMovesStartingAt = 2;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call.StartsWith("Move:", StringComparison.Ordinal)));
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal([AlarmCode.AxisAlarm], world.Alarms.Active.Select(alarm => alarm.Code));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Cycle_failure_followed_by_wrap_up_failure_raises_both_source_alarms()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withCylinder: true);
+        config.MaxConsecutiveFailures = 1;
+        config.Tasks[0].Cylinders[0].DelayMs = 1;
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.FailCylinderExtend = true;
+        world.Motion.FailMovesStartingAt = 3;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Equal(
+            [AlarmCode.AxisAlarm, AlarmCode.CylinderFault],
+            world.Alarms.Active.Select(alarm => alarm.Code).OrderBy(code => code));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Normal_user_stop_raises_no_alarms()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.Empty(world.Alarms.Active);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Failed_cycle_occupies_a_repeat_slot_but_is_not_counted_as_completed()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 2;
+        config.MaxConsecutiveFailures = 0;
+        await world.WriteConfigAsync(config);
+        world.Motion.FailNextMoves = 1;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.Equal(1, world.Engine.Current.CompletedCycles);
+        Assert.Equal(1, world.Engine.Current.Stats.CycleCount);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.False(world.Alarms.IsActive(AlarmCode.PrecheckFailed));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task User_stop_during_cylinder_sensor_wait_does_not_raise_cylinder_fault()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withCylinder: true);
+        config.RepeatTimes = 20;
+        config.Tasks[0].Cylinders[0].DelayMs = 1;
+        await world.WriteConfigAsync(config);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+        world.Motion.ClearCalls();
+        world.Motion.Inner.HoldCylinderMoves = true;
+        await WaitUntil(() => world.Motion.Calls.Any(call =>
+            call is "Cylinder:Clamp:Extend" or "Cylinder:Clamp:Retract"));
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.False(world.Alarms.IsActive(AlarmCode.CylinderFault));
+        Assert.False(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task User_stop_during_safe_axis_move_does_not_raise_axis_alarm()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.Tasks[0].SafeAxes.Add(new BurnInAxis
+        {
+            AxisGroup = "Carrier",
+            AxisIndex = 2,
+            AxisName = "PulseAxis",
+            StartPos = 0,
+            EndPos = 0,
+            SafePos = 3,
+            SpeedName = "Move",
+            Enabled = true,
+        });
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.HoldWaitedMoves = true;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call.StartsWith("Move:PulseAxis:", StringComparison.Ordinal)));
+        var stopping = world.Engine.StopAsync();
+        world.Motion.Inner.ReleaseWaitedMoves();
+        await stopping;
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.False(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task User_stop_during_do_write_does_not_raise_io_fault()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withDo: true);
+        config.RepeatTimes = 20;
+        await world.WriteConfigAsync(config);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+        world.Motion.ClearCalls();
+        world.Motion.Inner.HoldDoWrites = true;
+        await WaitUntil(() => world.Motion.Calls.Any(call => call.StartsWith("Do:TriColorGreenLight:", StringComparison.Ordinal)));
+        await world.Engine.StopAsync();
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+        Assert.False(world.Alarms.IsActive(AlarmCode.IoFault));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Sibling_cancellation_after_axis_failure_does_not_raise_cylinder_fault()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(withCylinder: true);
+        config.RepeatTimes = 20;
+        config.MaxConsecutiveFailures = 1;
+        config.Tasks[0].Cylinders[0].DelayMs = 1;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(300);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Running);
+        world.Motion.ClearCalls();
+        world.Motion.Inner.HoldCylinderMoves = true;
+        await WaitUntil(() => world.Motion.Calls.Any(call =>
+            call is "Cylinder:Clamp:Extend" or "Cylinder:Clamp:Retract"));
+        world.Motion.FailNextMoves = 1;
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        Assert.False(world.Alarms.IsActive(AlarmCode.CylinderFault));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Abort_during_wrap_up_move_does_not_raise_axis_alarm()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 1;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(200);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.MoveSpans.Count >= 2);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Stopping);
+        await world.Engine.AbortAsync("安全中止");
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.False(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Engine_move_timeout_still_raises_axis_alarm()
+    {
+        await using var world = await EngineWorld.ReadyAsync(moveTimeout: TimeSpan.FromMilliseconds(200));
+        var config = world.CycleConfig();
+        config.MaxConsecutiveFailures = 1;
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.HoldWaitedMoves = true;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        Assert.Contains("超时", world.Engine.Current.Message, StringComparison.Ordinal);
+        Assert.True(world.Alarms.IsActive(AlarmCode.AxisAlarm));
+        var session = Assert.Single(world.FinishedSessions);
+        Assert.Contains(session.Faults, fault => fault.Code == nameof(AlarmCode.AxisAlarm));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Unconfirmed_stop_after_retried_cycle_failure_still_raises_critical()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        config.MaxConsecutiveFailures = 0;
+        await world.WriteConfigAsync(config);
+        world.Motion.FailNextMoves = 1;
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.Current.CompletedCycles >= 1);
+        world.Motion.Inner.HoldWaitedMoves = true;
+        world.Motion.Inner.UnconfirmedStopAxes.Add("AbsAxis");
+        await WaitUntil(() => world.Motion.Inner.ReadAxisStatuses().Any(axis => axis.Name == "AbsAxis" && axis.Moving));
+        var stopping = world.Engine.StopAsync();
+        world.Motion.Inner.ReleaseWaitedMoves();
+        await stopping;
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+        var alarm = Assert.Single(world.Alarms.Active, item => item.Code == AlarmCode.AxisAlarm);
+        Assert.Equal(AlarmSeverity.Critical, alarm.Severity);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Failed_cycle_retry_delay_is_cancellable()
+    {
+        await using var world = await EngineWorld.ReadyAsync(retryDelay: TimeSpan.FromSeconds(5));
+        var config = world.CycleConfig();
+        config.RepeatTimes = 5;
+        config.MaxConsecutiveFailures = 0;
+        await world.WriteConfigAsync(config);
+        world.Motion.FailNextMoves = 1;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.SnapshotLogs().Any(entry => entry.Level == "Error"));
+        var stopping = world.Engine.StopAsync();
+        await stopping.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Cycle_progress_counts_only_finished_attempts()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 2;
+        await world.WriteConfigAsync(config);
+        world.Motion.Inner.HoldWaitedMoves = true;
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.Calls.Any(call => call.StartsWith("Move:AbsAxis:", StringComparison.Ordinal)));
+        Assert.Equal(0, world.Engine.Current.Progress);
+        var stopping = world.Engine.StopAsync();
+        world.Motion.Inner.ReleaseWaitedMoves();
+        await stopping;
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(0, world.Engine.Current.CompletedCycles);
+        Assert.True(world.Engine.Current.Progress < 1);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task DryRun_without_enabled_steps_is_rejected_before_the_loop()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig(dryRun: true);
+        config.Tasks[0].Enabled = false;
+        await world.WriteConfigAsync(config);
+
+        var started = await world.Engine.StartAsync();
+        Assert.False(started.Success);
+        Assert.Contains("步骤", started.Message, StringComparison.Ordinal);
+        Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+    }
+
     private static async Task WaitUntil(Func<bool> condition, int timeoutMs = 6000)
     {
         var start = Environment.TickCount64;
@@ -760,7 +1344,7 @@ public class AgingEngineTests
 
     private sealed class EngineWorld : IAsyncDisposable
     {
-        private EngineWorld(string root, MotionConfigProjection? projection)
+        private EngineWorld(string root, MotionConfigProjection? projection, TimeSpan? retryDelay, TimeSpan? moveTimeout)
         {
             Root = root;
             Events = new EventAggregator();
@@ -771,9 +1355,22 @@ public class AgingEngineTests
             Alarms = new AlarmService(Events);
             Auth = Substitute.For<IAuthService>();
             Auth.Current.Returns(new AccountInfo { UserName = "admin", Role = UserRole.Admin });
-            Engine = engine = new AgingEngine(Store, new BurnInConfigValidator(), Motion, new MemoryTravel(this), Alarms, Auth, Events);
+            Engine = engine = new AgingEngine(
+                Store,
+                new BurnInConfigValidator(),
+                Motion,
+                new MemoryTravel(this),
+                Alarms,
+                Auth,
+                Events,
+                failedCycleRetryDelay: retryDelay ?? TimeSpan.Zero,
+                moveTimeout: moveTimeout);
             Events.GetEvent<PubSubEvent<AgingRunUpdatedEvent>>().Subscribe(
                 payload => RunUpdates.Add(payload.Run.Copy()),
+                ThreadOption.PublisherThread,
+                keepSubscriberReferenceAlive: true);
+            Events.GetEvent<PubSubEvent<AgingSessionFinishedEvent>>().Subscribe(
+                payload => FinishedSessions.Add(payload.Session),
                 ThreadOption.PublisherThread,
                 keepSubscriberReferenceAlive: true);
             Engine.RunLog += entry =>
@@ -809,6 +1406,8 @@ public class AgingEngineTests
 
         public List<AgingRunData> RunUpdates { get; } = [];
 
+        public List<AgingSessionRecord> FinishedSessions { get; } = [];
+
         public List<RunEvent> Logs { get; } = [];
 
         public RunEvent[] SnapshotLogs()
@@ -819,12 +1418,30 @@ public class AgingEngineTests
             }
         }
 
-        public static EngineWorld Create(MotionConfigProjection? projection = null) =>
-            new(Directory.CreateTempSubdirectory("agingtool-engine-").FullName, projection);
+        public static EngineWorld Create(
+            MotionConfigProjection? projection = null,
+            TimeSpan? retryDelay = null,
+            TimeSpan? moveTimeout = null) =>
+            new(Directory.CreateTempSubdirectory("agingtool-engine-").FullName, projection, retryDelay, moveTimeout);
 
-        public static async Task<EngineWorld> ReadyAsync(bool home = true, MotionConfigProjection? projection = null)
+        public static MotionConfigProjection WithEncoder(string axisName)
         {
-            var world = Create(projection);
+            var projection = ConfigHardwareFixture.ReadProjection();
+            return projection with
+            {
+                Axes = projection.Axes
+                    .Select(axis => axis.Name == axisName ? axis with { IsHasEncoder = true } : axis)
+                    .ToArray(),
+            };
+        }
+
+        public static async Task<EngineWorld> ReadyAsync(
+            bool home = true,
+            MotionConfigProjection? projection = null,
+            TimeSpan? retryDelay = null,
+            TimeSpan? moveTimeout = null)
+        {
+            var world = Create(projection, retryDelay, moveTimeout);
             Assert.True((await world.Motion.ConnectAsync()).Success);
             if (home)
             {
@@ -945,6 +1562,14 @@ public class AgingEngineTests
 
         public int FailNextMoves { get; set; }
 
+        public TimeSpan CylinderExtendAt { get; private set; }
+
+        public TimeSpan CylinderRetractAt { get; private set; }
+
+        public TimeSpan DoOnAt { get; private set; }
+
+        public TimeSpan DoOffAt { get; private set; }
+
         public int? FailMovesStartingAt { get; set; }
 
         private int _moveCount;
@@ -983,6 +1608,10 @@ public class AgingEngineTests
             {
                 Calls.Clear();
                 MoveSpans.Clear();
+                CylinderExtendAt = TimeSpan.Zero;
+                CylinderRetractAt = TimeSpan.Zero;
+                DoOnAt = TimeSpan.Zero;
+                DoOffAt = TimeSpan.Zero;
             }
         }
 
@@ -1055,7 +1684,14 @@ public class AgingEngineTests
         {
             if (MoveHold is not null)
             {
-                await MoveHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await MoveHold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return OperationResult.Fail("已取消。");
+                }
             }
 
             Record("Move:" + axisName + ":" + position);
@@ -1084,7 +1720,14 @@ public class AgingEngineTests
 
                 if (MoveDelay > TimeSpan.Zero)
                 {
-                    await Task.Delay(MoveDelay, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await Task.Delay(MoveDelay, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return OperationResult.Fail("已取消。");
+                    }
                 }
 
                 var result = await Inner.MoveAbsoluteAsync(axisName, position, speedName, waitForInPosition, cancellationToken)
@@ -1135,12 +1778,16 @@ public class AgingEngineTests
         public Task<OperationResult> CylinderExtendAsync(string cylinderName, bool waitForSensor, CancellationToken cancellationToken = default)
         {
             Record("Cylinder:" + cylinderName);
+            Record("Cylinder:" + cylinderName + ":Extend");
+            CylinderExtendAt = DateTime.UtcNow - DateTime.UnixEpoch;
             return Inner.CylinderExtendAsync(cylinderName, waitForSensor, cancellationToken);
         }
 
         public Task<OperationResult> CylinderRetractAsync(string cylinderName, bool waitForSensor, CancellationToken cancellationToken = default)
         {
             Record("Cylinder:" + cylinderName);
+            Record("Cylinder:" + cylinderName + ":Retract");
+            CylinderRetractAt = DateTime.UtcNow - DateTime.UnixEpoch;
             return Inner.CylinderRetractAsync(cylinderName, waitForSensor, cancellationToken);
         }
 
@@ -1166,10 +1813,20 @@ public class AgingEngineTests
 
         public IReadOnlyList<IoSample> ReadDigitalOutputs() => Inner.ReadDigitalOutputs();
 
-        public Task<OperationResult> WriteDoAsync(string name, bool value, CancellationToken cancellationToken = default)
+        public async Task<OperationResult> WriteDoAsync(string name, bool value, CancellationToken cancellationToken = default)
         {
             Record("Do:" + name + ":" + value);
-            return Inner.WriteDoAsync(name, value, cancellationToken);
+            var now = DateTime.UtcNow - DateTime.UnixEpoch;
+            if (value)
+            {
+                DoOnAt = now;
+            }
+            else if (DoOffAt == TimeSpan.Zero)
+            {
+                DoOffAt = now;
+            }
+
+            return await Inner.WriteDoAsync(name, value, cancellationToken).ConfigureAwait(false);
         }
 
         private void Record(string call)
