@@ -1,6 +1,6 @@
 namespace AgingTool.App.Navigation;
 
-/// <summary>Loads the board and alarm sidebar skeletons into their regions.</summary>
+/// <summary>Loads the board-connection sidebar and the live alarm sidebar into their regions.</summary>
 public static class ShellRegionLoader
 {
     public static void LoadSidebars(IRegionNavigator regions)
