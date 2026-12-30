@@ -125,10 +125,98 @@ public interface IDebugService
     /// <summary>
     /// 寻限位。安全轴不寻。需要已回零、板卡已连接、安全信号正常且轴静止。
     /// 成功后返回 Min/Max，并写入软行程文件。默认安全距离 2，最大寻找行程 1000。
+    /// 若调用方已持有整批寻限位独占锁，则在该锁下执行，不再另占一把锁。
     /// </summary>
     Task<FindTravelResult> FindAxisTravelAsync(
         string axisName,
         double safetyDistance = DebugDefaults.FindTravelSafetyDistance,
         double maxTravel = DebugDefaults.FindTravelMaxDistance,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 按速度档名绝对运动并等待到位。取消、停止或失败时停住该轴。
+    /// 寻限位批次进行中时，仅批次持有者可以调用。
+    /// </summary>
+    Task<OperationResult> MoveAbsoluteAndWaitAsync(
+        string axisName,
+        double position,
+        string speedName,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 整批寻限位。占用与回零、复位、开始老化互斥的 FindingTravel 锁，直到安全轴移动、寻限位、回起点全部结束。
+    /// 开始前检查安全信号、涉及轴已回零、全部轴静止。过程中每 50ms 复查安全信号。
+    /// <paramref name="axisFound"/> 可能在非 UI 线程回调。
+    /// </summary>
+    Task<FindTravelBatchResult> RunFindTravelBatchAsync(
+        FindTravelBatchRequest request,
+        Action<FindTravelAxisResult>? axisFound = null,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record FindTravelBatchRequest
+{
+    public IReadOnlyList<FindTravelBatchStep> Steps { get; init; } = [];
+
+    public double SafetyDistance { get; init; } = DebugDefaults.FindTravelSafetyDistance;
+
+    public double MaxTravel { get; init; } = DebugDefaults.FindTravelMaxDistance;
+}
+
+public sealed record FindTravelBatchStep
+{
+    public IReadOnlyList<FindTravelSafetyMove> SafetyAxes { get; init; } = [];
+
+    public IReadOnlyList<FindTravelTarget> Targets { get; init; } = [];
+}
+
+public sealed record FindTravelSafetyMove
+{
+    public string AxisName { get; init; } = "";
+
+    public double SafePos { get; init; }
+
+    public string SpeedName { get; init; } = "";
+}
+
+public sealed record FindTravelTarget
+{
+    public string AxisName { get; init; } = "";
+
+    public string SpeedName { get; init; } = "";
+}
+
+public sealed record FindTravelAxisResult
+{
+    public string AxisName { get; init; } = "";
+
+    public double Start { get; init; }
+
+    public double End { get; init; }
+}
+
+public sealed record FindTravelBatchResult
+{
+    public bool Success { get; init; }
+
+    public bool Stopped { get; init; }
+
+    public string Message { get; init; } = "";
+
+    public IReadOnlyList<FindTravelAxisResult> Completed { get; init; } = [];
+
+    public static FindTravelBatchResult Ok(IReadOnlyList<FindTravelAxisResult> completed, string message = "") =>
+        new() { Success = true, Completed = completed, Message = message };
+
+    public static FindTravelBatchResult Fail(
+        string message,
+        IReadOnlyList<FindTravelAxisResult>? completed = null,
+        bool stopped = false) =>
+        new()
+        {
+            Success = false,
+            Stopped = stopped,
+            Message = message,
+            Completed = completed ?? [],
+        };
 }

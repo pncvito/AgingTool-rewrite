@@ -22,7 +22,23 @@ internal sealed class FakeDebugService : IDebugService
 
     public FindTravelResult NextFindResult { get; set; } = FindTravelResult.Ok(0, 10, "寻限位完成。");
 
+    public FindTravelResult NextFindTravelResult
+    {
+        get => NextFindResult;
+        set => NextFindResult = value;
+    }
+
+    public Dictionary<string, FindTravelResult> FindTravelResults { get; } = new(StringComparer.Ordinal);
+
+    public OperationResult NextWaitMoveResult { get; set; } = OperationResult.Ok();
+
+    public string? PrecheckFailure { get; set; }
+
     public TaskCompletionSource? MoveGate { get; set; }
+
+    public TaskCompletionSource? FindTravelGate { get; set; }
+
+    public TaskCompletionSource? SafetyMoveGate { get; set; }
 
     public int GetGateCalls { get; private set; }
 
@@ -50,7 +66,11 @@ internal sealed class FakeDebugService : IDebugService
 
     public List<(string Axis, double Position, double Velocity)> AbsoluteCalls { get; } = [];
 
+    public List<(string AxisName, double Position, string SpeedName)> WaitMoves { get; } = [];
+
     public int StopAllCalls { get; private set; }
+
+    public int BatchCalls { get; private set; }
 
     public List<string> CylinderExtendCalls { get; } = [];
 
@@ -61,6 +81,8 @@ internal sealed class FakeDebugService : IDebugService
     public List<(string Name, bool On)> WriteOutputCalls { get; } = [];
 
     public List<string> FindTravelCalls { get; } = [];
+
+    public List<(string AxisName, double SafetyDistance, double MaxTravel)> FindTravelRequests { get; } = [];
 
     public DebugGate GetGate()
     {
@@ -163,9 +185,21 @@ internal sealed class FakeDebugService : IDebugService
         return NextResult;
     }
 
+    public Task<OperationResult> MoveAbsoluteAndWaitAsync(
+        string axisName,
+        double position,
+        string speedName,
+        CancellationToken cancellationToken = default)
+    {
+        WaitMoves.Add((axisName, position, speedName));
+        return Task.FromResult(NextWaitMoveResult);
+    }
+
     public Task<OperationResult> StopAllMotorsAsync(CancellationToken cancellationToken = default)
     {
         StopAllCalls++;
+        FindTravelGate?.TrySetCanceled(cancellationToken);
+        SafetyMoveGate?.TrySetCanceled(cancellationToken);
         return Task.FromResult(NextResult);
     }
 
@@ -196,13 +230,116 @@ internal sealed class FakeDebugService : IDebugService
         return Task.FromResult(NextResult);
     }
 
-    public Task<FindTravelResult> FindAxisTravelAsync(
+    public async Task<FindTravelResult> FindAxisTravelAsync(
         string axisName,
         double safetyDistance = DebugDefaults.FindTravelSafetyDistance,
         double maxTravel = DebugDefaults.FindTravelMaxDistance,
         CancellationToken cancellationToken = default)
     {
         FindTravelCalls.Add(axisName);
-        return Task.FromResult(NextFindResult);
+        FindTravelRequests.Add((axisName, safetyDistance, maxTravel));
+        if (FindTravelGate is not null)
+        {
+            await FindTravelGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (FindTravelResults.TryGetValue(axisName, out var mapped))
+        {
+            return mapped;
+        }
+
+        return NextFindResult;
+    }
+
+    public async Task<FindTravelBatchResult> RunFindTravelBatchAsync(
+        FindTravelBatchRequest request,
+        Action<FindTravelAxisResult>? axisFound = null,
+        CancellationToken cancellationToken = default)
+    {
+        BatchCalls++;
+        if (!string.IsNullOrWhiteSpace(PrecheckFailure))
+        {
+            return FindTravelBatchResult.Fail(PrecheckFailure);
+        }
+
+        var completed = new List<FindTravelAxisResult>();
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var step in request.Steps)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var pending = step.Targets.Any(target => !done.Contains(target.AxisName));
+                if (pending)
+                {
+                    foreach (var safe in step.SafetyAxes)
+                    {
+                        if (SafetyMoveGate is not null)
+                        {
+                            await SafetyMoveGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        }
+
+                        var moved = await MoveAbsoluteAndWaitAsync(
+                                safe.AxisName,
+                                safe.SafePos,
+                                safe.SpeedName,
+                                cancellationToken)
+                            .ConfigureAwait(false);
+                        if (!moved.Success)
+                        {
+                            return FindTravelBatchResult.Fail(moved.Message, completed);
+                        }
+                    }
+                }
+
+                foreach (var target in step.Targets)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!done.Add(target.AxisName))
+                    {
+                        continue;
+                    }
+
+                    var found = await FindAxisTravelAsync(
+                            target.AxisName,
+                            request.SafetyDistance,
+                            request.MaxTravel,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    if (!found.Success || found.Min is null || found.Max is null)
+                    {
+                        return FindTravelBatchResult.Fail(
+                            string.IsNullOrWhiteSpace(found.Message) ? "寻限位失败。" : found.Message,
+                            completed);
+                    }
+
+                    var axis = new FindTravelAxisResult
+                    {
+                        AxisName = target.AxisName,
+                        Start = found.Min.Value,
+                        End = found.Max.Value,
+                    };
+                    var returned = await MoveAbsoluteAndWaitAsync(
+                            target.AxisName,
+                            axis.Start,
+                            target.SpeedName,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    if (!returned.Success)
+                    {
+                        return FindTravelBatchResult.Fail(returned.Message, completed);
+                    }
+
+                    completed.Add(axis);
+                    axisFound?.Invoke(axis);
+                }
+            }
+
+            return FindTravelBatchResult.Ok(completed);
+        }
+        catch (OperationCanceledException)
+        {
+            return FindTravelBatchResult.Fail("寻限位已停止。", completed, stopped: true);
+        }
     }
 }

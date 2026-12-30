@@ -317,6 +317,116 @@ public class DebugServiceTests
     }
 
     [Fact]
+    public async Task Batch_holds_the_find_lock_during_the_safety_move()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40, 60);
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Assert.True((await world.Motion.HomeAxisAsync("EcAxis")).Success);
+        world.Motion.HoldWaitedMoves = true;
+
+        var batch = world.Debug.RunFindTravelBatchAsync(SafetyThenTarget());
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("EcAxis")?.Moving == true);
+
+        Assert.Contains("寻限位", world.Debug.GetGate().Message, StringComparison.Ordinal);
+        var jog = await world.Debug.JogStartAsync("PulseAxis", JogDirection.Positive, 10);
+        Assert.False(jog.Success);
+        Assert.Contains("寻限位", jog.Message, StringComparison.Ordinal);
+
+        world.Motion.HoldWaitedMoves = false;
+        world.Motion.ReleaseWaitedMoves();
+        var result = await batch;
+        Assert.True(result.Success, result.Message);
+        Assert.True(world.Debug.GetGate().MotionAllowed);
+    }
+
+    [Fact]
+    public async Task Unsafe_signal_aborts_the_batch_and_stops_the_safety_move()
+    {
+        await using var world = await DebugWorld.CreateAsync(
+            delay: (span, token) => Task.Delay(span, token));
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Assert.True((await world.Motion.HomeAxisAsync("EcAxis")).Success);
+        world.Motion.HoldWaitedMoves = true;
+
+        var batch = world.Debug.RunFindTravelBatchAsync(SafetyThenTarget());
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("EcAxis")?.Moving == true);
+        world.Motion.EmergencyStop = true;
+
+        var result = await batch;
+        Assert.False(result.Success);
+        Assert.Contains("急停", result.Message, StringComparison.Ordinal);
+        Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
+    }
+
+    [Fact]
+    public async Task Stop_during_the_safety_move_stops_the_axis()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+        Assert.True((await world.Motion.HomeAxisAsync("EcAxis")).Success);
+        world.Motion.HoldWaitedMoves = true;
+
+        var batch = world.Debug.RunFindTravelBatchAsync(SafetyThenTarget());
+        await WaitUntilAsync(() => world.Motion.GetAxisStatus("EcAxis")?.Moving == true);
+
+        var stopped = await world.Debug.StopAllMotorsAsync();
+        Assert.True(stopped.Success, stopped.Message);
+        var result = await batch;
+        Assert.False(result.Success);
+        Assert.True(result.Stopped);
+        Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
+    }
+
+    [Fact]
+    public async Task Batch_precheck_refuses_unhomed_axes_before_any_motion()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        Assert.True((await world.Motion.HomeAxisAsync("EcAxis")).Success);
+
+        var result = await world.Debug.RunFindTravelBatchAsync(SafetyThenTarget());
+
+        Assert.False(result.Success);
+        Assert.Contains("未回零", result.Message, StringComparison.Ordinal);
+        Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
+        Assert.False(world.Motion.TryGetLastSearch("AbsAxis", out _, out _));
+    }
+
+    [Fact]
+    public async Task Batch_returns_each_sought_axis_to_its_start_position()
+    {
+        await using var world = await DebugWorld.CreateAsync();
+        world.Motion.AutoHitLimitsOnJog = true;
+        world.Motion.SetStroke("AbsAxis", -40, 60);
+        Assert.True((await world.Motion.HomeAxisAsync("AbsAxis")).Success);
+
+        FindTravelAxisResult? reported = null;
+        var result = await world.Debug.RunFindTravelBatchAsync(
+            new FindTravelBatchRequest
+            {
+                Steps =
+                [
+                    new FindTravelBatchStep
+                    {
+                        Targets = [new FindTravelTarget { AxisName = "AbsAxis", SpeedName = "Move" }],
+                    },
+                ],
+            },
+            axis => reported = axis);
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(reported);
+        Assert.Equal(-38, reported!.Start);
+        Assert.Equal(58, reported.End);
+        Assert.Equal(-38, world.Motion.GetAxisStatus("AbsAxis")!.CommandPosition);
+        Assert.True(world.Debug.GetGate().MotionAllowed);
+
+        var standalone = await world.Debug.FindAxisTravelAsync("AbsAxis");
+        Assert.True(standalone.Success, standalone.Message);
+    }
+
+    [Fact]
     public async Task Safety_axis_is_not_searched()
     {
         await using var world = await DebugWorld.CreateAsync(safetyAxis: "AbsAxis");
@@ -328,6 +438,22 @@ public class DebugServiceTests
         Assert.False(found.Success);
         Assert.Contains("安全轴", found.Message, StringComparison.Ordinal);
     }
+
+    private static FindTravelBatchRequest SafetyThenTarget() =>
+        new()
+        {
+            Steps =
+            [
+                new FindTravelBatchStep
+                {
+                    SafetyAxes =
+                    [
+                        new FindTravelSafetyMove { AxisName = "EcAxis", SafePos = 3, SpeedName = "Move" },
+                    ],
+                    Targets = [new FindTravelTarget { AxisName = "AbsAxis", SpeedName = "Move" }],
+                },
+            ],
+        };
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

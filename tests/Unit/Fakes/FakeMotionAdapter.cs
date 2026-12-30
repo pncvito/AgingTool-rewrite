@@ -119,6 +119,12 @@ public sealed class FakeMotionAdapter : IMotionAdapter
 
     public bool FailSafetyRead { get; set; }
 
+    /// <summary>等待到位的绝对运动保持 Moving，直到停止或 <see cref="ReleaseWaitedMoves"/>。</summary>
+    public bool HoldWaitedMoves { get; set; }
+
+    private readonly TaskCompletionSource _waitedMovesReleased =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public bool EmergencyStop { get; set; }
 
     public bool SafetyCircuitOpen { get; set; }
@@ -290,9 +296,59 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(axisName);
         ArgumentException.ThrowIfNullOrWhiteSpace(speedName);
+        if (HoldWaitedMoves && waitForInPosition)
+        {
+            return HoldWaitedMoveAsync(axisName, position, speedName, cancellationToken);
+        }
+
         return ExclusiveAsync(
             () => MoveAbsoluteCore(axisName, position, speedName, waitForInPosition),
             cancellationToken);
+    }
+
+    public void ReleaseWaitedMoves() => _waitedMovesReleased.TrySetResult();
+
+    private async Task<OperationResult> HoldWaitedMoveAsync(
+        string axisName,
+        double position,
+        string speedName,
+        CancellationToken cancellationToken)
+    {
+        var started = await ExclusiveAsync(
+                () => MoveAbsoluteCore(axisName, position, speedName, waitForInPosition: false),
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (!started.Success)
+        {
+            return started;
+        }
+
+        try
+        {
+            await _waitedMovesReleased.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await StopAxisAsync(axisName, CancellationToken.None).ConfigureAwait(false);
+            return OperationResult.Fail("已取消。");
+        }
+
+        return await ExclusiveAsync(
+                () =>
+                {
+                    var axis = AxisCore(axisName);
+                    if (axis is null)
+                    {
+                        return MissingAxis(axisName);
+                    }
+
+                    axis.Command = position;
+                    axis.Encoder = position;
+                    axis.Moving = false;
+                    return OperationResult.Ok();
+                },
+                CancellationToken.None)
+            .ConfigureAwait(false);
     }
 
     public Task<OperationResult> MoveAbsoluteAtVelocityAsync(

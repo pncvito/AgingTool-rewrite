@@ -203,7 +203,9 @@ public class AgingEngineTests
         Assert.True(started.Success, started.Message);
         await WaitUntil(() => world.Engine.Current.Stats.AccuracyFails > 0);
         Assert.Equal(AgingEngineState.Running, world.Engine.State);
-        Assert.Contains(world.Logs, entry => entry.Level == "Warning" && entry.Message.Contains("超差", StringComparison.Ordinal));
+        Assert.Contains(
+            world.SnapshotLogs(),
+            entry => entry.Level == "Warning" && entry.Message.Contains("超差", StringComparison.Ordinal));
 
         await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
         Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
@@ -527,8 +529,16 @@ public class AgingEngineTests
                 payload => RunUpdates.Add(payload.Run.Copy()),
                 ThreadOption.PublisherThread,
                 keepSubscriberReferenceAlive: true);
-            Engine.RunLog += Logs.Add;
+            Engine.RunLog += entry =>
+            {
+                lock (_logGate)
+                {
+                    Logs.Add(entry);
+                }
+            };
         }
+
+        private readonly object _logGate = new();
 
         public string Root { get; }
 
@@ -553,6 +563,14 @@ public class AgingEngineTests
         public List<AgingRunData> RunUpdates { get; } = [];
 
         public List<RunEvent> Logs { get; } = [];
+
+        public RunEvent[] SnapshotLogs()
+        {
+            lock (_logGate)
+            {
+                return Logs.ToArray();
+            }
+        }
 
         public static EngineWorld Create(MotionConfigProjection? projection = null) =>
             new(Directory.CreateTempSubdirectory("agingtool-engine-").FullName, projection);
