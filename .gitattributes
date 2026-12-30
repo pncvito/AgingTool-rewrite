@@ -9,3 +9,6 @@
 lib/** binary
 src/AgingTool.App/Assets/** binary
 build/installer/inno/** binary
+*.bat text eol=crlf
+*.isl text
+*.iss text
