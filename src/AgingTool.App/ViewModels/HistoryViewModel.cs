@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Audit;
@@ -20,7 +19,7 @@ namespace AgingTool.App.ViewModels;
 /// 历史记录页。默认最近 30 天，可按操作员过滤；界面最多显示最新 200 条；
 /// 导出为筛选全量 CSV（SPEC FR-35、§5.6、AC-35.*）。
 /// </summary>
-public sealed class HistoryViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
+public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const int DefaultDays = 30;
 
@@ -187,9 +186,6 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IConfirmN
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
-
-    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
-        ContentNavigationGuard.Confirm(_auth, ViewNames.History, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {

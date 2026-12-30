@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Auth;
 using Prism.Commands;
@@ -12,7 +11,7 @@ namespace AgingTool.App.ViewModels;
 /// 账号管理页。所有登录用户可改自己的密码；管理员可查看列表并添加、删除、重置他人密码
 /// （SPEC FR-08、§5.8、AC-08.1）。
 /// </summary>
-public sealed class AccountManagementViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
+public sealed class AccountManagementViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const string PasswordMismatchMessage = "两次输入的新密码不一致。";
 
@@ -195,9 +194,6 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
-
-    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
-        ContentNavigationGuard.Confirm(_auth, ViewNames.Accounts, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {

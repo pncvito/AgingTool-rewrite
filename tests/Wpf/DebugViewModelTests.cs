@@ -102,7 +102,9 @@ public class DebugViewModelTests
         manager.Regions.Add(region);
         region.Add(new ViewHost { DataContext = harness.ViewModel });
 
-        new PrismRegionNavigator(manager).Clear(RegionNames.ContentRegion);
+        var auth = new FakeAuthService();
+        auth.SignIn("engineer", UserRole.Engineer);
+        new PrismRegionNavigator(manager, auth).Clear(RegionNames.ContentRegion);
 
         Assert.False(harness.Timer.IsRunning);
         Assert.False(harness.ViewModel.IsPolling);

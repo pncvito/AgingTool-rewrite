@@ -3,9 +3,10 @@ using AgingTool.Shared.Contracts.Auth;
 namespace AgingTool.App.Navigation;
 
 /// <summary>
-/// Shared permission check for shell navigation and Prism
-/// <c>IConfirmNavigationRequest</c>. Direct <c>RequestNavigate</c> calls
-/// cannot open a page the current role is not allowed to enter (AC-38.1).
+/// Permission check for content-region destinations. Prism 8
+/// <c>ConfirmNavigationRequest</c> runs on the active view, not the target,
+/// and is skipped when the region is empty, so the production navigator
+/// applies this guard to the requested view name (AC-38.1).
 /// </summary>
 public static class ContentNavigationGuard
 {
@@ -16,9 +17,18 @@ public static class ContentNavigationGuard
         return item is not null && auth.HasPermission(item.RequiredPermission);
     }
 
-    public static void Confirm(IAuthService auth, string viewName, Action<bool> continuationCallback)
+    /// <summary>
+    /// Content pages require the catalog permission. Sidebar views are not
+    /// content destinations and stay reachable for every signed-in session.
+    /// </summary>
+    public static bool AllowsRegionTarget(IAuthService auth, string regionName, string viewName)
     {
-        ArgumentNullException.ThrowIfNull(continuationCallback);
-        continuationCallback(Allows(auth, viewName));
+        ArgumentNullException.ThrowIfNull(auth);
+        if (!string.Equals(regionName, RegionNames.ContentRegion, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return Allows(auth, viewName);
     }
 }

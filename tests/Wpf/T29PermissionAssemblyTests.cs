@@ -96,14 +96,77 @@ public class T29PermissionAssemblyTests
         Assert.True(world.Monitor.StopCommand.CanExecute());
         Assert.True(world.Monitor.IsLineStationReadOnly);
 
+        Assert.True(world.Navigator.Navigate(ViewNames.Monitor));
         Assert.False(world.Navigator.Navigate(ViewNames.Debug));
         Assert.False(world.Navigator.Navigate(ViewNames.Recipe));
-        Assert.False(Confirm(world.Debug, ViewNames.Debug));
-        Assert.False(Confirm(world.Recipe, ViewNames.Recipe));
-        Assert.True(Confirm(world.Monitor, ViewNames.Monitor));
-        Assert.True(Confirm(world.History, ViewNames.History));
-        Assert.True(Confirm(world.OperationLog, ViewNames.OperationLog));
-        Assert.True(Confirm(world.Accounts, ViewNames.Accounts));
+        Assert.Equal(ViewNames.Monitor, world.Navigator.CurrentView);
+        Assert.DoesNotContain(world.Regions.Requests, request => request.View is ViewNames.Debug or ViewNames.Recipe);
+    }
+
+    [Fact]
+    public void Production_region_navigator_refuses_operator_debug_from_monitor_and_allows_leaving_debug_after_role_drop()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("op", UserRole.Operator);
+        var manager = new FakeRegionManager();
+        var regions = new PrismRegionNavigator(manager, auth);
+        var navigator = new ContentNavigator(auth, regions);
+
+        Assert.True(navigator.Navigate(ViewNames.Monitor));
+        Assert.Equal(ViewNames.Monitor, navigator.CurrentView);
+        Assert.Contains(manager.NavigateRequests, request => request is { Region: RegionNames.ContentRegion, View: ViewNames.Monitor });
+
+        manager.NavigateRequests.Clear();
+        Assert.False(navigator.Navigate(ViewNames.Debug));
+        Assert.False(navigator.Navigate(ViewNames.Recipe));
+        Assert.False(regions.RequestNavigate(RegionNames.ContentRegion, ViewNames.Debug));
+        Assert.Equal(ViewNames.Monitor, navigator.CurrentView);
+        Assert.Empty(manager.NavigateRequests);
+
+        auth.SignIn("eng", UserRole.Engineer);
+        Assert.True(navigator.Navigate(ViewNames.Debug));
+        Assert.Equal(ViewNames.Debug, navigator.CurrentView);
+
+        auth.SignIn("op", UserRole.Operator);
+        Assert.True(navigator.Navigate(ViewNames.Monitor));
+        Assert.Equal(ViewNames.Monitor, navigator.CurrentView);
+        Assert.Contains(manager.NavigateRequests, request => request.View == ViewNames.Monitor);
+        Assert.False(navigator.Navigate(ViewNames.Debug));
+        Assert.Equal(ViewNames.Monitor, navigator.CurrentView);
+    }
+
+    [Fact]
+    public void Production_region_navigator_refuses_privileged_pages_when_content_region_is_empty()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("op", UserRole.Operator);
+        var manager = new FakeRegionManager();
+        var regions = new PrismRegionNavigator(manager, auth);
+        var navigator = new ContentNavigator(auth, regions);
+
+        Assert.Null(navigator.CurrentView);
+        Assert.False(regions.RequestNavigate(RegionNames.ContentRegion, ViewNames.Debug));
+        Assert.False(navigator.Navigate(ViewNames.Recipe));
+        Assert.Null(navigator.CurrentView);
+        Assert.Empty(manager.NavigateRequests);
+
+        Assert.True(regions.RequestNavigate(RegionNames.BoardPanelRegion, ViewNames.BoardPanel));
+        Assert.Contains(manager.NavigateRequests, request => request is { Region: RegionNames.BoardPanelRegion, View: ViewNames.BoardPanel });
+    }
+
+    [Fact]
+    public void Content_navigator_keeps_current_view_when_region_navigation_fails()
+    {
+        var auth = new FakeAuthService();
+        auth.SignIn("eng", UserRole.Engineer);
+        var regions = new FakeRegionNavigator();
+        var navigator = new ContentNavigator(auth, regions);
+
+        Assert.True(navigator.Navigate(ViewNames.Monitor));
+        regions.NextNavigateResult = false;
+        Assert.False(navigator.Navigate(ViewNames.Debug));
+        Assert.Equal(ViewNames.Monitor, navigator.CurrentView);
+        Assert.DoesNotContain(regions.Requests, request => request.View == ViewNames.Debug);
     }
 
     [Theory]
@@ -139,7 +202,6 @@ public class T29PermissionAssemblyTests
         Assert.Null(world.Navigator.CurrentView);
         Assert.Contains(RegionNames.ContentRegion, world.Regions.ClearedRegions);
         Assert.False(world.Navigator.Navigate(ViewNames.Debug));
-        Assert.False(Confirm(world.Debug, ViewNames.Debug));
 
         await world.LoginAsync(to);
 
@@ -172,13 +234,13 @@ public class T29PermissionAssemblyTests
         if (to == UserRole.Operator)
         {
             Assert.Equal(ViewNames.Monitor, world.Navigator.CurrentView);
-            Assert.False(Confirm(world.Debug, ViewNames.Debug));
-            Assert.False(Confirm(world.Recipe, ViewNames.Recipe));
+            Assert.False(world.Navigator.Navigate(ViewNames.Recipe));
+            Assert.Equal(ViewNames.Monitor, world.Navigator.CurrentView);
         }
         else
         {
-            Assert.True(Confirm(world.Debug, ViewNames.Debug));
-            Assert.True(Confirm(world.Recipe, ViewNames.Recipe));
+            Assert.True(world.Navigator.Navigate(ViewNames.Recipe));
+            Assert.Equal(ViewNames.Recipe, world.Navigator.CurrentView);
         }
 
         world.Session.StopIdleLock();
@@ -202,7 +264,7 @@ public class T29PermissionAssemblyTests
         Assert.Null(world.Auth.Current);
         Assert.True(world.Windows.IsLoginVisible);
         Assert.False(world.Debug.StopAllCommand.CanExecute());
-        Assert.False(Confirm(world.Debug, ViewNames.Debug));
+        Assert.False(world.Navigator.Navigate(ViewNames.Debug));
 
         await world.LoginAsync(UserRole.Operator);
 
@@ -238,12 +300,12 @@ public class T29PermissionAssemblyTests
         Assert.Equal(RoleDisplay.SignedOut, world.Shell.RoleText);
         Assert.All(world.Shell.NavItems, item => Assert.False(item.IsEnabled));
         Assert.False(world.Navigator.NavigateToDefault());
-        Assert.False(Confirm(world.Monitor, ViewNames.Monitor));
-        Assert.False(Confirm(world.Debug, ViewNames.Debug));
-        Assert.False(Confirm(world.Recipe, ViewNames.Recipe));
-        Assert.False(Confirm(world.History, ViewNames.History));
-        Assert.False(Confirm(world.OperationLog, ViewNames.OperationLog));
-        Assert.False(Confirm(world.Accounts, ViewNames.Accounts));
+        Assert.False(world.Navigator.Navigate(ViewNames.Monitor));
+        Assert.False(world.Navigator.Navigate(ViewNames.Debug));
+        Assert.False(world.Navigator.Navigate(ViewNames.Recipe));
+        Assert.False(world.Navigator.Navigate(ViewNames.History));
+        Assert.False(world.Navigator.Navigate(ViewNames.OperationLog));
+        Assert.False(world.Navigator.Navigate(ViewNames.Accounts));
         Assert.False(world.Monitor.StartCommand.CanExecute());
         Assert.False(world.Monitor.HomeCommand.CanExecute());
         Assert.False(world.Debug.StopAllCommand.CanExecute());
@@ -276,15 +338,6 @@ public class T29PermissionAssemblyTests
 
     private static NavItemViewModel Item(MainWindowViewModel vm, string viewName) =>
         vm.NavItems.Single(item => item.ViewName == viewName);
-
-    private static bool Confirm(IConfirmNavigationRequest target, string viewName)
-    {
-        var allowed = false;
-        target.ConfirmNavigationRequest(
-            new NavigationContext(null!, new Uri(viewName, UriKind.Relative)),
-            value => allowed = value);
-        return allowed;
-    }
 
     private static NavigationContext Navigate(string viewName) =>
         new(null!, new Uri(viewName, UriKind.Relative));

@@ -9,6 +9,8 @@ internal sealed class FakeRegionManager : IRegionManager
 {
     public FakeRegionCollection Regions { get; } = new();
 
+    public List<(string Region, string View)> NavigateRequests { get; } = [];
+
     IRegionCollection IRegionManager.Regions => Regions;
 
     public IRegionManager CreateRegionManager() => new FakeRegionManager();
@@ -31,29 +33,38 @@ internal sealed class FakeRegionManager : IRegionManager
     public IRegionManager RegisterViewWithRegion(string regionName, Func<object> getContentDelegate) =>
         throw new NotSupportedException();
 
-    public void RequestNavigate(string regionName, Uri source, Action<NavigationResult> navigationCallback) =>
-        throw new NotSupportedException();
+    public void RequestNavigate(string regionName, Uri source, Action<NavigationResult> navigationCallback)
+    {
+        RecordNavigate(regionName, source.OriginalString);
+        navigationCallback(new NavigationResult(new NavigationContext(null!, source), true));
+    }
 
     public void RequestNavigate(string regionName, Uri source) =>
-        throw new NotSupportedException();
+        RecordNavigate(regionName, source.OriginalString);
 
-    public void RequestNavigate(string regionName, string source, Action<NavigationResult> navigationCallback) =>
-        throw new NotSupportedException();
+    public void RequestNavigate(string regionName, string source, Action<NavigationResult> navigationCallback)
+    {
+        RecordNavigate(regionName, source);
+        navigationCallback(new NavigationResult(new NavigationContext(null!, new Uri(source, UriKind.Relative)), true));
+    }
 
     public void RequestNavigate(string regionName, string source) =>
-        throw new NotSupportedException();
+        RecordNavigate(regionName, source);
 
     public void RequestNavigate(string regionName, Uri target, Action<NavigationResult> navigationCallback, NavigationParameters navigationParameters) =>
-        throw new NotSupportedException();
+        RequestNavigate(regionName, target, navigationCallback);
 
     public void RequestNavigate(string regionName, string target, Action<NavigationResult> navigationCallback, NavigationParameters navigationParameters) =>
-        throw new NotSupportedException();
+        RequestNavigate(regionName, target, navigationCallback);
 
     public void RequestNavigate(string regionName, Uri target, NavigationParameters navigationParameters) =>
-        throw new NotSupportedException();
+        RequestNavigate(regionName, target);
 
     public void RequestNavigate(string regionName, string target, NavigationParameters navigationParameters) =>
-        throw new NotSupportedException();
+        RequestNavigate(regionName, target);
+
+    private void RecordNavigate(string regionName, string viewName) =>
+        NavigateRequests.Add((regionName, viewName));
 }
 
 internal sealed class FakeRegionCollection : IRegionCollection

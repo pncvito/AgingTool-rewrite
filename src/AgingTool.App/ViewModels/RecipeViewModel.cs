@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
-using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts;
@@ -20,7 +19,7 @@ namespace AgingTool.App.ViewModels;
 /// 老化配置页。步骤编辑、即时校验、寻限位、老化中只读、加载放弃确认与合并保存
 /// （SPEC FR-19–22、§5.5、AC-19.*、AC-21 UI 提示）。
 /// </summary>
-public sealed class RecipeViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
+public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const string DiscardUnsavedConfirmMessage =
         "当前有未保存的修改，是否放弃并重新加载配置？";
@@ -387,9 +386,6 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IConfirmNa
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
-
-    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
-        ContentNavigationGuard.Confirm(_auth, ViewNames.Recipe, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {

@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
-using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Auth;
@@ -20,7 +19,7 @@ namespace AgingTool.App.ViewModels;
 /// 运行监控页。开始/停止/回零、看板、1000 行日志、按页刷新坐标、线体工站（SPEC FR-09–13、§5.3）。
 /// 界面没有暂停按钮，也没有软件急停按钮。
 /// </summary>
-public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
+public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const int LogLimit = AgingLimits.RunLogUiLimit;
 
@@ -313,9 +312,6 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IConfi
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
-
-    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
-        ContentNavigationGuard.Confirm(_auth, ViewNames.Monitor, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext) => StopCoordinatePolling();
 

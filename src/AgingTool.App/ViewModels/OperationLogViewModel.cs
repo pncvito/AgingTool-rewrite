@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.IO;
-using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Audit;
 using AgingTool.Shared.Contracts.Auth;
@@ -14,7 +13,7 @@ namespace AgingTool.App.ViewModels;
 /// <summary>
 /// 操作日志页。筛选后查询；界面最多显示最新 1000 条；导出当前筛选的全量 CSV（SPEC FR-37、§5.7、AC-37.2）。
 /// </summary>
-public sealed class OperationLogViewModel : BindableBase, INavigationAware, IConfirmNavigationRequest, IDisposable
+public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDisposable
 {
     public const int DisplayLimit = 1000;
 
@@ -177,9 +176,6 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, ICon
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
-
-    public void ConfirmNavigationRequest(NavigationContext navigationContext, Action<bool> continuationCallback) =>
-        ContentNavigationGuard.Confirm(_auth, ViewNames.OperationLog, continuationCallback);
 
     public void OnNavigatedFrom(NavigationContext navigationContext)
     {

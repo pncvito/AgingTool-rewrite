@@ -28,7 +28,11 @@ public sealed class ContentNavigator : IContentNavigator
             return false;
         }
 
-        _regions.RequestNavigate(RegionNames.ContentRegion, viewName);
+        if (!_regions.RequestNavigate(RegionNames.ContentRegion, viewName))
+        {
+            return false;
+        }
+
         CurrentView = viewName;
         return true;
     }
