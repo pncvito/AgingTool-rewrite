@@ -7,7 +7,11 @@ internal sealed class FakeAgingEngine : IAgingEngine
 {
     public AgingEngineState State { get; set; } = AgingEngineState.Idle;
 
+    public bool IsHoming { get; set; }
+
     public string? ActiveRunId { get; set; }
+
+    public TaskCompletionSource? StopGate { get; set; }
 
     public AgingRunData Current { get; } = new();
 
@@ -54,16 +58,22 @@ internal sealed class FakeAgingEngine : IAgingEngine
     public Task<OperationResult> ResumeAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());
 
-    public Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
+    public async Task<OperationResult> StopAsync(CancellationToken cancellationToken = default)
     {
         StopCalls++;
-        if (!StopResult.Success)
+        if (StopGate is not null)
         {
-            return Task.FromResult(StopResult);
+            await StopGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        if (!StopResult.Success)
+        {
+            return StopResult;
+        }
+
+        IsHoming = false;
         SetState(AgingEngineState.Stopped);
-        return Task.FromResult(StopResult);
+        return StopResult;
     }
 
     public Task<OperationResult> AbortAsync(string reason, CancellationToken cancellationToken = default) =>

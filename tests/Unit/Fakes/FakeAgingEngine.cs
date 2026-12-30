@@ -8,6 +8,8 @@ internal sealed class FakeAgingEngine : IAgingEngine
 {
     public AgingEngineState State { get; set; } = AgingEngineState.Idle;
 
+    public bool IsHoming { get; set; }
+
     public string? ActiveRunId { get; set; }
 
     public AgingRunData Current { get; } = new();

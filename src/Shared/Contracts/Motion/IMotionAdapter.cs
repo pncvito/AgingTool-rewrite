@@ -29,6 +29,13 @@ public interface IMotionAdapter
     Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 取消进行中的板卡复位。适配器不支持取消时为空操作，退出确认后仍允许继续退出。
+    /// </summary>
+    void CancelReset()
+    {
+    }
+
+    /// <summary>
     /// 一次通讯检查。连续 <see cref="MotionLimits.LinkFailLimit"/> 次失败则关闭板卡、清除回零标志并写入 <see cref="LastError"/>。
     /// 未连接时不做任何事。
     /// </summary>

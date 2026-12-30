@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using AgingTool.App.Composition;
 using AgingTool.App.Navigation;
 using AgingTool.App.Services;
@@ -79,6 +81,39 @@ public partial class App : PrismApplication
         Container.Resolve<ISessionCoordinator>().Start();
     }
 
+    /// <summary>
+    /// SPEC FR-14 / AC-14.3: cancel Windows shutdown or logoff while aging, board reset,
+    /// homing, or travel search is in progress, and show the Chinese reason.
+    /// The operator can still choose 仍要关机 in the system prompt.
+    /// </summary>
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+    {
+        try
+        {
+            if (Container is not null)
+            {
+                var protection = Container.Resolve<IExitProtection>();
+                if (protection.TryCancelSessionEnding())
+                {
+                    e.Cancel = true;
+                    TrySetShutdownBlockReason(protection.LastSessionEndReason);
+                    QueueSessionEndPrompt(protection);
+                }
+                else
+                {
+                    // A leftover reason makes later idle shutdowns wait on this app.
+                    ReleaseShutdownBlockReason();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError("SessionEnding: " + ex);
+        }
+
+        base.OnSessionEnding(e);
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         try
@@ -104,4 +139,79 @@ public partial class App : PrismApplication
         var orchestrator = Container.Resolve<BackgroundServiceOrchestrator>();
         Task.Run(() => call(orchestrator)).GetAwaiter().GetResult();
     }
+
+    private IntPtr _shutdownBlockHwnd;
+    private bool _sessionEndPromptPending;
+
+    private void QueueSessionEndPrompt(IExitProtection protection)
+    {
+        if (_sessionEndPromptPending)
+        {
+            return;
+        }
+
+        _sessionEndPromptPending = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                protection.ShowSessionEndNotice();
+            }
+            finally
+            {
+                _sessionEndPromptPending = false;
+            }
+        });
+    }
+
+    private void TrySetShutdownBlockReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason) || Current is null)
+        {
+            return;
+        }
+
+        foreach (Window window in Current.Windows)
+        {
+            if (!window.IsVisible)
+            {
+                continue;
+            }
+
+            var handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero)
+            {
+                continue;
+            }
+
+            if (_shutdownBlockHwnd != IntPtr.Zero && _shutdownBlockHwnd != handle)
+            {
+                ReleaseShutdownBlockReason();
+            }
+
+            if (ShutdownBlockReasonCreate(handle, reason))
+            {
+                _shutdownBlockHwnd = handle;
+            }
+
+            return;
+        }
+    }
+
+    private void ReleaseShutdownBlockReason()
+    {
+        if (_shutdownBlockHwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _ = ShutdownBlockReasonDestroy(_shutdownBlockHwnd);
+        _shutdownBlockHwnd = IntPtr.Zero;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ShutdownBlockReasonCreate(IntPtr hWnd, string reason);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ShutdownBlockReasonDestroy(IntPtr hWnd);
 }
