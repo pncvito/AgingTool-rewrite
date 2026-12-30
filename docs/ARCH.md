@@ -25,7 +25,7 @@
 | 11 | 不做远程监控 / 多语言 / 数据库 / 生产仿真 | Out of Scope 与 SPEC §3.2 一致 |
 | 12 | 行为基准：参考树 main `d8a5cf7` | 验收以 SPEC FR/AC 为准 |
 | 13 | **MVVM、依赖注入与模块化改用 Prism**（SPEC §9 第 13 条，Vito 已确认，2026-12-14） | 替换原方案中的 CommunityToolkit.Mvvm 与 Microsoft.Extensions.Hosting / DI；见 §1.2、§1.3、§2 |
-| 14 | **仓库 `pncvito/AgingTool-rewrite`**（GitHub @pncvito 下的私有仓库，已创建；原 D1，Vito 已确认） | T0 在此仓库中初始化 |
+| 14 | **仓库 `pncvito/AgingTool-rewrite`**（GitHub @pncvito 下的公开仓库，所有者于 2026-12-15 将仓库改为公开；原 D1，Vito 已确认） | T0 在此仓库中初始化 |
 | 15 | **首发版本号 3.1.0**（原 D2，Vito 已确认） | `Directory.Build.props` `<Version>3.1.0</Version>`；AppId 不变，仍可覆盖升级 |
 | 16 | **雷赛 DLL、图标和 Inno 编译器纳入新仓库**（原 D3，Vito 已确认） | 仓库内 `lib/`（`LTSMC.dll`、`LTDMC.dll`）、App 图标资源、`build/installer/inno/`；构建不再依赖 `D:\AgingToolPrototype`。当前已暂存于 `/workspace/agingtool-rewrite/vendor/`，待提交进仓库 |
 | 17 | **Prism 版本：改用 MIT 许可的 Prism 8.1.97，不用 Prism 9**（原 D9，Vito 已确认，2026-12-14；SPEC §9 第 13 条已同步写明） | 包为 Prism.DryIoc 8.1.97；见 §1.2、§1.2.1、§1.2.2 |
