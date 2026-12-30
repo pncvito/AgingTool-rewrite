@@ -187,6 +187,78 @@ public class AgingEngineTests
     }
 
     [Fact(Timeout = 8000)]
+    public async Task Top_level_mutex_groups_serialize_axes_and_inherit_safe_axes()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 1;
+        var task = world.AxisTask("互斥", ("AbsAxis", 0, 0, 8), ("EcAxis", 1, 0, 6));
+        task.SafeAxes.Add(new BurnInAxis
+        {
+            AxisGroup = "Carrier",
+            AxisIndex = 2,
+            AxisName = "PulseAxis",
+            StartPos = 0,
+            EndPos = 0,
+            SafePos = 3,
+            SpeedName = "Move",
+            Enabled = true,
+        });
+        config.Tasks = [task];
+        config.MutexGroups =
+        [
+            new BurnInMutexGroup
+            {
+                GroupName = "Table",
+                Axes =
+                [
+                    new BurnInAxis { AxisGroup = "Carrier", AxisIndex = 0, AxisName = "AbsAxis" },
+                    new BurnInAxis { AxisGroup = "Carrier", AxisIndex = 1, AxisName = "EcAxis" },
+                ],
+            },
+        ];
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+
+        var moves = world.Motion.MoveSpans;
+        var firstAbs = moves.First(item => item.Axis == "AbsAxis");
+        var firstEc = moves.First(item => item.Axis == "EcAxis");
+        Assert.True(firstAbs.End <= firstEc.Start || firstEc.End <= firstAbs.Start);
+        Assert.Equal(1, world.Motion.MaxConcurrentMoves);
+        Assert.True(moves.Count(item => item.Axis == "PulseAxis" && item.Position == 3) >= 2);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Axis_level_mutex_group_runs_as_its_own_step_after_remaining_work()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 1;
+        var task = world.AxisTask("混合", ("AbsAxis", 0, 0, 8), ("EcAxis", 1, 0, 6));
+        task.Axes[1].MutexGroup = "Table";
+        config.Tasks = [task];
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+        world.Motion.ClearCalls();
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Engine.State is AgingEngineState.Stopped or AgingEngineState.Faulted);
+        Assert.Equal(AgingEngineState.Stopped, world.Engine.State);
+
+        var firstAbs = world.Motion.MoveSpans.First(item => item.Axis == "AbsAxis");
+        var firstEc = world.Motion.MoveSpans.First(item => item.Axis == "EcAxis");
+        Assert.True(firstEc.Start >= firstAbs.End);
+        Assert.Equal(1, world.Motion.MaxConcurrentMoves);
+    }
+
+    [Fact(Timeout = 8000)]
     public async Task AC172_MaxConsecutiveFailures_one_faults_on_the_first_action_failure()
     {
         await using var world = await EngineWorld.ReadyAsync();

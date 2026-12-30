@@ -566,7 +566,7 @@ public sealed class AgingEngine : IAgingEngine
 
     private async Task<OperationResult> RunCycleAsync(BurnInConfig config, CancellationToken cancellationToken)
     {
-        foreach (var task in AgingPrecheck.EnabledTasks(config))
+        foreach (var task in BuildPlan(config))
         {
             await WaitIfPausedAsync(cancellationToken).ConfigureAwait(false);
             if (ShouldLeaveLoop())
@@ -604,11 +604,10 @@ public sealed class AgingEngine : IAgingEngine
 
         using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var jobs = new List<Task<OperationResult>>();
-        var mutexes = new Dictionary<string, SemaphoreSlim>(StringComparer.Ordinal);
 
         foreach (var axis in AgingPrecheck.EnabledAxes(task.Axes))
         {
-            jobs.Add(RunAxisAsync(config, axis, mutexes, stepCts));
+            jobs.Add(RunAxisAsync(config, axis, stepCts));
         }
 
         foreach (var cylinder in AgingPrecheck.EnabledCylinders(task.Cylinders))
@@ -666,59 +665,96 @@ public sealed class AgingEngine : IAgingEngine
     private async Task<OperationResult> RunAxisAsync(
         BurnInConfig config,
         BurnInAxis axis,
-        Dictionary<string, SemaphoreSlim> mutexes,
         CancellationTokenSource stepCts)
     {
-        SemaphoreSlim? mutex = null;
-        if (!string.IsNullOrWhiteSpace(axis.MutexGroup))
+        if (config.DryRun)
         {
-            lock (_gate)
-            {
-                if (!mutexes.TryGetValue(axis.MutexGroup, out mutex))
-                {
-                    mutex = new SemaphoreSlim(1, 1);
-                    mutexes[axis.MutexGroup] = mutex;
-                }
-            }
-
-            await mutex.WaitAsync(stepCts.Token).ConfigureAwait(false);
-        }
-
-        try
-        {
-            if (config.DryRun)
-            {
-                return OperationResult.Ok();
-            }
-
-            var toEnd = await MoveAxisAsync(axis, axis.EndPos, stepCts.Token).ConfigureAwait(false);
-            if (!toEnd.Success)
-            {
-                return toEnd;
-            }
-
-            SampleAxisIfDue(config, axis, "End", axis.EndPos);
-
-            var toStart = await MoveAxisAsync(axis, axis.StartPos, stepCts.Token).ConfigureAwait(false);
-            if (!toStart.Success)
-            {
-                return toStart;
-            }
-
-            SampleAxisIfDue(config, axis, "Start", axis.StartPos);
-
-            lock (_gate)
-            {
-                _current.Stats.AxisCycles++;
-            }
-
             return OperationResult.Ok();
         }
-        finally
+
+        var toEnd = await MoveAxisAsync(axis, axis.EndPos, stepCts.Token).ConfigureAwait(false);
+        if (!toEnd.Success)
         {
-            mutex?.Release();
+            return toEnd;
         }
+
+        SampleAxisIfDue(config, axis, "End", axis.EndPos);
+
+        var toStart = await MoveAxisAsync(axis, axis.StartPos, stepCts.Token).ConfigureAwait(false);
+        if (!toStart.Success)
+        {
+            return toStart;
+        }
+
+        SampleAxisIfDue(config, axis, "Start", axis.StartPos);
+
+        lock (_gate)
+        {
+            _current.Stats.AxisCycles++;
+        }
+
+        return OperationResult.Ok();
     }
+
+    /// <summary>
+    /// 按原版 BuildPlan：顶层 MutexGroups 与轴级 MutexGroup 都视为互斥轴，拆成继承安全轴的独立顺序步骤。
+    /// </summary>
+    private static IReadOnlyList<BurnInTask> BuildPlan(BurnInConfig config)
+    {
+        var mutexKeys = (config.MutexGroups ?? [])
+            .Where(group => group is not null)
+            .SelectMany(group => group.Axes ?? [])
+            .Where(axis => axis is not null)
+            .Select(AxisKey)
+            .Concat((config.Tasks ?? [])
+                .Where(task => task is { Enabled: true })
+                .SelectMany(task => task.Axes ?? [])
+                .Where(axis => axis is { Enabled: true } && !string.IsNullOrWhiteSpace(axis.MutexGroup))
+                .Select(AxisKey))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var tasks = new List<BurnInTask>();
+        foreach (var task in AgingPrecheck.EnabledTasks(config))
+        {
+            var remaining = (task.Axes ?? []).Where(axis => axis is not null && !mutexKeys.Contains(AxisKey(axis))).ToList();
+            var mutex = (task.Axes ?? []).Where(axis => axis is { Enabled: true } && mutexKeys.Contains(AxisKey(axis))).ToList();
+            var hasOwnWork = remaining.Any(axis => axis.Enabled)
+                || (task.Cylinders ?? []).Any(item => item.Enabled)
+                || (task.DiSignals ?? []).Any(item => item.Enabled)
+                || (task.DoSignals ?? []).Any(item => item.Enabled);
+            if (hasOwnWork || (mutex.Count == 0 && (task.SafeAxes ?? []).Any(axis => axis.Enabled)))
+            {
+                tasks.Add(CloneTask(task, remaining));
+            }
+
+            foreach (var axis in mutex)
+            {
+                tasks.Add(new BurnInTask
+                {
+                    TaskName = $"{task.TaskName}-{axis.AxisName}-互斥",
+                    Enabled = true,
+                    Axes = [axis],
+                    SafeAxes = [.. task.SafeAxes ?? []],
+                });
+            }
+        }
+
+        return tasks;
+    }
+
+    private static BurnInTask CloneTask(BurnInTask task, List<BurnInAxis> axes) => new()
+    {
+        TaskName = task.TaskName,
+        Enabled = task.Enabled,
+        Axes = axes,
+        Cylinders = [.. task.Cylinders ?? []],
+        DiSignals = [.. task.DiSignals ?? []],
+        DoSignals = [.. task.DoSignals ?? []],
+        SafeAxes = [.. task.SafeAxes ?? []],
+        ExtensionData = task.ExtensionData,
+    };
+
+    private static string AxisKey(BurnInAxis axis) => $"{axis.AxisGroup}:{axis.AxisIndex}";
 
     private async Task<OperationResult> RunCylinderAsync(
         BurnInConfig config,
