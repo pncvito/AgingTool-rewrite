@@ -1755,8 +1755,8 @@ public sealed class DebugService : IDebugService
     private bool IsDoorOrGratingTripped(SafetySample sample)
     {
         var config = _motion.Config;
-        var door = config.IsDoorEnable && sample.DoorOpen == true && !sample.DoorShield;
-        var grating = config.IsGratingEnable && sample.GratingBlocked == true && !sample.GratingShield;
+        var door = config.IsDoorEnable && sample.DoorOpen == true;
+        var grating = config.IsGratingEnable && sample.GratingBlocked == true;
         return door || grating;
     }
 

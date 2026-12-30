@@ -249,7 +249,7 @@ public class SafetyMonitorTests
     }
 
     [Fact]
-    public async Task Shielded_door_does_not_trip()
+    public async Task Shielded_door_still_trips()
     {
         await using var world = await SafetyWorld.CreateAsync();
         world.Engine.State = AgingEngineState.Running;
@@ -258,8 +258,8 @@ public class SafetyMonitorTests
 
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
-        Assert.Empty(world.Engine.AbortReasons);
-        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
+        Assert.Equal(["安全门打开"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
     }
 
     [Fact]
@@ -306,7 +306,7 @@ public class SafetyMonitorTests
     }
 
     [Fact]
-    public async Task Shielded_grating_does_not_trip()
+    public async Task Shielded_grating_still_trips()
     {
         await using var world = await SafetyWorld.CreateAsync();
         world.Engine.State = AgingEngineState.Running;
@@ -315,8 +315,8 @@ public class SafetyMonitorTests
 
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
-        Assert.Empty(world.Engine.AbortReasons);
-        Assert.False(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
+        Assert.Equal(["安全光栅被遮挡"], world.Engine.AbortReasons);
+        Assert.True(world.Alarms.IsActive(AlarmCode.SafetyGratingBlocked));
     }
 
     [Fact]
