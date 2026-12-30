@@ -103,6 +103,15 @@ public sealed class FakeMotionAdapter : IMotionAdapter
     /// <summary>为 true 时每次已连接的心跳都算一次通讯失败。</summary>
     public bool FailHeartbeat { get; set; }
 
+    /// <summary>为 true 时全轴急停返回失败，轴保持原运动状态。</summary>
+    public bool FailEmergencyStop { get; set; }
+
+    /// <summary>为 true 时 <see cref="ResetAsync"/> 停在 Resetting，直到 <see cref="CompleteReset"/>。</summary>
+    public bool HoldResetting { get; set; }
+
+    /// <summary>这些输出的写入返回失败。</summary>
+    public HashSet<string> FailDoWrites { get; } = new(StringComparer.Ordinal);
+
     public bool FailAllHomes { get; set; }
 
     public HashSet<string> AxesThatFailHome { get; } = new(StringComparer.Ordinal);
@@ -652,9 +661,39 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
 
         SetState(MotionConnectionState.Resetting);
+        if (HoldResetting)
+        {
+            return OperationResult.Ok();
+        }
+
         ClearMotion();
         SetState(MotionConnectionState.Connected);
         return OperationResult.Ok();
+    }
+
+    public void CompleteReset()
+    {
+        lock (_gate)
+        {
+            if (_state != MotionConnectionState.Resetting)
+            {
+                return;
+            }
+
+            ClearMotion();
+            HoldResetting = false;
+            SetState(MotionConnectionState.Connected);
+        }
+    }
+
+    public void FailLink()
+    {
+        lock (_gate)
+        {
+            ClearMotion();
+            _lastError = "通讯连续失败，板卡已关闭。";
+            SetState(MotionConnectionState.Failed);
+        }
     }
 
     private void PulseCore()
@@ -954,6 +993,10 @@ public sealed class FakeMotionAdapter : IMotionAdapter
         }
 
         EmergencyStopCalls++;
+        if (FailEmergencyStop)
+        {
+            return OperationResult.Fail("全轴急停失败。");
+        }
 
         foreach (var axis in _axes.Values)
         {
@@ -1129,6 +1172,11 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             return OperationResult.Fail($"输出不存在：{name}");
         }
 
+        if (FailDoWrites.Contains(name))
+        {
+            return OperationResult.Fail($"写输出失败：{name}");
+        }
+
         _outputs[name] = value;
         return OperationResult.Ok();
     }
@@ -1220,6 +1268,9 @@ public sealed class FakeMotionAdapter : IMotionAdapter
             Stop = SafetyStop,
             Reset = SafetyReset,
             DoorOpen = doorConfigured ? DoorOpen : null,
+            OpenDoors = doorConfigured && DoorOpen
+                ? inputs.Where(input => input.Func == DiFuncType.Door).Select(input => input.Name).ToArray()
+                : [],
             GratingBlocked = gratingConfigured ? GratingBlocked : null,
             DoorShield = DoorShield,
             GratingShield = GratingShield,
