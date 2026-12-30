@@ -139,6 +139,8 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
 
     public short? CheckDoneResult { get; set; }
 
+    public HashSet<ushort> UnsettledStopAxes { get; } = [];
+
     public short SetDecStopTime(ushort cardNo, ushort axis, double stopTime) =>
         Record($"DecStop:{axis}:{stopTime}", DecStopResult);
 
@@ -172,7 +174,11 @@ internal sealed class FakeLeadshineDriver : ILeadshineDriver
             return Record($"Stop:{axis}:{stopMode}", 9);
         }
 
-        Axis(axis).Done = true;
+        if (!UnsettledStopAxes.Contains(axis))
+        {
+            Axis(axis).Done = true;
+        }
+
         return Record($"Stop:{axis}:{stopMode}", 0);
     }
 

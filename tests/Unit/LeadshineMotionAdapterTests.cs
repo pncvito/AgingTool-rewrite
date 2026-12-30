@@ -409,9 +409,24 @@ public class LeadshineMotionAdapterTests
 
         var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
         Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains("拒绝", thrown.Message, StringComparison.Ordinal);
         Assert.Contains(driver.Calls, call => call.StartsWith("Stop:0:", StringComparison.Ordinal));
         Assert.Contains(driver.Calls, call => call.StartsWith("Stop:1:", StringComparison.Ordinal));
         Assert.Contains(driver.Calls, call => call.StartsWith("Stop:2:", StringComparison.Ordinal));
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Stop_all_reports_unsettled_when_stop_was_accepted()
+    {
+        var (adapter, driver, _, _) = Create();
+        Assert.True((await adapter.ConnectAsync()).Success);
+        Assert.True((await adapter.JogAsync("AbsAxis", JogDirection.Positive, 10)).Success);
+        driver.UnsettledStopAxes.Add(0);
+
+        var thrown = await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => adapter.StopAllAxesAsync());
+        Assert.Equal("AbsAxis", thrown.AxisName);
+        Assert.Contains("无法确认停稳", thrown.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("拒绝", thrown.Message, StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 5000)]

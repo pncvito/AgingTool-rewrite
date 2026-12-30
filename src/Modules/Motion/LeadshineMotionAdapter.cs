@@ -1093,12 +1093,18 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         }
 
         string? unconfirmed = null;
+        var rejected = false;
         var issued = new List<AxisRuntime>();
         foreach (var axisConfig in _hardware.Axes)
         {
             if (!TryAxis(axisConfig.Name, out var axis, out _))
             {
-                unconfirmed ??= axisConfig.Name;
+                if (unconfirmed is null)
+                {
+                    unconfirmed = axisConfig.Name;
+                    rejected = true;
+                }
+
                 continue;
             }
 
@@ -1106,7 +1112,12 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             {
                 if (_card.Call(driver => driver.Stop(_hardware.CardNo, (ushort)axis.Config.Channel, 0)) != 0)
                 {
-                    unconfirmed ??= axis.Config.Name;
+                    if (unconfirmed is null)
+                    {
+                        unconfirmed = axis.Config.Name;
+                        rejected = true;
+                    }
+
                     continue;
                 }
 
@@ -1114,7 +1125,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
             }
             catch (Exception)
             {
-                unconfirmed ??= axis.Config.Name;
+                if (unconfirmed is null)
+                {
+                    unconfirmed = axis.Config.Name;
+                    rejected = true;
+                }
             }
         }
 
@@ -1148,7 +1163,11 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
 
         if (unconfirmed is not null)
         {
-            throw new AxisStopUnconfirmedException(unconfirmed, $"轴 {unconfirmed} 减速停被拒绝。");
+            throw new AxisStopUnconfirmedException(
+                unconfirmed,
+                rejected
+                    ? $"轴 {unconfirmed} 减速停被拒绝。"
+                    : $"轴 {unconfirmed} 减速停已接受，但无法确认停稳。");
         }
 
         return OperationResult.Ok();
