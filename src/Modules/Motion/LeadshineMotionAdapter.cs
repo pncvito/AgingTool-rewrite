@@ -38,6 +38,7 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     private int _heartbeatFailures;
     private int _emergencyStopEpoch;
     private int _linkCheckEnabled = 1;
+    private CancellationTokenSource? _resetCts;
 
     internal LeadshineMotionAdapter(
         HardwareConfig hardware,
@@ -77,8 +78,37 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
     public Task<OperationResult> DisconnectAsync(CancellationToken cancellationToken = default) =>
         RunAsync(() => DisconnectCore(), cancellationToken);
 
-    public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default) =>
-        RunAsync(() => ResetCore(cancellationToken), cancellationToken);
+    public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default)
+    {
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var previous = Interlocked.Exchange(ref _resetCts, linked);
+        previous?.Dispose();
+        return ResetAndClearAsync(linked);
+    }
+
+    public void CancelReset()
+    {
+        try
+        {
+            Volatile.Read(ref _resetCts)?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task<OperationResult> ResetAndClearAsync(CancellationTokenSource linked)
+    {
+        try
+        {
+            return await RunAsync(() => ResetCore(linked.Token), linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _resetCts, null, linked);
+            linked.Dispose();
+        }
+    }
 
     public void PulseHeartbeat() => PulseCore();
 

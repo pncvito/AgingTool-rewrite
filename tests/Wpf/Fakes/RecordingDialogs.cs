@@ -6,6 +6,8 @@ internal sealed class RecordingDialogs : IDialogs
 {
     public bool NextConfirmResult { get; set; } = ConfirmDialogPolicy.DefaultResult;
 
+    public Queue<bool> ConfirmResults { get; } = new();
+
     public bool IsOpen { get; set; }
 
     public List<string> Confirms { get; } = [];
@@ -15,6 +17,11 @@ internal sealed class RecordingDialogs : IDialogs
     public bool Confirm(string message, string title = ConfirmDialogPolicy.DefaultTitle)
     {
         Confirms.Add(message);
+        if (ConfirmResults.Count > 0)
+        {
+            return ConfirmResults.Dequeue();
+        }
+
         return NextConfirmResult;
     }
 

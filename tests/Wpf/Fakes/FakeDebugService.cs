@@ -6,7 +6,65 @@ namespace AgingTool.Tests.Wpf.Fakes;
 
 internal sealed class FakeDebugService : IDebugService
 {
-    public List<(string AxisName, double SafetyDistance, double MaxTravel)> FindTravelCalls { get; } = [];
+    public bool IsHoming { get; set; }
+
+    public bool IsFindingTravel { get; set; }
+
+    public DebugGate Gate { get; set; } = new()
+    {
+        MotionAllowed = true,
+        OutputAllowed = true,
+    };
+
+    public SoftTravelCheck SoftTravel { get; set; } = SoftTravelCheck.Inside;
+
+    public OperationResult NextResult { get; set; } = OperationResult.Ok();
+
+    public FindTravelResult NextFindResult { get; set; } = FindTravelResult.Ok(0, 10, "寻限位完成。");
+
+    public FindTravelResult NextFindTravelResult
+    {
+        get => NextFindResult;
+        set => NextFindResult = value;
+    }
+
+    public Dictionary<string, FindTravelResult> FindTravelResults { get; } = new(StringComparer.Ordinal);
+
+    public OperationResult NextWaitMoveResult { get; set; } = OperationResult.Ok();
+
+    public string? PrecheckFailure { get; set; }
+
+    public TaskCompletionSource? MoveGate { get; set; }
+
+    public TaskCompletionSource? FindTravelGate { get; set; }
+
+    public TaskCompletionSource? SafetyMoveGate { get; set; }
+
+    public int GetGateCalls { get; private set; }
+
+    public int CheckSoftTravelCalls { get; private set; }
+
+    public string? LastSoftTravelAxis { get; private set; }
+
+    public double LastSoftTravelTarget { get; private set; }
+
+    public List<string> HomeCalls { get; } = [];
+
+    public List<(string Axis, bool Persist)> SetZeroCalls { get; } = [];
+
+    public List<string> ClearFaultCalls { get; } = [];
+
+    public int ClearAllFaultsCalls { get; private set; }
+
+    public List<string> EnableCalls { get; } = [];
+
+    public List<(string Axis, JogDirection Direction, double Velocity)> JogStartCalls { get; } = [];
+
+    public List<string> JogStopCalls { get; } = [];
+
+    public List<(string Axis, double Distance, double Velocity)> RelativeCalls { get; } = [];
+
+    public List<(string Axis, double Position, double Velocity)> AbsoluteCalls { get; } = [];
 
     public List<(string AxisName, double Position, string SpeedName)> WaitMoves { get; } = [];
 
@@ -14,65 +72,118 @@ internal sealed class FakeDebugService : IDebugService
 
     public int BatchCalls { get; private set; }
 
-    public FindTravelResult NextFindTravelResult { get; set; } = FindTravelResult.Ok(1.5, 88.25, "轴寻限位完成。");
+    public List<string> CylinderExtendCalls { get; } = [];
 
-    public Dictionary<string, FindTravelResult> FindTravelResults { get; } = new(StringComparer.Ordinal);
+    public List<string> CylinderRetractCalls { get; } = [];
 
-    public OperationResult StopAllResult { get; set; } = OperationResult.Ok();
+    public List<string> CylinderActCalls { get; } = [];
 
-    public OperationResult NextWaitMoveResult { get; set; } = OperationResult.Ok();
+    public List<(string Name, bool On)> WriteOutputCalls { get; } = [];
 
-    public string? PrecheckFailure { get; set; }
+    public List<string> FindTravelCalls { get; } = [];
 
-    public TaskCompletionSource? FindTravelGate { get; set; }
+    public List<(string AxisName, double SafetyDistance, double MaxTravel)> FindTravelRequests { get; } = [];
 
-    public TaskCompletionSource? SafetyMoveGate { get; set; }
+    public DebugGate GetGate()
+    {
+        GetGateCalls++;
+        return Gate;
+    }
 
-    public DebugGate GetGate() => new() { MotionAllowed = true, OutputAllowed = true };
+    public SoftTravelCheck CheckSoftTravel(string axisName, double targetPosition)
+    {
+        CheckSoftTravelCalls++;
+        LastSoftTravelAxis = axisName;
+        LastSoftTravelTarget = targetPosition;
+        return SoftTravel;
+    }
 
-    public SoftTravelCheck CheckSoftTravel(string axisName, double targetPosition) => SoftTravelCheck.Inside;
-
-    public Task<OperationResult> HomeAsync(string axisName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> HomeAsync(string axisName, CancellationToken cancellationToken = default)
+    {
+        HomeCalls.Add(axisName);
+        return Task.FromResult(NextResult);
+    }
 
     public Task<OperationResult> SetZeroAsync(
         string axisName,
         bool persistAxisJson,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+        CancellationToken cancellationToken = default)
+    {
+        SetZeroCalls.Add((axisName, persistAxisJson));
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> ClearFaultAsync(string axisName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> ClearFaultAsync(string axisName, CancellationToken cancellationToken = default)
+    {
+        ClearFaultCalls.Add(axisName);
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> ClearAllFaultsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> ClearAllFaultsAsync(CancellationToken cancellationToken = default)
+    {
+        ClearAllFaultsCalls++;
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> EnableAsync(string axisName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> EnableAsync(string axisName, CancellationToken cancellationToken = default)
+    {
+        EnableCalls.Add(axisName);
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> JogStartAsync(
+    public TaskCompletionSource? JogStartGate { get; set; }
+
+    public Queue<TaskCompletionSource> JogStartGates { get; } = new();
+
+    public async Task<OperationResult> JogStartAsync(
         string axisName,
         JogDirection direction,
         double velocity,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+        CancellationToken cancellationToken = default)
+    {
+        JogStartCalls.Add((axisName, direction, velocity));
+        if (JogStartGates.Count > 0)
+        {
+            await JogStartGates.Dequeue().Task.ConfigureAwait(true);
+        }
+        else if (JogStartGate is not null)
+        {
+            await JogStartGate.Task.ConfigureAwait(true);
+        }
 
-    public Task<OperationResult> JogStopAsync(string axisName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+        return NextResult;
+    }
+
+    public Task<OperationResult> JogStopAsync(string axisName, CancellationToken cancellationToken = default)
+    {
+        JogStopCalls.Add(axisName);
+        return Task.FromResult(OperationResult.Ok());
+    }
 
     public Task<OperationResult> MoveRelativeAsync(
         string axisName,
         double distance,
         double velocity,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+        CancellationToken cancellationToken = default)
+    {
+        RelativeCalls.Add((axisName, distance, velocity));
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> MoveAbsoluteAsync(
+    public async Task<OperationResult> MoveAbsoluteAsync(
         string axisName,
         double position,
         double velocity,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+        CancellationToken cancellationToken = default)
+    {
+        AbsoluteCalls.Add((axisName, position, velocity));
+        if (MoveGate is not null)
+        {
+            await MoveGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return NextResult;
+    }
 
     public Task<OperationResult> MoveAbsoluteAndWaitAsync(
         string axisName,
@@ -89,20 +200,35 @@ internal sealed class FakeDebugService : IDebugService
         StopAllCalls++;
         FindTravelGate?.TrySetCanceled(cancellationToken);
         SafetyMoveGate?.TrySetCanceled(cancellationToken);
-        return Task.FromResult(StopAllResult);
+        return Task.FromResult(NextResult);
     }
 
-    public Task<OperationResult> CylinderExtendAsync(string cylinderName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> CylinderExtendAsync(string cylinderName, CancellationToken cancellationToken = default)
+    {
+        CylinderExtendCalls.Add(cylinderName);
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> CylinderRetractAsync(string cylinderName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> CylinderRetractAsync(string cylinderName, CancellationToken cancellationToken = default)
+    {
+        CylinderRetractCalls.Add(cylinderName);
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> CylinderActAsync(string cylinderName, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> CylinderActAsync(string cylinderName, CancellationToken cancellationToken = default)
+    {
+        CylinderActCalls.Add(cylinderName);
+        return Task.FromResult(NextResult);
+    }
 
-    public Task<OperationResult> WriteOutputAsync(string name, bool on, CancellationToken cancellationToken = default) =>
-        Task.FromResult(OperationResult.Ok());
+    public Task<OperationResult> WriteOutputAsync(
+        string name,
+        bool on,
+        CancellationToken cancellationToken = default)
+    {
+        WriteOutputCalls.Add((name, on));
+        return Task.FromResult(NextResult);
+    }
 
     public async Task<FindTravelResult> FindAxisTravelAsync(
         string axisName,
@@ -110,7 +236,8 @@ internal sealed class FakeDebugService : IDebugService
         double maxTravel = DebugDefaults.FindTravelMaxDistance,
         CancellationToken cancellationToken = default)
     {
-        FindTravelCalls.Add((axisName, safetyDistance, maxTravel));
+        FindTravelCalls.Add(axisName);
+        FindTravelRequests.Add((axisName, safetyDistance, maxTravel));
         if (FindTravelGate is not null)
         {
             await FindTravelGate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -121,7 +248,7 @@ internal sealed class FakeDebugService : IDebugService
             return mapped;
         }
 
-        return NextFindTravelResult;
+        return NextFindResult;
     }
 
     public async Task<FindTravelBatchResult> RunFindTravelBatchAsync(

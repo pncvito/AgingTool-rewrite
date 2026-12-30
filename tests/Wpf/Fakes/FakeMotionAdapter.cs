@@ -6,6 +6,9 @@ namespace AgingTool.Tests.Wpf.Fakes;
 internal sealed class FakeMotionAdapter : IMotionAdapter
 {
     private readonly List<AxisStatus> _statuses = [];
+    private readonly List<CylinderStatus> _cylinders = [];
+    private readonly List<IoSample> _inputs = [];
+    private readonly List<IoSample> _outputs = [];
 
     public MotionConnectionState ConnectionState { get; set; } = MotionConnectionState.Disconnected;
 
@@ -19,6 +22,12 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public int ReadAxisStatusCalls { get; private set; }
 
+    public int ReadCylinderStatusCalls { get; private set; }
+
+    public int ReadDigitalInputCalls { get; private set; }
+
+    public int ReadDigitalOutputCalls { get; private set; }
+
     public event Action<MotionConnectionState>? ConnectionStateChanged;
 
     public void Connect()
@@ -31,6 +40,24 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
     {
         _statuses.Clear();
         _statuses.AddRange(statuses);
+    }
+
+    public void SetCylinders(params CylinderStatus[] statuses)
+    {
+        _cylinders.Clear();
+        _cylinders.AddRange(statuses);
+    }
+
+    public void SetInputs(params IoSample[] samples)
+    {
+        _inputs.Clear();
+        _inputs.AddRange(samples);
+    }
+
+    public void SetOutputs(params IoSample[] samples)
+    {
+        _outputs.Clear();
+        _outputs.AddRange(samples);
     }
 
     public Task<OperationResult> ConnectAsync(CancellationToken cancellationToken = default)
@@ -48,6 +75,32 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public Task<OperationResult> ResetAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());
+
+    public int CancelResetCalls { get; private set; }
+
+    public bool AllowCancelReset { get; set; } = true;
+
+    public FakeMachineBusyProbe? Busy { get; set; }
+
+    public void CancelReset()
+    {
+        CancelResetCalls++;
+        if (!AllowCancelReset)
+        {
+            return;
+        }
+
+        if (ConnectionState == MotionConnectionState.Resetting)
+        {
+            ConnectionState = MotionConnectionState.Disconnected;
+            ConnectionStateChanged?.Invoke(ConnectionState);
+        }
+
+        if (Busy is not null)
+        {
+            Busy.BoardResetting = false;
+        }
+    }
 
     public void PulseHeartbeat()
     {
@@ -139,9 +192,14 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
     public Task<OperationResult> EmergencyStopAllAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());
 
-    public CylinderStatus? GetCylinderStatus(string cylinderName) => null;
+    public CylinderStatus? GetCylinderStatus(string cylinderName) =>
+        _cylinders.FirstOrDefault(status => string.Equals(status.Name, cylinderName, StringComparison.Ordinal));
 
-    public IReadOnlyList<CylinderStatus> ReadCylinderStatuses() => [];
+    public IReadOnlyList<CylinderStatus> ReadCylinderStatuses()
+    {
+        ReadCylinderStatusCalls++;
+        return [.. _cylinders];
+    }
 
     public string? GetCylinderError(string cylinderName) => null;
 
@@ -176,9 +234,17 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public bool? ReadDo(string name) => false;
 
-    public IReadOnlyList<IoSample> ReadDigitalInputs() => [];
+    public IReadOnlyList<IoSample> ReadDigitalInputs()
+    {
+        ReadDigitalInputCalls++;
+        return [.. _inputs];
+    }
 
-    public IReadOnlyList<IoSample> ReadDigitalOutputs() => [];
+    public IReadOnlyList<IoSample> ReadDigitalOutputs()
+    {
+        ReadDigitalOutputCalls++;
+        return [.. _outputs];
+    }
 
     public Task<OperationResult> WriteDoAsync(string name, bool value, CancellationToken cancellationToken = default) =>
         Task.FromResult(OperationResult.Ok());

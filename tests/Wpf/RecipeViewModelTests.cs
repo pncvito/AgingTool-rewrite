@@ -215,7 +215,7 @@ public class RecipeViewModelTests
         var axis = harness.ViewModel.Steps[0].Axes[0];
         await harness.ViewModel.FindTravelAsync(axis);
 
-        var call = Assert.Single(harness.Debug.FindTravelCalls);
+        var call = Assert.Single(harness.Debug.FindTravelRequests);
         Assert.Equal("X", call.AxisName);
         Assert.Equal(3, call.SafetyDistance);
         Assert.Equal(400, call.MaxTravel);
@@ -303,7 +303,7 @@ public class RecipeViewModelTests
 
         await harness.ViewModel.FindAllTravelAsync();
 
-        Assert.Equal(["X", "Y"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.Equal(["X", "Y"], harness.Debug.FindTravelCalls.ToArray());
         Assert.Equal(0, harness.ViewModel.Steps[0].Axes[0].StartPos);
         Assert.Equal(10, harness.ViewModel.Steps[0].Axes[0].EndPos);
         Assert.Equal(1, harness.ViewModel.Steps[0].Axes[1].StartPos);
@@ -356,7 +356,7 @@ public class RecipeViewModelTests
         harness.Debug.FindTravelGate.TrySetResult();
         await find;
 
-        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.ToArray());
         Assert.DoesNotContain("寻限位完成", harness.ViewModel.StatusText, StringComparison.Ordinal);
         Assert.Contains("已停止", harness.ViewModel.StatusText, StringComparison.Ordinal);
     }
@@ -378,7 +378,7 @@ public class RecipeViewModelTests
 
         await harness.ViewModel.FindAllTravelAsync();
 
-        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.ToArray());
         Assert.DoesNotContain("寻限位完成", harness.ViewModel.StatusText, StringComparison.Ordinal);
         Assert.Contains("失败", harness.ViewModel.StatusText, StringComparison.Ordinal);
     }
@@ -405,7 +405,7 @@ public class RecipeViewModelTests
 
         await harness.ViewModel.FindAllTravelAsync();
 
-        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.ToArray());
     }
 
     [Fact]
@@ -433,7 +433,7 @@ public class RecipeViewModelTests
         Assert.Equal("X", harness.Debug.WaitMoves[1].AxisName);
         Assert.Equal(-1, harness.Debug.WaitMoves[1].Position);
         Assert.Empty(harness.Motion.MoveAbsoluteCalls);
-        Assert.Equal(["X"], harness.Debug.FindTravelCalls.Select(call => call.AxisName).ToArray());
+        Assert.Equal(["X"], harness.Debug.FindTravelCalls.ToArray());
     }
 
     [Fact]
