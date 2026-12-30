@@ -244,7 +244,8 @@ public class SafetyMonitorTests
         await world.ScanTimesAsync(SafetyLimits.DebounceCount);
 
         Assert.True(world.Alarms.IsActive(AlarmCode.SafetyDoorOpen));
-        Assert.True(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
+        Assert.True(world.Motion.EmergencyStopCalls > 0);
+        Assert.False(world.Motion.GetAxisStatus("AbsAxis")!.Moving);
         Assert.False(world.Motion.GetAxisStatus("EcAxis")!.Moving);
     }
 
@@ -502,28 +503,6 @@ public class SafetyMonitorTests
     }
 
     [Fact]
-    public async Task Resetting_does_not_raise_communication_lost()
-    {
-        await using var world = await SafetyWorld.CreateAsync();
-        world.Engine.State = AgingEngineState.Running;
-        await world.ScanAsync();
-
-        world.Motion.HoldResetting = true;
-        Assert.True((await world.Motion.ResetAsync()).Success);
-        Assert.Equal(MotionConnectionState.Resetting, world.Motion.ConnectionState);
-
-        await world.ScanAsync();
-
-        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
-        Assert.Empty(world.Engine.AbortReasons);
-
-        world.Motion.CompleteReset();
-        await world.ScanAsync();
-        Assert.True(world.Motion.IsConnected);
-        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
-    }
-
-    [Fact]
     public async Task Running_without_critical_alarm_writes_green_light()
     {
         await using var world = await SafetyWorld.CreateAsync();
@@ -551,6 +530,31 @@ public class SafetyMonitorTests
     }
 
     [Fact]
+    public async Task Emergency_stop_scan_returns_before_abort_finishes_and_retries_failed_estop()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        world.Engine.AbortHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.Motion.FailEmergencyStop = true;
+        world.Motion.EmergencyStop = true;
+
+        var scan = world.ScanAsync();
+        await scan.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Contains(nameof(FakeAgingEngine.AbortAsync), world.Engine.Calls);
+        Assert.Equal(1, world.Motion.EmergencyStopCalls);
+        Assert.True(world.Alarms.IsActive(AlarmCode.EmergencyStopCommandFailed));
+
+        world.Motion.FailEmergencyStop = false;
+        await world.ScanAsync();
+        Assert.Equal(2, world.Motion.EmergencyStopCalls);
+        Assert.False(AxisMoving(world.Motion));
+
+        world.Engine.AbortHold.SetResult();
+        await WaitUntilAsync(() => world.Engine.State == AgingEngineState.Faulted);
+    }
+
+    [Fact]
     public async Task Door_and_grating_alarms_are_warning_when_idle_and_critical_while_aging()
     {
         await using var idle = await SafetyWorld.CreateAsync();
@@ -571,6 +575,28 @@ public class SafetyMonitorTests
         await aging.ScanTimesAsync(SafetyLimits.DebounceCount);
         Assert.Equal(AlarmSeverity.Critical, SeverityOf(aging.Alarms, AlarmCode.SafetyDoorOpen));
         Assert.Equal(0, aging.Motion.EmergencyStopCalls);
+    }
+
+    [Fact]
+    public async Task Resetting_does_not_raise_communication_lost()
+    {
+        await using var world = await SafetyWorld.CreateAsync();
+        world.Engine.State = AgingEngineState.Running;
+        await world.ScanAsync();
+
+        world.Motion.HoldResetting = true;
+        Assert.True((await world.Motion.ResetAsync()).Success);
+        Assert.Equal(MotionConnectionState.Resetting, world.Motion.ConnectionState);
+
+        await world.ScanAsync();
+
+        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
+        Assert.Empty(world.Engine.AbortReasons);
+
+        world.Motion.CompleteReset();
+        await world.ScanAsync();
+        Assert.True(world.Motion.IsConnected);
+        Assert.False(world.Alarms.IsActive(AlarmCode.CommunicationLost));
     }
 
     private static AlarmSeverity SeverityOf(IAlarmService alarms, AlarmCode code) =>
@@ -703,6 +729,7 @@ public class SafetyMonitorTests
         {
             IsDoorEnable = doorEnable,
             IsGratingEnable = gratingEnable,
+            HasMachineSetting = true,
             Axes = twoAxes
             ?
             [

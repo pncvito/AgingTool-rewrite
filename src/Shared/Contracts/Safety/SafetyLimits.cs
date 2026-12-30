@@ -18,4 +18,7 @@ public static class SafetyLimits
 
     /// <summary>三色灯状态不变时重写输出的间隔。</summary>
     public static readonly TimeSpan TowerRewriteInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>全轴急停失败后，信号仍保持时的重试次数（与原版 SafetyMonitor 一致）。</summary>
+    public const int EmergencyStopRetryCount = 2;
 }

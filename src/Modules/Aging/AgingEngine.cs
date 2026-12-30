@@ -325,7 +325,8 @@ public sealed class AgingEngine : IAgingEngine
             out _);
         CancelQuietly(runCts);
         CancelQuietly(finishCts);
-        await EmergencyHaltAsync().ConfigureAwait(false);
+        // 原版 AbortAsync 只取消会话，进行中的运动减速停止；急停由安全监控在急停/回路路径另行下发。
+        await StopMotionAsync().ConfigureAwait(false);
         await WaitForSessionAsync(cancellationToken).ConfigureAwait(false);
         if (State != AgingEngineState.Faulted)
         {
@@ -1117,7 +1118,14 @@ public sealed class AgingEngine : IAgingEngine
         }
         else if (!wrapUp)
         {
-            await EmergencyHaltAsync().ConfigureAwait(false);
+            if (_abortRequested)
+            {
+                await StopMotionAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                await EmergencyHaltAsync().ConfigureAwait(false);
+            }
         }
 
         if (wrapUp && !_skipFinishMove && !_abortRequested)

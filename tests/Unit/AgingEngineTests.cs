@@ -347,7 +347,8 @@ public class AgingEngineTests
 
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
         Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal));
-        Assert.Contains(world.Motion.Calls, call => call == "EStop");
+        Assert.Contains(world.Motion.Calls, call => call == "StopAll");
+        Assert.DoesNotContain(world.Motion.Calls, call => call == "EStop");
     }
 
     [Fact(Timeout = 8000)]
@@ -618,6 +619,29 @@ public class AgingEngineTests
         Assert.False(result.Success);
         Assert.Contains("读取软行程失败", result.Message, StringComparison.Ordinal);
         Assert.Equal(AgingEngineState.Faulted, world.Engine.State);
+    }
+
+    [Fact(Timeout = 8000)]
+    public async Task Door_abort_decelerates_instead_of_emergency_stop()
+    {
+        await using var world = await EngineWorld.ReadyAsync();
+        var config = world.CycleConfig();
+        config.RepeatTimes = 20;
+        await world.WriteConfigAsync(config);
+        world.Motion.MoveDelay = TimeSpan.FromMilliseconds(80);
+
+        var started = await world.Engine.StartAsync();
+        Assert.True(started.Success, started.Message);
+        await WaitUntil(() => world.Motion.MoveSpans.Count > 0);
+        world.Motion.ClearCalls();
+
+        var aborted = await world.Engine.AbortAsync("安全门打开");
+        Assert.True(aborted.Success, aborted.Message);
+        await WaitUntil(() => world.Engine.State == AgingEngineState.Faulted);
+
+        Assert.Contains(world.Motion.Calls, call => call == "StopAll");
+        Assert.DoesNotContain(world.Motion.Calls, call => call == "EStop");
+        Assert.DoesNotContain(world.Motion.Calls, call => call.StartsWith("Move:", StringComparison.Ordinal) && call.EndsWith(":0", StringComparison.Ordinal));
     }
 
     [Fact]

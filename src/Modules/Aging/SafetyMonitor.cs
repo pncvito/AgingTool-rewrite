@@ -44,6 +44,8 @@ public sealed class SafetyMonitor : IBackgroundService
     private bool _circuitHandled;
     private bool _doorHandled;
     private bool _gratingHandled;
+    private int _remainingStopRetries;
+    private Task? _abortFollowUp;
 
     public SafetyMonitor(
         IMotionAdapter motion,
@@ -230,6 +232,9 @@ public sealed class SafetyMonitor : IBackgroundService
             _alarms.ClearAll();
         }
 
+        var retryEmergency = (_eStop.Stable && _eStopHandled && !enteredRunning)
+            || (_circuit.Stable && _circuitHandled && !enteredRunning);
+
         if (_eStop.Stable)
         {
             await HandleEmergencyStopAsync(state, enteredRunning, cancellationToken).ConfigureAwait(false);
@@ -246,6 +251,15 @@ public sealed class SafetyMonitor : IBackgroundService
         else
         {
             _circuitHandled = false;
+        }
+
+        if (!_eStop.Stable && !_circuit.Stable)
+        {
+            Volatile.Write(ref _remainingStopRetries, 0);
+        }
+        else if (retryEmergency)
+        {
+            await RetryEmergencyStopAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (_door.Stable)
@@ -316,10 +330,7 @@ public sealed class SafetyMonitor : IBackgroundService
             _alarms.Raise(AlarmCode.CommunicationLost, AlarmSeverity.Critical, "运动控制卡通讯中断。");
             if (IsAgingActive(ReadEngineState()))
             {
-                await CallEngineAsync(
-                        () => _engine.AbortAsync("运动控制卡通讯中断", cancellationToken),
-                        "通讯中断中止老化")
-                    .ConfigureAwait(false);
+                FireAbort("运动控制卡通讯中断", "通讯中断中止老化");
             }
 
             _disconnectHandled = true;
@@ -355,10 +366,7 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _readFailureAborted = true;
-        await CallEngineAsync(
-                () => _engine.AbortAsync("安全输入连续读取失败", cancellationToken),
-                "安全输入读取失败中止老化")
-            .ConfigureAwait(false);
+        FireAbort("安全输入连续读取失败", "安全输入读取失败中止老化");
     }
 
     private void HandleReadSuccess()
@@ -394,13 +402,7 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _eStopHandled = true;
-        if (IsAgingActive(state))
-        {
-            await CallEngineAsync(() => _engine.AbortAsync("急停", cancellationToken), "急停中止老化")
-                .ConfigureAwait(false);
-        }
-
-        await EmergencyStopHardwareAsync(cancellationToken).ConfigureAwait(false);
+        await EmergencyAsync("急停", state, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandleSafetyCircuitAsync(
@@ -415,13 +417,22 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _circuitHandled = true;
-        if (IsAgingActive(state))
+        await EmergencyAsync("安全回路断开", state, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task EmergencyAsync(string reason, AgingEngineState? state, CancellationToken cancellationToken)
+    {
+        Task? abort = null;
+        if (IsAgingActive(state) && !AbortInFlight())
         {
-            await CallEngineAsync(() => _engine.AbortAsync("安全回路断开", cancellationToken), "安全回路中止老化")
-                .ConfigureAwait(false);
+            abort = StartAbort(reason, $"{reason}中止老化");
         }
 
-        await EmergencyStopHardwareAsync(cancellationToken).ConfigureAwait(false);
+        await EmergencyStopHardwareAsync(cancellationToken, trackRetries: true).ConfigureAwait(false);
+        if (abort is not null)
+        {
+            _abortFollowUp = AfterAbortAsync(abort, reason);
+        }
     }
 
     private async Task HandleDoorAsync(
@@ -439,14 +450,17 @@ public sealed class SafetyMonitor : IBackgroundService
         }
 
         _doorHandled = true;
-        if (IsAgingActive(state))
+        if (busy)
         {
-            await CallEngineAsync(() => _engine.AbortAsync("安全门打开", cancellationToken), "安全门中止老化")
-                .ConfigureAwait(false);
+            if (!AbortInFlight())
+            {
+                FireAbort(reason, "安全门中止老化");
+            }
+
             return;
         }
 
-        await StopAllAxesAsync(cancellationToken).ConfigureAwait(false);
+        await StopAllAxesAsync(reason, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandleGratingAsync(
@@ -454,40 +468,37 @@ public sealed class SafetyMonitor : IBackgroundService
         bool enteredRunning,
         CancellationToken cancellationToken)
     {
-        _alarms.Raise(AlarmCode.SafetyGratingBlocked, IsAgingActive(state) ? AlarmSeverity.Critical : AlarmSeverity.Warning, "安全光栅被遮挡");
+        var busy = IsAgingActive(state);
+        const string reason = "安全光栅被遮挡";
+        _alarms.Raise(AlarmCode.SafetyGratingBlocked, busy ? AlarmSeverity.Critical : AlarmSeverity.Warning, reason);
         if (_gratingHandled && !enteredRunning)
         {
             return;
         }
 
         _gratingHandled = true;
-        if (IsAgingActive(state))
+        if (busy)
         {
-            await CallEngineAsync(() => _engine.AbortAsync("安全光栅被遮挡", cancellationToken), "光栅中止老化")
-                .ConfigureAwait(false);
+            if (!AbortInFlight())
+            {
+                FireAbort(reason, "光栅中止老化");
+            }
+
             return;
         }
 
-        await StopAllAxesAsync(cancellationToken).ConfigureAwait(false);
+        await StopAllAxesAsync(reason, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task EmergencyStopHardwareAsync(CancellationToken cancellationToken)
+    private static string DoorReason(SafetySample sample) =>
+        sample.OpenDoors.Count > 0 ? $"安全门打开：{string.Join("、", sample.OpenDoors)}" : "安全门打开";
+
+    private async Task<bool> EmergencyStopHardwareAsync(CancellationToken cancellationToken, bool trackRetries)
     {
-        try
+        var stopped = await TryEmergencyStopAsync(cancellationToken).ConfigureAwait(false);
+        if (trackRetries)
         {
-            var stopped = await _motion.EmergencyStopAllAsync(cancellationToken).ConfigureAwait(false);
-            if (!stopped.Success)
-            {
-                _alarms.Raise(
-                    AlarmCode.EmergencyStopCommandFailed,
-                    AlarmSeverity.Critical,
-                    string.IsNullOrWhiteSpace(stopped.Message) ? "全轴急停失败。" : stopped.Message);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _log.Error(ex, "全轴急停异常。");
-            _alarms.Raise(AlarmCode.EmergencyStopCommandFailed, AlarmSeverity.Critical, "全轴急停失败。");
+            Volatile.Write(ref _remainingStopRetries, stopped ? 0 : SafetyLimits.EmergencyStopRetryCount);
         }
 
         try
@@ -502,22 +513,89 @@ public sealed class SafetyMonitor : IBackgroundService
         {
             _log.Warning(ex, "关闭气缸异常。");
         }
+
+        return stopped;
     }
 
-    private async Task StopAllAxesAsync(CancellationToken cancellationToken)
+    private async Task<bool> TryEmergencyStopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var stopped = await _motion.EmergencyStopAllAsync(cancellationToken).ConfigureAwait(false);
+            if (stopped.Success)
+            {
+                return true;
+            }
+
+            _alarms.Raise(
+                AlarmCode.EmergencyStopCommandFailed,
+                AlarmSeverity.Critical,
+                string.IsNullOrWhiteSpace(stopped.Message) ? "全轴急停失败。" : stopped.Message);
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Error(ex, "全轴急停异常。");
+            _alarms.Raise(AlarmCode.EmergencyStopCommandFailed, AlarmSeverity.Critical, "全轴急停失败。");
+            return false;
+        }
+    }
+
+    private async Task RetryEmergencyStopAsync(CancellationToken cancellationToken)
+    {
+        var remaining = Volatile.Read(ref _remainingStopRetries);
+        if (remaining <= 0 || Interlocked.CompareExchange(ref _remainingStopRetries, remaining - 1, remaining) != remaining)
+        {
+            return;
+        }
+
+        if (await TryEmergencyStopAsync(cancellationToken).ConfigureAwait(false))
+        {
+            Volatile.Write(ref _remainingStopRetries, 0);
+        }
+    }
+
+    private async Task AfterAbortAsync(Task abort, string reason)
+    {
+        try
+        {
+            await abort.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "{Reason}：中止老化失败。", reason);
+        }
+
+        await EmergencyStopHardwareAsync(CancellationToken.None, trackRetries: false).ConfigureAwait(false);
+    }
+
+    private async Task StopAllAxesAsync(string reason, CancellationToken cancellationToken)
     {
         try
         {
             var result = await _motion.StopAllAxesAsync(cancellationToken).ConfigureAwait(false);
             if (!result.Success)
             {
-                _log.Warning("减速停轴失败：{Message}", result.Message);
+                _log.Warning("{Reason}：减速停轴失败：{Message}", reason, result.Message);
+                await EscalateStopAsync(reason, cancellationToken).ConfigureAwait(false);
             }
+        }
+        catch (AxisStopUnconfirmedException ex)
+        {
+            _log.Warning(ex, "{Reason}：减速停轴无法确认停稳。", reason);
+            await EscalateStopAsync(reason, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.Warning(ex, "减速停轴异常。");
+            _log.Warning(ex, "{Reason}：减速停轴异常。", reason);
+            await EscalateStopAsync(reason, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private async Task EscalateStopAsync(string reason, CancellationToken cancellationToken)
+    {
+        _log.Warning("{Reason}：停轴无法确认，升级为全轴急停。", reason);
+        await EmergencyStopHardwareAsync(cancellationToken, trackRetries: false).ConfigureAwait(false);
     }
 
     private async Task CallEngineAsync(Func<Task> call, string action)
@@ -532,6 +610,17 @@ public sealed class SafetyMonitor : IBackgroundService
         }
     }
 
+    private bool AbortInFlight() => _abortFollowUp is { IsCompleted: false };
+
+    private Task StartAbort(string reason, string action)
+    {
+        var abort = CallEngineAsync(() => _engine.AbortAsync(reason), action);
+        _abortFollowUp = abort;
+        return abort;
+    }
+
+    private void FireAbort(string reason, string action) => _abortFollowUp = StartAbort(reason, action);
+
     private async Task RefreshTowerAsync(CancellationToken cancellationToken)
     {
         try
@@ -543,9 +632,6 @@ public sealed class SafetyMonitor : IBackgroundService
             _log.Warning(ex, "刷新三色灯失败。");
         }
     }
-
-    private static string DoorReason(SafetySample sample) =>
-        sample.OpenDoors.Count > 0 ? $"安全门打开：{string.Join("、", sample.OpenDoors)}" : "安全门打开";
 
     private bool IsDoorTripped(SafetySample sample)
     {
@@ -606,6 +692,7 @@ public sealed class SafetyMonitor : IBackgroundService
         _circuitHandled = false;
         _doorHandled = false;
         _gratingHandled = false;
+        Volatile.Write(ref _remainingStopRetries, 0);
     }
 
     private void ResetDebouncers()
