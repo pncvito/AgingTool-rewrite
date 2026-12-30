@@ -272,6 +272,8 @@ public class HardwareConfigReaderTests
             Assert.Equal(AxisHomeKind.EtherCatServo, config.Axes.Single(axis => axis.Name == "EcAxis").HomeKind);
             Assert.Equal(2, config.Axes.Single(axis => axis.Name == "EcAxis").MotorType);
             Assert.True(config.Axes.Single(axis => axis.Name == "AbsAxis").IsAbsEncoder);
+            Assert.Equal(0, config.Axes.Single(axis => axis.Name == "AbsAxis").OffsetPos);
+            Assert.Equal(4, config.Axes.Single(axis => axis.Name == "AbsAxis").HomeCoordinate);
             Assert.True(config.Axes.Single(axis => axis.Name == "AbsAxis").HasSlaveId);
             Assert.Equal(5, config.Axes.Single(axis => axis.Name == "AbsAxis").SlaveId);
             Assert.Equal(24831, config.Axes.Single(axis => axis.Name == "EcAxis").Address);
@@ -313,6 +315,40 @@ public class HardwareConfigReaderTests
             var loaded = HardwareConfigReader.Load(directory.FullName);
             Assert.True(loaded.Success, loaded.Error);
             Assert.False(loaded.Config!.HasMachineSetting);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Absolute_encoder_offset_comes_from_home_offset_even_when_home_coordinate_is_nonzero()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-absoffset-");
+        try
+        {
+            CopyFixture(directory.FullName);
+            File.WriteAllText(Path.Combine(directory.FullName, "Axis.Json"), """
+                {
+                  "Axes": [
+                    {
+                      "Name": "AbsAxis",
+                      "Channel": 0,
+                      "HomeKind": "AbsoluteEncoder",
+                      "HomeOrder": 1,
+                      "IsAbsEncoder": true,
+                      "HomeProperty": { "HomeOffset": 1.25, "HomeCoordinate": 9 }
+                    }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var axis = Assert.Single(loaded.Config!.Axes);
+            Assert.Equal(1.25, axis.HomeOffset);
+            Assert.Equal(9, axis.HomeCoordinate);
+            Assert.Equal(1.25, axis.OffsetPos);
         }
         finally
         {

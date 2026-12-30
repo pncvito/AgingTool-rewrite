@@ -415,6 +415,56 @@ public class LeadshineMotionAdapterTests
     }
 
     [Fact(Timeout = 5000)]
+    public async Task Absolute_encoder_connect_uses_home_offset_not_home_coordinate()
+    {
+        var directory = Directory.CreateTempSubdirectory("agingtool-abs-homeoffset-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(ConfigHardwareFixture.Location))
+            {
+                File.Copy(file, Path.Combine(directory.FullName, Path.GetFileName(file)), overwrite: true);
+            }
+
+            File.WriteAllText(Path.Combine(directory.FullName, "Axis.Json"), """
+                {
+                  "Axes": [
+                    {
+                      "Name": "AbsAxis",
+                      "Channel": 0,
+                      "HomeKind": "AbsoluteEncoder",
+                      "HomeOrder": 1,
+                      "IsAbsEncoder": true,
+                      "HomeProperty": { "HomeOffset": 1.25, "HomeCoordinate": 9 }
+                    },
+                    { "Name": "EcAxis", "Channel": 1, "HomeKind": "EtherCatServo", "HomeOrder": 2 },
+                    { "Name": "PulseAxis", "Channel": 2, "HomeKind": "Pulse", "HomeOrder": 3 }
+                  ]
+                }
+                """);
+            var loaded = HardwareConfigReader.Load(directory.FullName);
+            Assert.True(loaded.Success, loaded.Error);
+            var driver = new FakeLeadshineDriver(loaded.Config!.CardKind);
+            var clock = new ManualClock();
+            var adapter = new LeadshineMotionAdapter(
+                loaded.Config,
+                driver,
+                clock,
+                (delay, _) =>
+                {
+                    clock.Advance(delay);
+                    return Task.CompletedTask;
+                });
+            Assert.True((await adapter.ConnectAsync()).Success);
+            Assert.Contains(driver.Calls, call => call.StartsWith("SetOffset:0:1.25", StringComparison.Ordinal));
+            Assert.DoesNotContain(driver.Calls, call => call.StartsWith("SetOffset:0:9", StringComparison.Ordinal));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact(Timeout = 5000)]
     public async Task Move_that_ends_on_a_limit_or_alarm_is_not_success()
     {
         var (adapter, driver, _, _) = Create();
