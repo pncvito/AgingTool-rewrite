@@ -74,7 +74,7 @@ public class AlarmPanelViewTests
     {
         var registration = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"));
         Assert.Contains("RegisterForNavigation<AlarmPanelView, AlarmPanelViewModel>(ViewNames.AlarmPanel)", registration, StringComparison.Ordinal);
-        Assert.Contains("AlarmPanelViewModel.DispatchToUi", registration, StringComparison.Ordinal);
+        Assert.Contains("UiDispatch.BeginInvoke", registration, StringComparison.Ordinal);
         Assert.Contains("IAlarmService", registration, StringComparison.Ordinal);
         Assert.Contains("IEventAggregator", registration, StringComparison.Ordinal);
 

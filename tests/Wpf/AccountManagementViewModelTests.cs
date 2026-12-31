@@ -305,6 +305,43 @@ public class AccountManagementViewModelTests
     }
 
     [Fact]
+    public async Task Account_list_reload_does_not_block_the_caller_when_the_store_is_slow()
+    {
+        var harness = Harness.Create(UserRole.Admin, "admin");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Auth.ListAccountsHold = hold;
+        var reload = harness.ViewModel.RefreshAccountsAsync();
+        Assert.False(reload.IsCompleted);
+        hold.TrySetResult();
+        await reload;
+        Assert.Contains(harness.ViewModel.Accounts, row => row.UserName == "admin");
+    }
+
+    [Fact]
+    public async Task Stale_reload_does_not_refill_accounts_after_logout()
+    {
+        var harness = Harness.Create(UserRole.Admin, "admin");
+        harness.ViewModel.OnNavigatedTo(Navigate());
+        Assert.NotEmpty(harness.ViewModel.Accounts);
+
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Auth.ListAccountsHold = hold;
+        harness.Auth.ListAccountsEntered = entered;
+        var reload = harness.ViewModel.RefreshAccountsAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        harness.Auth.SignIn("op", UserRole.Operator);
+        Assert.False(harness.ViewModel.CanManageAccounts);
+        Assert.Empty(harness.ViewModel.Accounts);
+
+        hold.TrySetResult();
+        await reload;
+        Assert.False(harness.ViewModel.CanManageAccounts);
+        Assert.Empty(harness.ViewModel.Accounts);
+    }
+
+    [Fact]
     public void Dispose_unsubscribes_CurrentChanged()
     {
         var harness = Harness.Create(UserRole.Admin, "admin");

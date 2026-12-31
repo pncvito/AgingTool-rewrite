@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Windows;
 using AgingTool.App.Navigation;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Auth;
@@ -215,24 +214,7 @@ public sealed class MainWindowViewModel : BindableBase, IDisposable
         }
     }
 
-    internal static void DispatchToUi(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            dispatcher.BeginInvoke(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher may already be shutting down.
-        }
-    }
+    internal static void DispatchToUi(Action action) => UiDispatch.BeginInvoke(action);
 
     private void RefreshBoardStatus()
     {

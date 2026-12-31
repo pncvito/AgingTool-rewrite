@@ -365,6 +365,14 @@ public class HistoryRecorderTests
             return _inner.Query(query);
         }
 
+        public Task<IReadOnlyList<AgingSessionRecord>> QueryAsync(
+            HistoryQuery query,
+            CancellationToken cancellationToken = default)
+        {
+            QueryCount++;
+            return _inner.QueryAsync(query, cancellationToken);
+        }
+
         public IReadOnlyList<AccuracyRecord>? GetAccuracy(string runId) => _inner.GetAccuracy(runId);
 
         public int DeleteExpiredAccuracy() => _inner.DeleteExpiredAccuracy();

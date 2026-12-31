@@ -44,6 +44,9 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
     private string _statusText = "";
     private string _emptyText = "没有符合条件的历史记录。";
     private bool _busy;
+    private bool _exclusiveBusy;
+    private int _queryGeneration;
+    private int _busyGeneration;
     private int _matchedCount;
     private HistoryRowViewModel? _selectedRun;
     private HistoryQuery _lastQuery = new();
@@ -65,7 +68,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
             toasts,
             fileSave,
             TimeProvider.System,
-            DispatchToUi)
+            UiDispatch.BeginInvoke)
     {
     }
 
@@ -78,7 +81,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         IToastService toasts,
         IFileSaveDialog fileSave,
         TimeProvider clock)
-        : this(history, reports, auth, operationLog, dialogs, toasts, fileSave, clock, DispatchToUi)
+        : this(history, reports, auth, operationLog, dialogs, toasts, fileSave, clock, UiDispatch.BeginInvoke)
     {
     }
 
@@ -104,7 +107,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
 
         ApplyDefaultDates();
-        QueryCommand = new DelegateCommand(Query, CanRun);
+        QueryCommand = new DelegateCommand(ExecuteQuery, CanRun);
         ShowAllCommand = new DelegateCommand(ShowAll, CanRun);
         GenerateReportCommand = new DelegateCommand(ExecuteGenerateReport, CanRun);
         ExportCommand = new DelegateCommand(ExecuteExport, CanRun);
@@ -182,7 +185,10 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         RaisePropertyChanged(nameof(IsActive));
         RaisePropertyChanged(nameof(LineStation));
         RaiseBusy();
-        Query();
+        if (!_busy)
+        {
+            Query();
+        }
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -201,28 +207,43 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
 
         _disposed = true;
+        Interlocked.Increment(ref _queryGeneration);
         _auth.CurrentChanged -= _authChangedHandler;
     }
 
-    public void Query()
+    public void Query() => _ = QueryAsync();
+
+    public async Task QueryAsync()
     {
-        if (_busy || !CanRun())
+        if (_disposed || _exclusiveBusy || !_auth.HasPermission(Permission.ViewStatus))
         {
             return;
         }
 
-        _busy = true;
-        RaiseBusy();
+        var generation = Interlocked.Increment(ref _queryGeneration);
+        var busyOwner = BeginBusy();
         try
         {
-            RefreshOperatorOptions();
             var query = BuildQuery();
             _lastQuery = query;
-            var sessions = _history.Query(query);
+            var rangeQuery = BuildRangeQuery();
+            var operators = await _history.QueryAsync(rangeQuery).ConfigureAwait(true);
+            var sessions = await _history.QueryAsync(query).ConfigureAwait(true);
+            if (generation != Volatile.Read(ref _queryGeneration) || _disposed)
+            {
+                return;
+            }
+
+            ApplyOperatorOptions(operators);
             ApplyResult(sessions);
         }
         catch (Exception ex)
         {
+            if (generation != Volatile.Read(ref _queryGeneration) || _disposed)
+            {
+                return;
+            }
+
             Entries.Clear();
             SelectedRun = null;
             MatchedCount = 0;
@@ -233,8 +254,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            EndBusy(busyOwner);
         }
     }
 
@@ -249,8 +269,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
             return;
         }
 
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginExclusiveBusy();
         try
         {
             var day = ResolveReportDay();
@@ -284,8 +303,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            EndExclusiveBusy(busyOwner);
         }
     }
 
@@ -300,8 +318,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
             return;
         }
 
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginExclusiveBusy();
         try
         {
             var suffix = _clock.GetLocalNow().ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
@@ -314,7 +331,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
 
             var query = BuildQuery();
             _lastQuery = query;
-            var sessions = _history.Query(query);
+            var sessions = await _history.QueryAsync(query).ConfigureAwait(true);
             await WriteCsvAsync(path, sessions).ConfigureAwait(true);
             RecordReport("导出历史 CSV", path, success: true);
             _toasts.Show("已导出历史记录：" + path, ToastKind.Success);
@@ -327,8 +344,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            EndExclusiveBusy(busyOwner);
         }
     }
 
@@ -355,6 +371,8 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
 
     internal HistoryQuery LastQuery => _lastQuery;
 
+    private void ExecuteQuery() => _ = QueryAsync();
+
     private void ExecuteGenerateReport() => _ = GenerateReportAsync();
 
     private void ExecuteExport() => _ = ExportAsync();
@@ -378,7 +396,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         FromDate = today.AddDays(1 - DefaultDays).ToDateTime(TimeOnly.MinValue);
     }
 
-    private void RefreshOperatorOptions()
+    private HistoryQuery BuildRangeQuery()
     {
         var rangeQuery = new HistoryQuery
         {
@@ -390,7 +408,12 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
             rangeQuery = new HistoryQuery { From = end, To = start };
         }
 
-        var names = _history.Query(rangeQuery)
+        return rangeQuery;
+    }
+
+    private void ApplyOperatorOptions(IReadOnlyList<AgingSessionRecord> sessions)
+    {
+        var names = sessions
             .Select(session => session.Operator?.Trim() ?? "")
             .Where(name => name.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -528,6 +551,40 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
     }
 
+    private int BeginBusy()
+    {
+        _busy = true;
+        RaiseBusy();
+        return Interlocked.Increment(ref _busyGeneration);
+    }
+
+    private void EndBusy(int owner)
+    {
+        if (owner != Volatile.Read(ref _busyGeneration))
+        {
+            return;
+        }
+
+        _busy = false;
+        RaiseBusy();
+    }
+
+    private int BeginExclusiveBusy()
+    {
+        _exclusiveBusy = true;
+        return BeginBusy();
+    }
+
+    private void EndExclusiveBusy(int owner)
+    {
+        if (owner == Volatile.Read(ref _busyGeneration))
+        {
+            _exclusiveBusy = false;
+        }
+
+        EndBusy(owner);
+    }
+
     private bool CanRun() => !_disposed && !_busy && _auth.HasPermission(Permission.ViewStatus);
 
     private void RaiseBusy()
@@ -546,19 +603,6 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
 
         _dispatch(action);
-    }
-
-    internal static void DispatchToUi(Action action)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.BeginInvoke(action);
     }
 
     private DateOnly Today() => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);

@@ -943,6 +943,9 @@ public class DebugServiceTests
 
         public AuditQueryResult Query(AuditQuery query) => new([], AuditIntegrity.Ok);
 
+        public Task<AuditQueryResult> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Query(query));
+
         public Task<OperationResult> ExportCsvAsync(
             AuditQuery query,
             string filePath,

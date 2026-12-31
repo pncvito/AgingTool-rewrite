@@ -476,7 +476,7 @@ public class HistoryServiceTests
     }
 
     [Fact]
-    public void Query_filters_by_local_day_and_operator_and_returns_one_row_per_id()
+    public async Task Query_filters_by_local_day_and_operator_and_returns_one_row_per_id()
     {
         var (service, root, _) = Create(Noon);
         try
@@ -500,6 +500,8 @@ public class HistoryServiceTests
 
             var all = service.Query(new HistoryQuery());
             Assert.Equal(["d", "c", "a", "b"], all.Select(row => row.Id).ToArray());
+            var asyncAll = await service.QueryAsync(new HistoryQuery());
+            Assert.Equal(all.Select(row => row.Id), asyncAll.Select(row => row.Id));
             Assert.Equal(9, all.Single(row => row.Id == "a").Stats.CycleCount);
 
             var zhang = service.Query(new HistoryQuery { OperatorName = " han " });

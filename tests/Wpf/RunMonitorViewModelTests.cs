@@ -1,3 +1,5 @@
+using System.IO;
+using System.Threading;
 using AgingTool.App.Services;
 using AgingTool.App.ViewModels;
 using AgingTool.Shared.Contracts.Aging;
@@ -78,7 +80,7 @@ public class RunMonitorViewModelTests
     }
 
     [Fact]
-    public void Navigation_starts_and_stops_coordinate_polling()
+    public async Task Navigation_starts_and_stops_coordinate_polling()
     {
         using var harness = Harness.Create(UserRole.Engineer);
         harness.Motion.Connect();
@@ -92,6 +94,7 @@ public class RunMonitorViewModelTests
         Assert.False(harness.Timer.IsRunning);
 
         harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.CoordinateRefresh;
         Assert.True(harness.ViewModel.IsCoordinatePolling);
         Assert.True(harness.Timer.IsRunning);
         Assert.Equal(1, harness.Motion.ReadAxisStatusCalls);
@@ -107,9 +110,11 @@ public class RunMonitorViewModelTests
         Assert.Equal(readsAfterEnter, harness.Motion.ReadAxisStatusCalls);
 
         harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.CoordinateRefresh;
         Assert.True(harness.Timer.IsRunning);
         harness.Motion.SetAxes(new AxisStatus { Name = "X", CommandPosition = 9.5, IsHomed = true });
         harness.Timer.Pulse();
+        await harness.ViewModel.CoordinateRefresh;
         Assert.Equal(9.5, Assert.Single(harness.ViewModel.Axes).CommandPosition);
 
         harness.ViewModel.Dispose();
@@ -300,6 +305,97 @@ public class RunMonitorViewModelTests
         Assert.Equal(1, harness.ViewModel.FailCount);
         Assert.Equal(2, harness.ViewModel.AlarmCount);
         Assert.Equal("步骤 1", harness.ViewModel.MessageText);
+    }
+
+    [Fact]
+    public async Task Coordinate_refresh_skips_a_tick_while_the_previous_read_is_running()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.Motion.Connect();
+        harness.Motion.Config = new MotionConfigProjection
+        {
+            Axes = [new AxisInfo { Name = "X", HomeOrder = 1 }],
+        };
+        harness.Motion.SetAxes(new AxisStatus { Name = "X", CommandPosition = 1, IsHomed = true });
+        harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.CoordinateRefresh;
+
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Motion.ReadHold = hold;
+        harness.Timer.Pulse();
+        await WaitUntilAsync(() => harness.Motion.ConcurrentReads == 1);
+        var reads = harness.Motion.ReadAxisStatusCalls;
+        harness.Timer.Pulse();
+        harness.ViewModel.RefreshCoordinates();
+        Assert.Equal(reads, harness.Motion.ReadAxisStatusCalls);
+        Assert.Equal(1, harness.Motion.MaxConcurrentReads);
+
+        harness.Motion.SetAxes(new AxisStatus { Name = "X", CommandPosition = 8, IsHomed = true });
+        hold.TrySetResult();
+        await harness.ViewModel.CoordinateRefresh;
+        await WaitUntilAsync(() => harness.ViewModel.Axes.Count == 1 && harness.ViewModel.Axes[0].CommandPosition == 8);
+        Assert.Equal(8, Assert.Single(harness.ViewModel.Axes).CommandPosition);
+    }
+
+    [Fact]
+    public void Monitor_timer_interval_is_500ms_and_debug_stays_200ms()
+    {
+        TimeSpan? monitor = null;
+        TimeSpan? debug = null;
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                monitor = new DispatcherCoordinateRefreshTimer(MotionLimits.MonitorCoordinateRefreshInterval).Interval;
+                debug = new DispatcherCoordinateRefreshTimer().Interval;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(error);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), monitor);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), debug);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), MotionLimits.MonitorCoordinateRefreshInterval);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), MotionLimits.DebugPollInterval);
+    }
+
+    private static string RepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "AgingTool.slnx")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        throw new InvalidOperationException("找不到 AgingTool.slnx。");
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition());
     }
 
     private sealed class Harness : IDisposable

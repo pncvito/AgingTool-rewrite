@@ -208,6 +208,62 @@ public class OperationLogViewModelTests
     }
 
     [Fact]
+    public async Task Overlapping_queries_apply_only_the_last_result()
+    {
+        var harness = Harness.Create();
+        harness.Log.Add(Now, "admin", "账号", "登录", "first", success: true);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Log.QueryHold = hold;
+        harness.Log.QueryEntered = entered;
+
+        var first = harness.ViewModel.QueryAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        harness.Log.QueryHold = null;
+        harness.Log.QueryEntered = null;
+        harness.Log.Store.Clear();
+        harness.Log.Add(Now.AddSeconds(1), "admin", "账号", "登录", "second", success: true);
+        await harness.ViewModel.QueryAsync();
+
+        Assert.Equal("second", Assert.Single(harness.ViewModel.Entries).Detail);
+        hold.TrySetResult();
+        await first;
+        Assert.Equal("second", Assert.Single(harness.ViewModel.Entries).Detail);
+    }
+
+    [Fact]
+    public async Task Navigate_back_during_export_does_not_start_a_query_or_enable_buttons()
+    {
+        var harness = Harness.Create();
+        harness.Log.Add(Now, "admin", "账号", "登录", "kept", success: true);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Log.ExportHold = hold;
+        harness.Log.ExportEntered = entered;
+
+        var export = harness.ViewModel.ExportAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var queriesDuringExport = harness.Log.QueryCalls;
+
+        harness.ViewModel.OnNavigatedFrom(new NavigationContext(
+            null!,
+            new Uri(ViewNames.OperationLog, UriKind.Relative)));
+        harness.ViewModel.OnNavigatedTo(new NavigationContext(
+            null!,
+            new Uri(ViewNames.OperationLog, UriKind.Relative)));
+
+        Assert.Equal(queriesDuringExport, harness.Log.QueryCalls);
+        Assert.False(harness.ViewModel.QueryCommand.CanExecute());
+        Assert.False(harness.ViewModel.ExportCommand.CanExecute());
+        Assert.False(export.IsCompleted);
+
+        hold.TrySetResult();
+        await export;
+        Assert.True(harness.ViewModel.QueryCommand.CanExecute());
+        Assert.True(harness.ViewModel.ExportCommand.CanExecute());
+    }
+
+    [Fact]
     public void Navigate_to_loads_today_logs()
     {
         var harness = Harness.Create();
@@ -260,14 +316,14 @@ public class OperationLogViewModelTests
             var dialogs = new RecordingDialogs();
             var toasts = new ToastService(new FixedClock(Now));
             var vm = new OperationLogViewModel(log, auth, dialogs, toasts, root, new FixedClock(Now));
-            vm.Query();
+            await vm.QueryAsync();
 
             Assert.True(vm.ShowIntegrityWarning);
             Assert.Contains("被修改", vm.IntegrityMessage, StringComparison.Ordinal);
             Assert.Equal(2, vm.Entries.Count);
 
             vm.Category = "账号";
-            vm.Query();
+            await vm.QueryAsync();
             Assert.Equal("tampered-token", Assert.Single(vm.Entries).Detail);
 
             await vm.ExportAsync();

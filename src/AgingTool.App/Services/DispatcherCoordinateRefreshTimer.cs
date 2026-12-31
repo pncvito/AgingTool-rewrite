@@ -1,14 +1,18 @@
 using System.Windows.Threading;
+using AgingTool.Shared.Contracts.Motion;
 
 namespace AgingTool.App.Services;
 
-/// <summary>UI-thread coordinate poller. Interval matches the debug-page 0.2 s refresh.</summary>
+/// <summary>
+/// UI-thread tick that starts a background board read. Default interval matches the debug-page 0.2 s refresh.
+/// The run-monitor page uses <see cref="MotionLimits.MonitorCoordinateRefreshInterval"/>.
+/// </summary>
 public sealed class DispatcherCoordinateRefreshTimer : ICoordinateRefreshTimer
 {
     private readonly DispatcherTimer _timer;
 
     public DispatcherCoordinateRefreshTimer()
-        : this(TimeSpan.FromMilliseconds(200))
+        : this(MotionLimits.DebugPollInterval)
     {
     }
 
@@ -24,6 +28,8 @@ public sealed class DispatcherCoordinateRefreshTimer : ICoordinateRefreshTimer
     }
 
     public bool IsRunning => _timer.IsEnabled;
+
+    public TimeSpan Interval => _timer.Interval;
 
     public event EventHandler? Tick;
 

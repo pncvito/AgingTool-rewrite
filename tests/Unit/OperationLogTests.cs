@@ -24,6 +24,8 @@ public class OperationLogTests
         var jog = temp.Log.Query(new AuditQuery { Day = Day, Category = "手动调试" });
         var saved = temp.Log.Query(new AuditQuery { Day = Day, Category = "配置" });
         var all = temp.Log.Query(new AuditQuery { Day = Day });
+        var asyncAll = await temp.Log.QueryAsync(new AuditQuery { Day = Day });
+        Assert.Equal(all.Entries.Select(entry => entry.Action), asyncAll.Entries.Select(entry => entry.Action));
 
         Assert.True(login.Integrity.Intact);
         Assert.Equal("登录失败", Assert.Single(login.Entries).Action);

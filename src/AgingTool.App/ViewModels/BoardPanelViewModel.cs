@@ -1,4 +1,3 @@
-using System.Windows;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Motion;
@@ -38,7 +37,7 @@ public sealed class BoardPanelViewModel : BindableBase, IDisposable
         IAgingEngine engine,
         IMotionAdapter motion,
         IToastService toasts)
-        : this(hardware, engine, motion, toasts, DispatchToUi)
+        : this(hardware, engine, motion, toasts, UiDispatch.BeginInvoke)
     {
     }
 
@@ -214,24 +213,7 @@ public sealed class BoardPanelViewModel : BindableBase, IDisposable
         }
     }
 
-    internal static void DispatchToUi(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            dispatcher.BeginInvoke(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher may already be shutting down.
-        }
-    }
+    internal static void DispatchToUi(Action action) => UiDispatch.BeginInvoke(action);
 
     private void ExecuteReconnect() => _ = ReconnectAsync();
 

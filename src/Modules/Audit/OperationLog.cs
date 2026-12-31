@@ -65,6 +65,12 @@ public sealed class OperationLog : IOperationLog
         return Read(query);
     }
 
+    public async Task<AuditQueryResult> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return await ReadAsync(query, cancellationToken).ConfigureAwait(false);
+    }
+
     public AuditIntegrity Verify(DateOnly day) => Read(new AuditQuery { Day = day }).Integrity;
 
     public async Task<OperationResult> ExportCsvAsync(
@@ -238,6 +244,20 @@ public sealed class OperationLog : IOperationLog
         {
             WritePending();
             return ReadUnlocked(query);
+        }
+        finally
+        {
+            _writer.Release();
+        }
+    }
+
+    private async Task<AuditQueryResult> ReadAsync(AuditQuery query, CancellationToken cancellationToken)
+    {
+        await _writer.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            WritePending();
+            return await Task.Run(() => ReadUnlocked(query), cancellationToken).ConfigureAwait(false);
         }
         finally
         {

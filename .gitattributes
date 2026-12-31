@@ -10,5 +10,8 @@ lib/** binary
 src/AgingTool.App/Assets/** binary
 build/installer/inno/** binary
 *.bat text eol=crlf
-*.isl text
-*.iss text
+# Inno Setup language and script files need CRLF; override the inno/** binary rule.
+*.isl -binary text eol=crlf
+*.iss -binary text eol=crlf
+build/installer/inno/*.isl -binary text eol=crlf
+build/installer/inno/*.iss -binary text eol=crlf

@@ -72,7 +72,7 @@ public class T31CompatibilityTests
         Assert.Equal(TestKeyHex, File.ReadAllText(Path.Combine(program.Path, "Data", "Auth", "accounts.key")).Trim());
 
         var auth = new AuthService(program.Path);
-        var listed = auth.ListAccounts();
+        var listed = await auth.ListAccountsAsync();
         Assert.Equal(3, listed.Count);
         Assert.Contains(listed, account => account.UserName == "t31-admin" && account.Role == UserRole.Admin);
         Assert.Contains(listed, account => account.UserName == "t31-legacy" && account.Role == UserRole.Operator);

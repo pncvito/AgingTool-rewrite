@@ -180,7 +180,7 @@ Vito 已确认按建议使用 DryIoc，前提是 Prism 8 有 DryIoc 版本。**P
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### 2.2 仓库拓扑（仓库 `pncvito/AgingTool-rewrite`，已创建；本阶段不创建工程）
+### 2.2 仓库拓扑（仓库 `pncvito/AgingTool-rewrite`，工程已创建）
 
 与参考基本同构，降低对照 SPEC/验收成本；命名空间仍用 `AgingTool.*`，**代码从零编写**。差别：不再有自研的模块接口和事件总线，改用 Prism。
 
@@ -454,7 +454,7 @@ OS 层限制对 `Data\` 的写权限加固属建议项，不作为软件功能�
 ### 7.1 本地构建
 
 - `dotnet test AgingTool.slnx` 或 `pwsh -File build/build.ps1 -Configuration Release`（还原→编译→测试）。  
-- 输出目录约定：主程序 `src\Bin`（与机台运控并列习惯，便于现场对照）。
+- 输出目录约定：主程序 `src/AgingTool.App/bin/x64/Debug/net10.0-windows`（Debug 构建；Release 为对应的 `Release` 目录）。
 
 ### 7.2 发布
 

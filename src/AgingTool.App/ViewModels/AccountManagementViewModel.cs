@@ -38,6 +38,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
     private readonly Action _currentChangedHandler;
     private bool _listening;
     private bool _disposed;
+    private int _reloadGeneration;
     private string _currentPassword = "";
     private string _newPassword = "";
     private string _confirmNewPassword = "";
@@ -82,7 +83,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         RefreshCommand = new DelegateCommand(RefreshAccounts, CanManage);
 
         _currentChangedHandler = OnCurrentChanged;
-        RefreshFromAuth();
+        _ = RefreshFromAuthAsync();
     }
 
     public string Title { get; } = "账号管理";
@@ -190,7 +191,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         IsActive = true;
         RaisePropertyChanged(nameof(IsActive));
         ClearSensitiveInputs();
-        RefreshFromAuth();
+        _ = RefreshFromAuthAsync();
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -211,6 +212,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
 
         StopListening();
+        Interlocked.Increment(ref _reloadGeneration);
         _disposed = true;
     }
 
@@ -321,7 +323,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
             NewUserName = "";
             NewUserPassword = "";
             SelectedRoleOption = RoleOptions[0];
-            ReloadAccounts();
+            await ReloadAccountsAsync(Interlocked.Increment(ref _reloadGeneration)).ConfigureAwait(true);
             var message = string.IsNullOrWhiteSpace(result.Message) ? "账号已添加。" : result.Message;
             _toasts.Show(message, ToastKind.Success);
         }
@@ -376,11 +378,11 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
             if (!result.Success)
             {
                 ShowAdminError(string.IsNullOrWhiteSpace(result.Message) ? "删除账号失败。" : result.Message);
-                ReloadAccounts();
+                await ReloadAccountsAsync(Interlocked.Increment(ref _reloadGeneration)).ConfigureAwait(true);
                 return;
             }
 
-            ReloadAccounts();
+            await ReloadAccountsAsync(Interlocked.Increment(ref _reloadGeneration)).ConfigureAwait(true);
             var message = string.IsNullOrWhiteSpace(result.Message) ? "账号已删除。" : result.Message;
             _toasts.Show(message, ToastKind.Success);
         }
@@ -461,8 +463,10 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
 
     public void RefreshAccounts()
     {
-        RefreshFromAuth();
+        _ = RefreshFromAuthAsync();
     }
+
+    internal Task RefreshAccountsAsync() => RefreshFromAuthAsync();
 
     internal bool CanDelete(AccountRowViewModel account, out string message)
     {
@@ -497,7 +501,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
 
     private void ExecuteResetPassword() => _ = ResetPasswordAsync();
 
-    private void OnCurrentChanged() => _dispatch(RefreshFromAuth);
+    private void OnCurrentChanged() => _dispatch(() => _ = RefreshFromAuthAsync());
 
     private void StartListening()
     {
@@ -521,12 +525,13 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         _listening = false;
     }
 
-    private void RefreshFromAuth()
+    private async Task RefreshFromAuthAsync()
     {
+        var generation = Interlocked.Increment(ref _reloadGeneration);
         CanManageAccounts = HasManagePermission();
         if (CanManageAccounts)
         {
-            ReloadAccounts();
+            await ReloadAccountsAsync(generation).ConfigureAwait(true);
         }
         else
         {
@@ -537,13 +542,19 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
     }
 
-    private void ReloadAccounts()
+    private async Task ReloadAccountsAsync(int generation)
     {
         try
         {
             var selectedName = SelectedAccount?.UserName;
+            var accounts = await _auth.ListAccountsAsync().ConfigureAwait(true);
+            if (!CanApplyReload(generation))
+            {
+                return;
+            }
+
             Accounts.Clear();
-            foreach (var account in _auth.ListAccounts())
+            foreach (var account in accounts)
             {
                 Accounts.Add(new AccountRowViewModel(account));
             }
@@ -556,12 +567,22 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
         catch (Exception ex)
         {
+            if (!CanApplyReload(generation))
+            {
+                return;
+            }
+
             Accounts.Clear();
             SelectedAccount = null;
             RaisePropertyChanged(nameof(HasAccounts));
             ShowAdminError("读取账号列表失败：" + ex.Message);
         }
     }
+
+    private bool CanApplyReload(int generation) =>
+        !_disposed
+        && generation == Volatile.Read(ref _reloadGeneration)
+        && HasManagePermission();
 
     private bool HasManagePermission() =>
         _auth.Current?.Role == UserRole.Admin
@@ -608,19 +629,9 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
     /// <summary>
     /// AuthService raises <see cref="IAuthService.CurrentChanged"/> after
     /// <c>ConfigureAwait(false)</c>, so bound collections must be updated on the UI thread.
+    /// The handler starts an async reload and does not need the UI update to finish before returning.
     /// </summary>
-    internal static void DispatchToUi(Action action)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.Invoke(action);
-    }
+    internal static void DispatchToUi(Action action) => UiDispatch.BeginInvoke(action);
 
     private void ShowPasswordError(string message)
     {

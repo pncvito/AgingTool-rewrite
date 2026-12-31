@@ -69,20 +69,41 @@ public partial class App : PrismApplication
 
     protected override void OnInitialized()
     {
-        RunOrchestrator(static orchestrator => orchestrator.StartAsync());
+        // Prism 8 OnInitialized is synchronous. Start background services without blocking
+        // the UI thread, and show login only after they are ready.
+        _ = FinishStartupAsync();
+    }
 
-        // 打开软件即在后台连接板卡；MC.json AutoOpen=false 时不自动连接。
-        _ = Container.Resolve<HardwareConnectionService>().ConnectOnStartupAsync();
-
-        if (MainWindow is MainWindow shell)
+    private async Task FinishStartupAsync()
+    {
+        try
         {
-            shell.AttachViewModel(Container.Resolve<ViewModels.MainWindowViewModel>());
-        }
+            var orchestrator = Container.Resolve<BackgroundServiceOrchestrator>();
+            await Task.Run(() => orchestrator.StartAsync()).ConfigureAwait(true);
 
-        // Do not call base.OnInitialized(): Prism would Show() MainWindow before login.
-        ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        Container.Resolve<ViewModels.MainWindowViewModel>().RefreshFromAuth();
-        Container.Resolve<ISessionCoordinator>().Start();
+            // 打开软件即在后台连接板卡；MC.json AutoOpen=false 时不自动连接。
+            _ = Container.Resolve<HardwareConnectionService>().ConnectOnStartupAsync();
+
+            if (MainWindow is MainWindow shell)
+            {
+                shell.AttachViewModel(Container.Resolve<ViewModels.MainWindowViewModel>());
+            }
+
+            // Do not call base.OnInitialized(): Prism would Show() MainWindow before login.
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Container.Resolve<ViewModels.MainWindowViewModel>().RefreshFromAuth();
+            Container.Resolve<ISessionCoordinator>().Start();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceError("启动后台服务失败: " + ex);
+            MessageBox.Show(
+                "启动后台服务失败：" + ex.Message,
+                "AgingTool",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            Shutdown();
+        }
     }
 
     /// <summary>
@@ -183,12 +204,6 @@ public partial class App : PrismApplication
         {
             System.Diagnostics.Trace.TraceError("退出清理失败: " + ex);
         }
-    }
-
-    private void RunOrchestrator(Func<BackgroundServiceOrchestrator, Task> call)
-    {
-        var orchestrator = Container.Resolve<BackgroundServiceOrchestrator>();
-        Task.Run(() => call(orchestrator)).GetAwaiter().GetResult();
     }
 
     private IntPtr _shutdownBlockHwnd;

@@ -69,6 +69,9 @@ public class RunMonitorViewTests
         var services = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppServiceRegistration.cs"));
         Assert.Contains("IBurnInConfigDirtyState", services, StringComparison.Ordinal);
         Assert.Contains("ICoordinateRefreshTimer", services, StringComparison.Ordinal);
+        var shell = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"));
+        Assert.Contains("MonitorCoordinateRefreshInterval", shell, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), AgingTool.Shared.Contracts.Motion.MotionLimits.MonitorCoordinateRefreshInterval);
 
         var navigator = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Navigation", "PrismRegionNavigator.cs"));
         Assert.Contains("OnNavigatedFrom", navigator, StringComparison.Ordinal);

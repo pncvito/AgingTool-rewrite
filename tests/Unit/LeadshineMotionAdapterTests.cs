@@ -142,7 +142,7 @@ public class LeadshineMotionAdapterTests
         var first = Task.Run(() => adapter.EnableAxisAsync("AbsAxis"));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var second = Task.Run(() => adapter.EnableAxisAsync("EcAxis"));
-        await Task.Delay(50);
+        await WaitUntil(() => !second.IsCompleted && adapter.MaxConcurrentDriverCalls == 1);
         Assert.False(second.IsCompleted);
         Assert.Equal(1, adapter.MaxConcurrentDriverCalls);
 
@@ -170,7 +170,7 @@ public class LeadshineMotionAdapterTests
         driver.SetPhysicalInput(8, high: true);
         using var cancel = new CancellationTokenSource();
         var waiting = adapter.CylinderExtendAsync("Clamp", waitForSensor: true, cancel.Token);
-        await Task.Delay(30);
+        await WaitUntil(() => !waiting.IsCompleted);
 
         var clock = Stopwatch.StartNew();
         var state = adapter.ConnectionState;
@@ -487,7 +487,7 @@ public class LeadshineMotionAdapterTests
         driver.HoldMoves = true;
         using var cts = new CancellationTokenSource();
         var move = adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true, cts.Token);
-        await Task.Delay(40);
+        await WaitUntil(() => driver.Calls.Any(call => call.StartsWith("Pmove:0:", StringComparison.Ordinal)));
         cts.Cancel();
 
         var result = await move;
@@ -574,7 +574,7 @@ public class LeadshineMotionAdapterTests
         driver.FailStopAxes.Add(0);
         using var cts = new CancellationTokenSource();
         var move = adapter.MoveAbsoluteAtVelocityAsync("AbsAxis", 5, 10, waitForInPosition: true, cts.Token);
-        await Task.Delay(50);
+        await WaitUntil(() => driver.Calls.Any(call => call.StartsWith("Pmove:0:", StringComparison.Ordinal)));
         cts.Cancel();
 
         await Assert.ThrowsAsync<AxisStopUnconfirmedException>(() => move);
@@ -1147,5 +1147,19 @@ public class LeadshineMotionAdapterTests
                 return Task.CompletedTask;
             });
         return (adapter, driver, clock, loaded.Config);
+    }
+
+    private static async Task WaitUntil(Func<bool> condition, int timeoutMs = 2000)
+    {
+        var start = Environment.TickCount64;
+        while (!condition())
+        {
+            if (Environment.TickCount64 - start > timeoutMs)
+            {
+                throw new TimeoutException("等待条件超时。");
+            }
+
+            await Task.Delay(5);
+        }
     }
 }

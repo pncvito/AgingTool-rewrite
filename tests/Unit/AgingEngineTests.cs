@@ -698,10 +698,14 @@ public class AgingEngineTests
         });
         var pausedCycles = world.Engine.Current.CompletedCycles;
         var pausedElapsed = world.Engine.Current.Elapsed;
-        await Task.Delay(150);
-        Assert.Equal(AgingEngineState.Paused, world.Engine.State);
-        Assert.Equal(pausedCycles, world.Engine.Current.CompletedCycles);
-        Assert.Equal(pausedElapsed, world.Engine.Current.Elapsed);
+        var pauseDeadline = Environment.TickCount64 + 150;
+        while (Environment.TickCount64 < pauseDeadline)
+        {
+            Assert.Equal(AgingEngineState.Paused, world.Engine.State);
+            Assert.Equal(pausedCycles, world.Engine.Current.CompletedCycles);
+            Assert.Equal(pausedElapsed, world.Engine.Current.Elapsed);
+            await Task.Delay(15);
+        }
 
         world.Motion.Inner.HoldWaitedMoves = false;
         world.Motion.Inner.ReleaseWaitedMoves();

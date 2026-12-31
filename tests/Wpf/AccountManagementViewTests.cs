@@ -43,7 +43,7 @@ public class AccountManagementViewTests
         Assert.Contains("DelegateCommand", source, StringComparison.Ordinal);
         Assert.Contains("INavigationAware", source, StringComparison.Ordinal);
         Assert.Contains("ChangeOwnPasswordAsync", source, StringComparison.Ordinal);
-        Assert.Contains("ListAccounts", source, StringComparison.Ordinal);
+        Assert.Contains("ListAccountsAsync", source, StringComparison.Ordinal);
         Assert.Contains("ManageAccounts", source, StringComparison.Ordinal);
         Assert.DoesNotContain("new AsyncDelegateCommand", source, StringComparison.Ordinal);
         Assert.DoesNotContain("CommunityToolkit.Mvvm", source, StringComparison.Ordinal);
@@ -58,7 +58,7 @@ public class AccountManagementViewTests
             "RegisterForNavigation<AccountManagementView, AccountManagementViewModel>(ViewNames.Accounts)",
             registration,
             StringComparison.Ordinal);
-        Assert.Contains("AccountManagementViewModel.DispatchToUi", registration, StringComparison.Ordinal);
+        Assert.Contains("UiDispatch.BeginInvoke", registration, StringComparison.Ordinal);
         Assert.DoesNotContain("AccountsViewModel", registration, StringComparison.Ordinal);
 
         var catalog = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Navigation", "NavigationCatalog.cs"));
