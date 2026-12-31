@@ -37,6 +37,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
     private string _statusText = "";
     private string _emptyText = "没有符合条件的操作日志。";
     private bool _busy;
+    private int _queryGeneration;
     private int _matchedCount;
 
     public OperationLogViewModel(
@@ -44,7 +45,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         IAuthService auth,
         IDialogs dialogs,
         IToastService toasts)
-        : this(operationLog, auth, dialogs, toasts, AppContext.BaseDirectory, TimeProvider.System, DispatchToUi)
+        : this(operationLog, auth, dialogs, toasts, AppContext.BaseDirectory, TimeProvider.System, UiDispatch.BeginInvoke)
     {
     }
 
@@ -55,7 +56,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         IToastService toasts,
         string programDirectory,
         TimeProvider clock)
-        : this(operationLog, auth, dialogs, toasts, programDirectory, clock, DispatchToUi)
+        : this(operationLog, auth, dialogs, toasts, programDirectory, clock, UiDispatch.BeginInvoke)
     {
     }
 
@@ -78,7 +79,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
 
         _day = Today().ToDateTime(TimeOnly.MinValue);
-        QueryCommand = new DelegateCommand(Query, CanRun);
+        QueryCommand = new DelegateCommand(ExecuteQuery, CanRun);
         ExportCommand = new DelegateCommand(ExecuteExport, CanRun);
         ResetCommand = new DelegateCommand(ResetFilters, CanRun);
 
@@ -172,7 +173,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         IsActive = true;
         RaisePropertyChanged(nameof(IsActive));
         RaiseBusy();
-        Query();
+        _ = QueryAsync();
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -191,25 +192,39 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         }
 
         _disposed = true;
+        Interlocked.Increment(ref _queryGeneration);
         _auth.CurrentChanged -= _authChangedHandler;
     }
 
-    public void Query()
+    public void Query() => _ = QueryAsync();
+
+    public async Task QueryAsync()
     {
-        if (_busy || !CanRun())
+        if (_disposed || !_auth.HasPermission(Permission.ViewAuditLog))
         {
             return;
         }
 
+        var generation = Interlocked.Increment(ref _queryGeneration);
         _busy = true;
         RaiseBusy();
         try
         {
-            var result = _operationLog.Query(BuildQuery());
+            var result = await _operationLog.QueryAsync(BuildQuery()).ConfigureAwait(true);
+            if (generation != Volatile.Read(ref _queryGeneration) || _disposed)
+            {
+                return;
+            }
+
             ApplyResult(result);
         }
         catch (Exception ex)
         {
+            if (generation != Volatile.Read(ref _queryGeneration) || _disposed)
+            {
+                return;
+            }
+
             Entries.Clear();
             MatchedCount = 0;
             ShowIntegrityWarning = false;
@@ -221,8 +236,11 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            if (generation == Volatile.Read(ref _queryGeneration))
+            {
+                _busy = false;
+                RaiseBusy();
+            }
         }
     }
 
@@ -286,6 +304,8 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         };
     }
 
+    private void ExecuteQuery() => _ = QueryAsync();
+
     private void ExecuteExport() => _ = ExportAsync();
 
     private void ResetFilters()
@@ -299,7 +319,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         UserName = "";
         Category = AllCategoriesLabel;
         Keyword = "";
-        Query();
+        _ = QueryAsync();
     }
 
     private void ApplyResult(AuditQueryResult result)
@@ -359,19 +379,6 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         }
 
         _dispatch(action);
-    }
-
-    internal static void DispatchToUi(Action action)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.BeginInvoke(action);
     }
 
     private DateOnly Today() => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);

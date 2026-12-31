@@ -305,6 +305,19 @@ public class AccountManagementViewModelTests
     }
 
     [Fact]
+    public async Task Account_list_reload_does_not_block_the_caller_when_the_store_is_slow()
+    {
+        var harness = Harness.Create(UserRole.Admin, "admin");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Auth.ListAccountsHold = hold;
+        var reload = harness.ViewModel.RefreshAccountsAsync();
+        Assert.False(reload.IsCompleted);
+        hold.TrySetResult();
+        await reload;
+        Assert.Contains(harness.ViewModel.Accounts, row => row.UserName == "admin");
+    }
+
+    [Fact]
     public void Dispose_unsubscribes_CurrentChanged()
     {
         var harness = Harness.Create(UserRole.Admin, "admin");

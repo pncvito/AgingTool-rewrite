@@ -4,7 +4,19 @@ namespace AgingTool.Tests.Wpf.Fakes;
 
 internal sealed class ManualCoordinateRefreshTimer : ICoordinateRefreshTimer
 {
+    public ManualCoordinateRefreshTimer()
+        : this(TimeSpan.FromMilliseconds(200))
+    {
+    }
+
+    public ManualCoordinateRefreshTimer(TimeSpan interval)
+    {
+        Interval = interval;
+    }
+
     public bool IsRunning { get; private set; }
+
+    public TimeSpan Interval { get; }
 
     public int StartCalls { get; private set; }
 

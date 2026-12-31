@@ -1834,11 +1834,6 @@ public sealed class LeadshineMotionAdapter : IMotionAdapter
         double encoder = 0;
         _card.Call(driver => driver.GetPositionUnit(_hardware.CardNo, channel, out command));
         _card.Call(driver => driver.GetEncoderUnit(_hardware.CardNo, channel, out encoder));
-        _card.Call(driver =>
-        {
-            driver.ReadCurrentSpeedUnit(_hardware.CardNo, channel, out _);
-            return 0;
-        });
         var io = _card.Call(driver => driver.AxisIoStatus(_hardware.CardNo, channel));
         var done = _card.Call(driver => driver.CheckDone(_hardware.CardNo, channel));
         // 原版 CheckDone 非 1（含错误码）按运动中处理，避免调用方向状态未知的轴下发动作。

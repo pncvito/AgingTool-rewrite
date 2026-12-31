@@ -69,8 +69,20 @@ internal sealed class FakeAuthService : IAuthService
         return Task.CompletedTask;
     }
 
+    public TaskCompletionSource? ListAccountsHold { get; set; }
+
     public IReadOnlyList<AccountInfo> ListAccounts() =>
         _accounts.Select(pair => new AccountInfo { UserName = pair.Key, Role = pair.Value.Role }).ToArray();
+
+    public async Task<IReadOnlyList<AccountInfo>> ListAccountsAsync(CancellationToken cancellationToken = default)
+    {
+        if (ListAccountsHold is { } hold)
+        {
+            await hold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return ListAccounts();
+    }
 
     public Task<OperationResult> ChangeOwnPasswordAsync(
         string oldPassword,

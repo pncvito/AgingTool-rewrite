@@ -62,6 +62,22 @@ public sealed class HistoryService : IHistoryService
         }
     }
 
+    public async Task<IReadOnlyList<AgingSessionRecord>> QueryAsync(
+        HistoryQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => QueryUnlocked(query), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public IReadOnlyList<AccuracyRecord>? GetAccuracy(string runId)
     {
         var path = AccuracyPath(runId);

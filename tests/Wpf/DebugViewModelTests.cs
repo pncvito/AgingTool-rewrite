@@ -12,7 +12,7 @@ namespace AgingTool.Tests.Wpf;
 public class DebugViewModelTests
 {
     [Fact]
-    public void Navigation_starts_and_stops_200ms_polling()
+    public async Task Navigation_starts_and_stops_200ms_polling()
     {
         using var harness = Harness.Create(UserRole.Engineer);
         harness.ConnectBoard();
@@ -21,6 +21,7 @@ public class DebugViewModelTests
         Assert.False(harness.Timer.IsRunning);
 
         harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.LiveRefresh;
         Assert.True(harness.ViewModel.IsActive);
         Assert.True(harness.ViewModel.IsPolling);
         Assert.True(harness.Timer.IsRunning);
@@ -37,9 +38,11 @@ public class DebugViewModelTests
         Assert.Equal(readsAfterEnter, harness.Motion.ReadAxisStatusCalls);
 
         harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.LiveRefresh;
         Assert.True(harness.Timer.IsRunning);
         harness.Motion.SetAxes(new AxisStatus { Name = "AbsAxis", CommandPosition = 12.5, IsHomed = true });
         harness.Timer.Pulse();
+        await harness.ViewModel.LiveRefresh;
         Assert.Equal(12.5, Assert.Single(harness.ViewModel.Axes).CommandPosition);
 
         harness.ViewModel.Dispose();
@@ -71,11 +74,12 @@ public class DebugViewModelTests
     }
 
     [Fact]
-    public void Dispose_stops_polling_and_unsubscribes_connection_events()
+    public async Task Dispose_stops_polling_and_unsubscribes_connection_events()
     {
         using var harness = Harness.Create(UserRole.Admin);
         harness.ConnectBoard();
         harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.LiveRefresh;
         Assert.True(harness.Timer.IsRunning);
 
         harness.ViewModel.Dispose();
@@ -530,11 +534,12 @@ public class DebugViewModelTests
     }
 
     [Fact]
-    public void Refresh_updates_axis_cylinder_and_io_status()
+    public async Task Refresh_updates_axis_cylinder_and_io_status()
     {
         using var harness = Harness.Create(UserRole.Engineer);
         harness.ConnectBoard();
         harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.LiveRefresh;
 
         harness.Motion.SetAxes(new AxisStatus
         {
@@ -550,6 +555,7 @@ public class DebugViewModelTests
         harness.Motion.SetInputs(new IoSample { Name = "Door", Channel = 1, Value = true });
         harness.Motion.SetOutputs(new IoSample { Name = "Lamp", Channel = 2, Value = true });
         harness.Timer.Pulse();
+        await harness.ViewModel.LiveRefresh;
 
         var axis = Assert.Single(harness.ViewModel.Axes);
         Assert.Equal(4.2, axis.CommandPosition);
@@ -559,6 +565,53 @@ public class DebugViewModelTests
         Assert.False(harness.ViewModel.Cylinders[0].SensorAlarm);
         Assert.Equal("开", harness.ViewModel.Inputs[0].ValueText);
         Assert.True(harness.ViewModel.Outputs[0].IsOn);
+    }
+
+    [Fact]
+    public async Task Live_refresh_does_not_delay_jog_press_or_release()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.ConnectBoard();
+        harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.LiveRefresh;
+
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Motion.ReadHold = hold;
+        harness.Timer.Pulse();
+        await WaitUntilAsync(() => harness.Motion.ConcurrentReads == 1);
+
+        var handle = harness.ViewModel.HandleButtons.First(button => button.IsPositive);
+        var press = harness.ViewModel.JogPressAsync(handle);
+        await press.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Single(harness.Debug.JogStartCalls);
+
+        var release = harness.ViewModel.JogReleaseAsync(handle);
+        await release.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Single(harness.Debug.JogStopCalls);
+
+        hold.TrySetResult();
+        await harness.ViewModel.LiveRefresh;
+        Assert.Equal(1, harness.Motion.MaxConcurrentReads);
+    }
+
+    [Fact]
+    public async Task Live_refresh_skips_a_tick_while_the_previous_read_is_running()
+    {
+        using var harness = Harness.Create(UserRole.Engineer);
+        harness.ConnectBoard();
+        harness.ViewModel.OnNavigatedTo(null!);
+        await harness.ViewModel.LiveRefresh;
+
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Motion.ReadHold = hold;
+        harness.Timer.Pulse();
+        await WaitUntilAsync(() => harness.Motion.ConcurrentReads == 1);
+        var reads = harness.Motion.ReadAxisStatusCalls;
+        harness.Timer.Pulse();
+        Assert.Equal(reads, harness.Motion.ReadAxisStatusCalls);
+        hold.TrySetResult();
+        await harness.ViewModel.LiveRefresh;
+        Assert.Equal(1, harness.Motion.MaxConcurrentReads);
     }
 
     private sealed class ViewHost

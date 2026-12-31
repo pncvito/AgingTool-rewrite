@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Windows;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts;
@@ -93,7 +92,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
             operationLog,
             dialogs,
             toasts,
-            DispatchToUi)
+            UiDispatch.BeginInvoke)
     {
     }
 
@@ -615,25 +614,7 @@ public sealed class RecipeViewModel : BindableBase, INavigationAware, IDisposabl
         return config;
     }
 
-    internal static void DispatchToUi(Action action)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            dispatcher.BeginInvoke(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher may already be shutting down.
-        }
-    }
+    internal static void DispatchToUi(Action action) => UiDispatch.BeginInvoke(action);
 
     private void ExecuteSave() => _ = SaveAsync();
 

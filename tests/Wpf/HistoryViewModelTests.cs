@@ -248,6 +248,31 @@ public class HistoryViewModelTests
         Assert.Equal("recent", Assert.Single(harness.ViewModel.Entries).Id);
     }
 
+    [Fact]
+    public async Task Overlapping_queries_apply_only_the_last_result()
+    {
+        var harness = Harness.Create();
+        harness.History.Add("first", Now, Now.AddHours(1), "admin");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.History.QueryHold = hold;
+        harness.History.QueryEntered = entered;
+
+        var first = harness.ViewModel.QueryAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        harness.History.QueryHold = null;
+        harness.History.QueryEntered = null;
+        harness.History.Store.Clear();
+        harness.History.Add("second", Now.AddMinutes(1), Now.AddHours(1), "admin");
+        await harness.ViewModel.QueryAsync();
+
+        Assert.Equal("second", Assert.Single(harness.ViewModel.Entries).Id);
+        hold.TrySetResult();
+        await first;
+        Assert.Equal("second", Assert.Single(harness.ViewModel.Entries).Id);
+        Assert.True(harness.ViewModel.QueryCommand.CanExecute());
+    }
+
     private sealed class Harness : IDisposable
     {
         private Harness(

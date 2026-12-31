@@ -32,6 +32,13 @@ public interface IHistoryService
     IReadOnlyList<AgingSessionRecord> Query(HistoryQuery query);
 
     /// <summary>
+    /// 与 <see cref="Query"/> 相同的结果。等待文件锁时不阻塞调用线程。
+    /// </summary>
+    Task<IReadOnlyList<AgingSessionRecord>> QueryAsync(
+        HistoryQuery query,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 读取 <c>Data/History/Accuracy/{id}.json</c>。
     /// 没有该文件时，返回日文件里仍嵌着的同 Id 明细；两边都没有则返回 null。
     /// 损坏的精度文件备份为 <c>{file}.{yyyyMMddHHmmss}.corrupt</c> 后返回 null。

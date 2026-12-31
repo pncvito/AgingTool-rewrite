@@ -11,6 +11,12 @@ internal sealed class FakeHistoryService : IHistoryService
 
     public bool ThrowOnQuery { get; set; }
 
+    public TaskCompletionSource? QueryHold { get; set; }
+
+    public TaskCompletionSource? QueryEntered { get; set; }
+
+    public int QueryCalls { get; private set; }
+
     public Task RecordSessionAsync(AgingSessionRecord session, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -22,6 +28,7 @@ internal sealed class FakeHistoryService : IHistoryService
     public IReadOnlyList<AgingSessionRecord> Query(HistoryQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
+        QueryCalls++;
         LastQuery = query;
         if (ThrowOnQuery)
         {
@@ -50,6 +57,19 @@ internal sealed class FakeHistoryService : IHistoryService
             .OrderByDescending(session => session.StartTime)
             .ThenByDescending(session => session.Id, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    public async Task<IReadOnlyList<AgingSessionRecord>> QueryAsync(
+        HistoryQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        QueryEntered?.TrySetResult();
+        if (QueryHold is { } hold)
+        {
+            await hold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return Query(query);
     }
 
     public IReadOnlyList<AccuracyRecord>? GetAccuracy(string runId) => null;

@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Windows;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts;
 using AgingTool.Shared.Contracts.Auth;
@@ -57,6 +56,10 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
     private bool _disposed;
     private bool _busy;
+    private int _liveRefreshBusy;
+    private int _liveRefreshGeneration;
+    private int _liveRefreshPending;
+    private Task _liveRefresh = Task.CompletedTask;
     private bool _issuingMove;
     private string? _joggingAxis;
     private int _jogToken;
@@ -85,7 +88,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         IDialogs dialogs,
         IToastService toasts,
         ICoordinateRefreshTimer refreshTimer)
-        : this(debug, motion, auth, dialogs, toasts, refreshTimer, DispatchToUi)
+        : this(debug, motion, auth, dialogs, toasts, refreshTimer, UiDispatch.BeginInvoke)
     {
     }
 
@@ -184,6 +187,8 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
     public bool IsActive { get; private set; }
 
     public bool IsPolling { get; private set; }
+
+    internal Task LiveRefresh => _liveRefresh;
 
     public int RefreshCount { get; private set; }
 
@@ -393,16 +398,123 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
             return;
         }
 
+        if (Interlocked.CompareExchange(ref _liveRefreshBusy, 1, 0) != 0)
+        {
+            Interlocked.Exchange(ref _liveRefreshPending, 1);
+            return;
+        }
+
+        Interlocked.Exchange(ref _liveRefreshPending, 0);
         RefreshCount++;
         RaisePropertyChanged(nameof(RefreshCount));
-        RefreshGate();
         RefreshConnectionText();
-        RefreshAxes();
-        RefreshCylinders();
-        RefreshInputs();
-        RefreshOutputs();
+        var generation = Volatile.Read(ref _liveRefreshGeneration);
+        _liveRefresh = RefreshLiveAsync(generation);
+    }
+
+    private async Task RefreshLiveAsync(int generation)
+    {
+        try
+        {
+            DebugLiveSnapshot snapshot;
+            try
+            {
+                snapshot = await Task.Run(ReadLiveSnapshot).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            Dispatch(() => ApplyLiveSnapshot(generation, snapshot));
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _liveRefreshBusy, 0);
+            if (Interlocked.Exchange(ref _liveRefreshPending, 0) == 1 && IsPolling && !_disposed)
+            {
+                Dispatch(RefreshLive);
+            }
+        }
+    }
+
+    private DebugLiveSnapshot ReadLiveSnapshot()
+    {
+        DebugGate? gate = null;
+        string? gateError = null;
+        try
+        {
+            gate = _debug.GetGate();
+        }
+        catch (Exception ex)
+        {
+            gateError = ex.Message;
+        }
+
+        IReadOnlyList<AxisStatus> axes = [];
+        IReadOnlyList<CylinderStatus> cylinders = [];
+        IReadOnlyList<IoSample> inputs = [];
+        IReadOnlyList<IoSample> outputs = [];
+        if (_motion.IsConnected)
+        {
+            try
+            {
+                axes = _motion.ReadAxisStatuses();
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                cylinders = _motion.ReadCylinderStatuses();
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                inputs = _motion.ReadDigitalInputs();
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                outputs = _motion.ReadDigitalOutputs();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return new DebugLiveSnapshot(gate, gateError, axes, cylinders, inputs, outputs);
+    }
+
+    private void ApplyLiveSnapshot(int generation, DebugLiveSnapshot snapshot)
+    {
+        if (_disposed || generation != Volatile.Read(ref _liveRefreshGeneration))
+        {
+            return;
+        }
+
+        ApplyGate(snapshot.Gate, snapshot.GateError);
+        ApplyAxisStatuses(snapshot.Axes);
+        ApplyCylinderStatuses(snapshot.Cylinders);
+        ApplyIo(Inputs, snapshot.Inputs);
+        ApplyIo(Outputs, snapshot.Outputs);
         RaiseCommands();
     }
+
+    private readonly record struct DebugLiveSnapshot(
+        DebugGate? Gate,
+        string? GateError,
+        IReadOnlyList<AxisStatus> Axes,
+        IReadOnlyList<CylinderStatus> Cylinders,
+        IReadOnlyList<IoSample> Inputs,
+        IReadOnlyList<IoSample> Outputs);
 
     /// <summary>Prism 8 has no AsyncDelegateCommand. Exceptions stay inside this method (ARCH §1.2).</summary>
     public async Task StopAllAsync()
@@ -799,6 +911,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         }
 
         _disposed = true;
+        Interlocked.Increment(ref _liveRefreshGeneration);
         StopPolling();
         _refreshTimer.Tick -= _refreshTickHandler;
         _motion.ConnectionStateChanged -= _connectionChangedHandler;
@@ -1147,23 +1260,8 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         return axis?.HomeKind ?? AxisHomeKind.Pulse;
     }
 
-    private void RefreshAxes()
+    private void ApplyAxisStatuses(IReadOnlyList<AxisStatus> statuses)
     {
-        if (!_motion.IsConnected)
-        {
-            return;
-        }
-
-        IReadOnlyList<AxisStatus> statuses;
-        try
-        {
-            statuses = _motion.ReadAxisStatuses();
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
         var byName = statuses.ToDictionary(status => status.Name, StringComparer.Ordinal);
         foreach (var row in Axes)
         {
@@ -1174,23 +1272,8 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         }
     }
 
-    private void RefreshCylinders()
+    private void ApplyCylinderStatuses(IReadOnlyList<CylinderStatus> statuses)
     {
-        if (!_motion.IsConnected)
-        {
-            return;
-        }
-
-        IReadOnlyList<CylinderStatus> statuses;
-        try
-        {
-            statuses = _motion.ReadCylinderStatuses();
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
         var byName = statuses.ToDictionary(status => status.Name, StringComparer.Ordinal);
         foreach (var card in Cylinders)
         {
@@ -1199,46 +1282,6 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
                 card.Apply(status);
             }
         }
-    }
-
-    private void RefreshInputs()
-    {
-        if (!_motion.IsConnected)
-        {
-            return;
-        }
-
-        IReadOnlyList<IoSample> samples;
-        try
-        {
-            samples = _motion.ReadDigitalInputs();
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
-        ApplyIo(Inputs, samples);
-    }
-
-    private void RefreshOutputs()
-    {
-        if (!_motion.IsConnected)
-        {
-            return;
-        }
-
-        IReadOnlyList<IoSample> samples;
-        try
-        {
-            samples = _motion.ReadDigitalOutputs();
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
-        ApplyIo(Outputs, samples);
     }
 
     private static void ApplyIo(ObservableCollection<DebugIoRowViewModel> rows, IReadOnlyList<IoSample> samples)
@@ -1262,10 +1305,21 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         }
         catch (Exception ex)
         {
+            ApplyGate(null, ex.Message);
+            return;
+        }
+
+        ApplyGate(gate, null);
+    }
+
+    private void ApplyGate(DebugGate? gate, string? error)
+    {
+        if (gate is null)
+        {
             MotionAllowed = false;
             OutputAllowed = false;
             SpeedLimited = false;
-            GateMessage = "读取互锁状态失败：" + ex.Message;
+            GateMessage = "读取互锁状态失败：" + (error ?? "");
             RaisePropertyChanged(nameof(HasGateHint));
             RaisePropertyChanged(nameof(CanOperate));
             return;
@@ -1345,6 +1399,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
     private void PausePolling()
     {
         _refreshTimer.Stop();
+        Interlocked.Increment(ref _liveRefreshGeneration);
         IsPolling = false;
         RaisePropertyChanged(nameof(IsPolling));
     }
@@ -1361,10 +1416,7 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
         RefreshGate();
         if (IsPolling)
         {
-            RefreshAxes();
-            RefreshCylinders();
-            RefreshInputs();
-            RefreshOutputs();
+            RefreshLive();
         }
 
         RaiseCommands();
@@ -1486,22 +1538,4 @@ public sealed class DebugViewModel : BindableBase, INavigationAware, IDisposable
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 
-    internal static void DispatchToUi(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            dispatcher.BeginInvoke(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher may already be shutting down.
-        }
-    }
 }

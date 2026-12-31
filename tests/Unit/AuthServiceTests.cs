@@ -13,7 +13,7 @@ namespace AgingTool.Tests.Unit;
 public class AuthServiceTests
 {
     [Fact]
-    public void AC_01_2_first_run_creates_only_the_default_admin()
+    public async Task AC_01_2_first_run_creates_only_the_default_admin()
     {
         using var world = new Fixture();
 
@@ -21,7 +21,7 @@ public class AuthServiceTests
         Assert.Null(world.Auth.Current);
         Assert.Null(world.Auth.AccountFileNotice);
 
-        var accounts = world.Auth.ListAccounts();
+        var accounts = await world.Auth.ListAccountsAsync();
 
         var only = Assert.Single(accounts);
         Assert.Equal(AuthConstants.BuiltInAdmin, only.UserName);
@@ -674,7 +674,7 @@ public class AuthServiceTests
         await world.Auth.LoginAsync(AuthConstants.BuiltInAdmin, AuthConstants.DefaultAdminPassword);
 
         Assert.True((await world.Auth.AddAccountAsync("  OpUser  ", "pw", UserRole.Operator)).Success);
-        Assert.Equal("OpUser", world.Auth.ListAccounts().Single(account => account.Role == UserRole.Operator).UserName);
+        Assert.Equal("OpUser", (await world.Auth.ListAccountsAsync()).Single(account => account.Role == UserRole.Operator).UserName);
         var duplicate = await world.Auth.AddAccountAsync("opuser", "pw2", UserRole.Engineer);
         Assert.False(duplicate.Success);
         Assert.Contains("已存在", duplicate.Message, StringComparison.Ordinal);
@@ -706,7 +706,7 @@ public class AuthServiceTests
         var deleteLast = await world.Auth.DeleteAccountAsync("extra");
         Assert.False(deleteLast.Success);
         Assert.Contains("至少", deleteLast.Message, StringComparison.Ordinal);
-        Assert.Contains(world.Auth.ListAccounts(), account => account.UserName == "extra");
+        Assert.Contains(await world.Auth.ListAccountsAsync(), account => account.UserName == "extra");
     }
 
     [Fact]
@@ -829,6 +829,9 @@ public class AuthServiceTests
 
             public AuditQueryResult Query(AuditQuery query) => new([], AuditIntegrity.Ok);
 
+            public Task<AuditQueryResult> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default) =>
+                Task.FromResult(Query(query));
+
             public Task<OperationResult> ExportCsvAsync(
                 AuditQuery query,
                 string filePath,
@@ -846,6 +849,9 @@ public class AuthServiceTests
         public void Record(OperationLogWrite entry) => throw new NotImplementedException("IOperationLog 的业务实现尚未接入。");
 
         public AuditQueryResult Query(AuditQuery query) => throw new NotImplementedException();
+
+        public Task<AuditQueryResult> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default) =>
+            throw new NotImplementedException();
 
         public Task<OperationResult> ExportCsvAsync(
             AuditQuery query,

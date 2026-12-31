@@ -1,1 +1,0 @@
-namespace AgingTool.App.ViewModels;

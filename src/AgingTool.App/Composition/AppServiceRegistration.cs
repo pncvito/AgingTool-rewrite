@@ -28,7 +28,8 @@ public static class AppServiceRegistration
         containerRegistry.RegisterSingleton<IToastService, ToastService>();
         containerRegistry.RegisterSingleton<IFileSaveDialog, WpfFileSaveDialog>();
         containerRegistry.RegisterSingleton<IBurnInConfigDirtyState, BurnInConfigDirtyState>();
-        containerRegistry.Register<ICoordinateRefreshTimer, DispatcherCoordinateRefreshTimer>();
+        containerRegistry.Register<ICoordinateRefreshTimer>(() =>
+            new DispatcherCoordinateRefreshTimer(AgingTool.Shared.Contracts.Motion.MotionLimits.DebugPollInterval));
         containerRegistry.RegisterSingleton<IContentNavigator, ContentNavigator>();
         containerRegistry.RegisterSingleton<ToastHostViewModel>();
         containerRegistry.RegisterSingleton<HardwareConnectionService>(provider =>
@@ -44,7 +45,7 @@ public static class AppServiceRegistration
                 provider.Resolve<IAgingEngine>(),
                 provider.Resolve<IMotionAdapter>(),
                 provider.Resolve<IToastService>(),
-                BoardPanelViewModel.DispatchToUi));
+                UiDispatch.BeginInvoke));
         containerRegistry.RegisterSingleton<IIdleTimeSource, Win32IdleTimeSource>();
         containerRegistry.RegisterSingleton<IVisibleDialogProbe, WpfVisibleDialogProbe>();
         containerRegistry.RegisterSingleton<IShellWindows, WpfShellWindows>();

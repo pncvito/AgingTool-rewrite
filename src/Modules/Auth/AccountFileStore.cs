@@ -26,7 +26,7 @@ internal sealed class AccountFileStore
     /// Key already loaded in this process. When the key file disappears while running, this key is kept
     /// and the accounts are not re-signed.
     /// </param>
-    internal AccountLoad Load(byte[]? residentKey)
+    internal async Task<AccountLoad> LoadAsync(byte[]? residentKey, CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_accountsPath)!);
 
@@ -39,19 +39,19 @@ internal sealed class AccountFileStore
         {
             key = residentKey!;
         }
-        else if (keyExisted && AccountSigner.TryReadKey(_keyPath, out key))
+        else if (keyExisted && await TryReadKeyAsync(cancellationToken).ConfigureAwait(false) is { } existing)
         {
-            // Existing hex key.
+            key = existing;
         }
         else
         {
             if (keyExisted)
             {
-                Backup(_keyPath);
+                await BackupAsync(_keyPath, cancellationToken).ConfigureAwait(false);
             }
 
             key = AccountSigner.CreateKey();
-            WriteAtomic(_keyPath, AccountSigner.FormatKey(key));
+            await WriteAtomicAsync(_keyPath, AccountSigner.FormatKey(key), cancellationToken).ConfigureAwait(false);
             keyRebuilt = true;
         }
 
@@ -63,12 +63,20 @@ internal sealed class AccountFileStore
             accountsReset = true;
             accounts = [];
         }
-        else if (!TryReadAccounts(out accounts))
+        else
         {
-            accountsCorrupt = true;
-            accountsReset = true;
-            Backup(_accountsPath);
-            accounts = [];
+            var loaded = await TryReadAccountsAsync(cancellationToken).ConfigureAwait(false);
+            if (loaded is null)
+            {
+                accountsCorrupt = true;
+                accountsReset = true;
+                await BackupAsync(_accountsPath, cancellationToken).ConfigureAwait(false);
+                accounts = [];
+            }
+            else
+            {
+                accounts = loaded;
+            }
         }
 
         string? notice = null;
@@ -76,7 +84,7 @@ internal sealed class AccountFileStore
         if (accountsReset)
         {
             accounts = [CreateBuiltInAdmin(key)];
-            Save(accounts);
+            await SaveAsync(accounts, cancellationToken).ConfigureAwait(false);
             var fresh = !keyExisted && !accountsExisted && !accountsCorrupt;
             if (!fresh)
             {
@@ -86,7 +94,7 @@ internal sealed class AccountFileStore
         }
         else if (ResignAccounts(accounts, key, keyRebuilt))
         {
-            Save(accounts);
+            await SaveAsync(accounts, cancellationToken).ConfigureAwait(false);
             notice = keyRebuilt
                 ? "账号文件校验：账号密钥缺失或损坏，已为现有账号重新签名。"
                 : "账号文件校验：发现未签名的账号，已补写签名。";
@@ -121,29 +129,48 @@ internal sealed class AccountFileStore
         return true;
     }
 
-    internal void Save(IReadOnlyList<AccountRecord> accounts)
+    internal Task SaveAsync(IReadOnlyList<AccountRecord> accounts, CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_accountsPath)!);
-        WriteAtomic(_accountsPath, JsonSerializer.Serialize(accounts, AccountJson.Options));
+        return WriteAtomicAsync(_accountsPath, JsonSerializer.Serialize(accounts, AccountJson.Options), cancellationToken);
     }
 
-    private bool TryReadAccounts(out List<AccountRecord> accounts)
+    private async Task<byte[]?> TryReadKeyAsync(CancellationToken cancellationToken)
     {
-        accounts = [];
         try
         {
-            var json = File.ReadAllText(_accountsPath);
+            var text = (await File.ReadAllTextAsync(_keyPath, cancellationToken).ConfigureAwait(false)).Trim();
+            if (text.Length != AuthConstants.AccountsKeyBytes * 2)
+            {
+                return null;
+            }
+
+            var key = Convert.FromHexString(text);
+            return key.Length == AuthConstants.AccountsKeyBytes ? key : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<List<AccountRecord>?> TryReadAccountsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var json = await File.ReadAllTextAsync(_accountsPath, cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(json))
             {
-                return false;
+                return null;
             }
 
             var list = JsonSerializer.Deserialize<List<AccountRecord>>(json, AccountJson.Options);
             if (list is null)
             {
-                return false;
+                return null;
             }
 
+            var accounts = new List<AccountRecord>();
             foreach (var account in list)
             {
                 if (account is null)
@@ -157,11 +184,11 @@ internal sealed class AccountFileStore
             }
 
             ApplySignaturePresence(json, accounts);
-            return true;
+            return accounts;
         }
         catch (JsonException)
         {
-            return false;
+            return null;
         }
     }
 
@@ -236,12 +263,12 @@ internal sealed class AccountFileStore
         return account;
     }
 
-    private static void Backup(string path)
+    private static async Task BackupAsync(string path, CancellationToken cancellationToken)
     {
-        var bytes = File.ReadAllBytes(path);
-        AtomicFile.WriteAllBytesAsync(path + ".corrupt", bytes).GetAwaiter().GetResult();
+        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        await AtomicFile.WriteAllBytesAsync(path + ".corrupt", bytes, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void WriteAtomic(string path, string contents) =>
-        AtomicFile.WriteAllTextAsync(path, contents).GetAwaiter().GetResult();
+    private static Task WriteAtomicAsync(string path, string contents, CancellationToken cancellationToken) =>
+        AtomicFile.WriteAllTextAsync(path, contents, cancellationToken);
 }

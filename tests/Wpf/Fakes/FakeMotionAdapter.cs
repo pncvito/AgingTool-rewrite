@@ -32,6 +32,12 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public int ReadDigitalOutputCalls { get; private set; }
 
+    public TaskCompletionSource? ReadHold { get; set; }
+
+    public int ConcurrentReads;
+
+    public int MaxConcurrentReads;
+
     public event Action<MotionConnectionState>? ConnectionStateChanged;
 
     public int ConnectCalls { get; private set; }
@@ -190,8 +196,22 @@ internal sealed class FakeMotionAdapter : IMotionAdapter
 
     public IReadOnlyList<AxisStatus> ReadAxisStatuses()
     {
-        ReadAxisStatusCalls++;
-        return [.. _statuses];
+        var now = Interlocked.Increment(ref ConcurrentReads);
+        try
+        {
+            if (now > MaxConcurrentReads)
+            {
+                MaxConcurrentReads = now;
+            }
+
+            ReadAxisStatusCalls++;
+            ReadHold?.Task.GetAwaiter().GetResult();
+            return [.. _statuses];
+        }
+        finally
+        {
+            Interlocked.Decrement(ref ConcurrentReads);
+        }
     }
 
     public string? GetAxisError(string axisName) => GetAxisStatus(axisName)?.Error;

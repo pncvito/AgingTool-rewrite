@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Windows;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Aging;
 using AgingTool.Shared.Contracts.Auth;
@@ -49,6 +48,10 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
     private bool _busy;
     private bool _homing;
     private bool _disposed;
+    private int _coordinateRefreshBusy;
+    private int _coordinateRefreshGeneration;
+    private int _coordinateRefreshPending;
+    private Task _coordinateRefresh = Task.CompletedTask;
     private string _savedLineStation = "";
     private string _lineStation = "";
     private string _stateText = "空闲";
@@ -94,7 +97,7 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
             dialogs,
             toasts,
             coordinateTimer,
-            DispatchToUi)
+            UiDispatch.BeginInvoke)
     {
     }
 
@@ -167,6 +170,12 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
     public bool IsCoordinatePolling { get; private set; }
 
     public int CoordinateRefreshCount { get; private set; }
+
+    internal Task CoordinateRefresh
+    {
+        get => _coordinateRefresh;
+        private set => _coordinateRefresh = value;
+    }
 
     public string StateText
     {
@@ -514,21 +523,66 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
             return;
         }
 
-        CoordinateRefreshCount++;
-        RaisePropertyChanged(nameof(CoordinateRefreshCount));
-
-        if (!_motion.IsConnected)
+        if (Interlocked.CompareExchange(ref _coordinateRefreshBusy, 1, 0) != 0)
         {
-            Axes.Clear();
+            Interlocked.Exchange(ref _coordinateRefreshPending, 1);
             return;
         }
 
-        IReadOnlyList<AxisStatus> statuses;
+        Interlocked.Exchange(ref _coordinateRefreshPending, 0);
+
+        CoordinateRefreshCount++;
+        RaisePropertyChanged(nameof(CoordinateRefreshCount));
+        var generation = Volatile.Read(ref _coordinateRefreshGeneration);
+        CoordinateRefresh = RefreshCoordinatesAsync(generation);
+    }
+
+    private async Task RefreshCoordinatesAsync(int generation)
+    {
         try
         {
-            statuses = _motion.ReadAxisStatuses();
+            if (!_motion.IsConnected)
+            {
+                Dispatch(() =>
+                {
+                    if (CanApplyCoordinateRefresh(generation))
+                    {
+                        Axes.Clear();
+                    }
+                });
+                return;
+            }
+
+            IReadOnlyList<AxisStatus> statuses;
+            try
+            {
+                statuses = await Task.Run(() => _motion.ReadAxisStatuses()).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            Dispatch(() => ApplyCoordinateStatuses(generation, statuses));
         }
-        catch (Exception)
+        finally
+        {
+            Interlocked.Exchange(ref _coordinateRefreshBusy, 0);
+            if (Interlocked.Exchange(ref _coordinateRefreshPending, 0) == 1
+                && IsCoordinatePolling
+                && !_disposed)
+            {
+                Dispatch(RefreshCoordinates);
+            }
+        }
+    }
+
+    private bool CanApplyCoordinateRefresh(int generation) =>
+        !_disposed && IsCoordinatePolling && generation == Volatile.Read(ref _coordinateRefreshGeneration);
+
+    private void ApplyCoordinateStatuses(int generation, IReadOnlyList<AxisStatus> statuses)
+    {
+        if (!CanApplyCoordinateRefresh(generation))
         {
             return;
         }
@@ -564,6 +618,7 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
         }
 
         _disposed = true;
+        Interlocked.Increment(ref _coordinateRefreshGeneration);
         StopCoordinatePolling();
         _coordinateTimer.Tick -= _coordinateTickHandler;
         _engine.StateChanged -= _stateChangedHandler;
@@ -842,6 +897,7 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
     private void PauseCoordinatePolling()
     {
         _coordinateTimer.Stop();
+        Interlocked.Increment(ref _coordinateRefreshGeneration);
         IsCoordinatePolling = false;
         RaisePropertyChanged(nameof(IsCoordinatePolling));
     }
@@ -947,22 +1003,4 @@ public sealed class RunMonitorViewModel : BindableBase, INavigationAware, IDispo
         _ => "未连接",
     };
 
-    private static void DispatchToUi(Action action)
-    {
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            dispatcher.BeginInvoke(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher may already be shutting down.
-        }
-    }
 }

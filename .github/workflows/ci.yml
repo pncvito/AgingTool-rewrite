@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore AgingTool.slnx
+
+      - name: Build Debug
+        run: dotnet build AgingTool.slnx -c Debug --no-restore
+
+      - name: Unit tests
+        run: dotnet test tests/Unit/AgingTool.Tests.Unit.csproj -c Debug --no-restore
+
+      - name: WPF tests
+        run: dotnet test tests/Wpf/AgingTool.Tests.Wpf.csproj -c Debug --no-restore
+
+      - name: Integration tests
+        run: dotnet test tests/Integration/AgingTool.Tests.Integration.csproj -c Debug --no-restore

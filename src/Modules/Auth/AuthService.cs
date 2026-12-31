@@ -62,30 +62,30 @@ public sealed class AuthService : IAuthService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(() => LoginWithPassword(userName ?? "", password ?? ""), cancellationToken);
+        return RunAsync(() => LoginWithPasswordAsync(userName ?? "", password ?? "", cancellationToken), cancellationToken);
     }
 
     public Task<LoginResult> LoginWithoutPasswordAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(LoginWithoutPassword, cancellationToken);
+        return RunAsync(() => LoginWithoutPasswordAsyncCore(cancellationToken), cancellationToken);
     }
 
     public async Task LogoutAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await RunAsync(Logout, cancellationToken).ConfigureAwait(false);
+        await RunAsync(() => Task.FromResult(Logout()), cancellationToken).ConfigureAwait(false);
     }
 
     public bool HasPermission(Permission permission) =>
         _current is not null && RolePermissions.Grants(_current.Role, permission);
 
-    public IReadOnlyList<AccountInfo> ListAccounts()
+    public async Task<IReadOnlyList<AccountInfo>> ListAccountsAsync(CancellationToken cancellationToken = default)
     {
-        _gate.Wait();
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            Reload();
+            await ReloadAsync(cancellationToken).ConfigureAwait(false);
             return _accounts.Select(ToInfo).ToArray();
         }
         finally
@@ -100,7 +100,7 @@ public sealed class AuthService : IAuthService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(() => (ChangeOwnPassword(oldPassword ?? "", newPassword ?? ""), false), cancellationToken);
+        return RunAsync(async () => (await ChangeOwnPasswordAsyncCore(oldPassword ?? "", newPassword ?? "", cancellationToken).ConfigureAwait(false), false), cancellationToken);
     }
 
     public Task<OperationResult> AddAccountAsync(
@@ -110,13 +110,13 @@ public sealed class AuthService : IAuthService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(() => (AddAccount(userName, password, role), false), cancellationToken);
+        return RunAsync(async () => (await AddAccountAsyncCore(userName, password, role, cancellationToken).ConfigureAwait(false), false), cancellationToken);
     }
 
     public Task<OperationResult> DeleteAccountAsync(string userName, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(() => (DeleteAccount(userName), false), cancellationToken);
+        return RunAsync(async () => (await DeleteAccountAsyncCore(userName, cancellationToken).ConfigureAwait(false), false), cancellationToken);
     }
 
     public Task<OperationResult> ResetPasswordAsync(
@@ -125,20 +125,20 @@ public sealed class AuthService : IAuthService
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return RunAsync(() => (ResetPassword(userName, newPassword ?? ""), false), cancellationToken);
+        return RunAsync(async () => (await ResetPasswordAsyncCore(userName, newPassword ?? "", cancellationToken).ConfigureAwait(false), false), cancellationToken);
     }
 
     /// <summary>
     /// Runs <paramref name="action"/> under the gate and raises <see cref="CurrentChanged"/> after the gate is released.
     /// </summary>
-    private async Task<T> RunAsync<T>(Func<(T Result, bool RaiseCurrentChanged)> action, CancellationToken cancellationToken)
+    private async Task<T> RunAsync<T>(Func<Task<(T Result, bool RaiseCurrentChanged)>> action, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         T result;
         var raise = false;
         try
         {
-            (result, raise) = action();
+            (result, raise) = await action().ConfigureAwait(false);
         }
         finally
         {
@@ -153,9 +153,12 @@ public sealed class AuthService : IAuthService
         return result;
     }
 
-    private (LoginResult Result, bool RaiseCurrentChanged) LoginWithPassword(string name, string password)
+    private async Task<(LoginResult Result, bool RaiseCurrentChanged)> LoginWithPasswordAsync(
+        string name,
+        string password,
+        CancellationToken cancellationToken)
     {
-        Reload();
+        await ReloadAsync(cancellationToken).ConfigureAwait(false);
         if (name.Length == 0)
         {
             return (FailLogin(name, "用户名或密码错误。"), false);
@@ -191,7 +194,7 @@ public sealed class AuthService : IAuthService
         {
             account.PasswordHash = PasswordHasher.Hash(password);
             account.Signature = AccountSigner.Sign(account, RequireKey());
-            _store.Save(_accounts);
+            await _store.SaveAsync(_accounts, cancellationToken).ConfigureAwait(false);
         }
 
         ClearFailures(name);
@@ -200,9 +203,10 @@ public sealed class AuthService : IAuthService
         return (CompleteLogin(account, usesDefault, "登录", detail), true);
     }
 
-    private (LoginResult Result, bool RaiseCurrentChanged) LoginWithoutPassword()
+    private async Task<(LoginResult Result, bool RaiseCurrentChanged)> LoginWithoutPasswordAsyncCore(
+        CancellationToken cancellationToken)
     {
-        Reload();
+        await ReloadAsync(cancellationToken).ConfigureAwait(false);
         var admin = _accounts.FirstOrDefault(account => IsBuiltIn(account.UserName));
         if (admin is null)
         {
@@ -224,7 +228,7 @@ public sealed class AuthService : IAuthService
         {
             admin.PasswordHash = PasswordHasher.Hash(AuthConstants.DefaultAdminPassword);
             admin.Signature = AccountSigner.Sign(admin, RequireKey());
-            _store.Save(_accounts);
+            await _store.SaveAsync(_accounts, cancellationToken).ConfigureAwait(false);
         }
 
         return (CompleteLogin(
@@ -247,7 +251,10 @@ public sealed class AuthService : IAuthService
         return (true, true);
     }
 
-    private OperationResult ChangeOwnPassword(string oldPassword, string newPassword)
+    private async Task<OperationResult> ChangeOwnPasswordAsyncCore(
+        string oldPassword,
+        string newPassword,
+        CancellationToken cancellationToken)
     {
         if (_current is null)
         {
@@ -260,7 +267,7 @@ public sealed class AuthService : IAuthService
             return FailAccount(actor, "修改密码", "密码不能为空。");
         }
 
-        Reload();
+        await ReloadAsync(cancellationToken).ConfigureAwait(false);
         var account = Find(_current.UserName);
         if (account is null)
         {
@@ -277,12 +284,16 @@ public sealed class AuthService : IAuthService
             return FailAccount(actor, "修改密码", "原密码不正确。");
         }
 
-        ReplacePassword(account, newPassword);
+        await ReplacePasswordAsync(account, newPassword, cancellationToken).ConfigureAwait(false);
         TryAudit(LoginEntry(actor, "修改密码", "密码已修改。", success: true));
         return OperationResult.Ok("密码已修改。");
     }
 
-    private OperationResult AddAccount(string? userName, string? password, UserRole role)
+    private async Task<OperationResult> AddAccountAsyncCore(
+        string? userName,
+        string? password,
+        UserRole role,
+        CancellationToken cancellationToken)
     {
         var actor = ActorName();
         if (!HasPermission(Permission.ManageAccounts))
@@ -311,7 +322,7 @@ public sealed class AuthService : IAuthService
             return FailAccount(actor, "添加账号", "密码不能为空。");
         }
 
-        Reload();
+        await ReloadAsync(cancellationToken).ConfigureAwait(false);
         if (Find(name) is not null)
         {
             return FailAccount(actor, "添加账号", "用户名已存在。");
@@ -325,12 +336,12 @@ public sealed class AuthService : IAuthService
         };
         account.Signature = AccountSigner.Sign(account, RequireKey());
         _accounts.Add(account);
-        _store.Save(_accounts);
+        await _store.SaveAsync(_accounts, cancellationToken).ConfigureAwait(false);
         TryAudit(LoginEntry(actor, "添加账号", "已添加账号 " + name + "。", success: true));
         return OperationResult.Ok("账号已添加。");
     }
 
-    private OperationResult DeleteAccount(string? userName)
+    private async Task<OperationResult> DeleteAccountAsyncCore(string? userName, CancellationToken cancellationToken)
     {
         var actor = ActorName();
         if (!HasPermission(Permission.ManageAccounts))
@@ -344,7 +355,7 @@ public sealed class AuthService : IAuthService
             return FailAccount(actor, "删除账号", "用户名不能为空。");
         }
 
-        Reload();
+        await ReloadAsync(cancellationToken).ConfigureAwait(false);
         var account = Find(name);
         if (account is null)
         {
@@ -367,12 +378,15 @@ public sealed class AuthService : IAuthService
         }
 
         _accounts.RemoveAll(item => NamesEqual(item.UserName, account.UserName));
-        _store.Save(_accounts);
+        await _store.SaveAsync(_accounts, cancellationToken).ConfigureAwait(false);
         TryAudit(LoginEntry(actor, "删除账号", "已删除账号 " + account.UserName + "。", success: true));
         return OperationResult.Ok("账号已删除。");
     }
 
-    private OperationResult ResetPassword(string? userName, string newPassword)
+    private async Task<OperationResult> ResetPasswordAsyncCore(
+        string? userName,
+        string newPassword,
+        CancellationToken cancellationToken)
     {
         var actor = ActorName();
         if (!HasPermission(Permission.ManageAccounts))
@@ -391,7 +405,7 @@ public sealed class AuthService : IAuthService
             return FailAccount(actor, "重置密码", "用户名不能为空。");
         }
 
-        Reload();
+        await ReloadAsync(cancellationToken).ConfigureAwait(false);
         var account = Find(name);
         if (account is null)
         {
@@ -408,16 +422,16 @@ public sealed class AuthService : IAuthService
             return FailAccount(actor, "重置密码", "不能重置当前登录用户的密码，请修改自己的密码。");
         }
 
-        ReplacePassword(account, newPassword);
+        await ReplacePasswordAsync(account, newPassword, cancellationToken).ConfigureAwait(false);
         TryAudit(LoginEntry(actor, "重置密码", "已重置账号 " + account.UserName + " 的密码。", success: true));
         return OperationResult.Ok("密码已重置。");
     }
 
-    private void ReplacePassword(AccountRecord account, string newPassword)
+    private async Task ReplacePasswordAsync(AccountRecord account, string newPassword, CancellationToken cancellationToken)
     {
         account.PasswordHash = PasswordHasher.Hash(newPassword);
         account.Signature = AccountSigner.Sign(account, RequireKey());
-        _store.Save(_accounts);
+        await _store.SaveAsync(_accounts, cancellationToken).ConfigureAwait(false);
     }
 
     private LoginResult CompleteLogin(AccountRecord account, bool usesDefaultPassword, string action, string detail)
@@ -449,9 +463,11 @@ public sealed class AuthService : IAuthService
 
     private string ActorName() => _current?.UserName ?? AuditUsers.System;
 
-    private void Reload()
+    private async Task ReloadAsync(CancellationToken cancellationToken)
     {
-        var load = _store.Load(_key.Length == AuthConstants.AccountsKeyBytes ? _key : null);
+        var load = await _store.LoadAsync(
+            _key.Length == AuthConstants.AccountsKeyBytes ? _key : null,
+            cancellationToken).ConfigureAwait(false);
         _accounts = load.Accounts;
         _key = load.Key;
         if (string.IsNullOrEmpty(load.Notice)

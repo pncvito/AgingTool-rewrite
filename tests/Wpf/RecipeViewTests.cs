@@ -81,9 +81,9 @@ public class RecipeViewTests
         Assert.Contains("ViewNames.Recipe", catalog, StringComparison.Ordinal);
         Assert.Contains("老化配置", catalog, StringComparison.Ordinal);
 
-        var pages = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "ViewModels", "PageViewModels.cs"));
-        Assert.DoesNotContain("RecipeViewModel", pages, StringComparison.Ordinal);
-        Assert.DoesNotContain("老化配置页将在后续任务实现。", pages, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(RepoRoot(), "src", "AgingTool.App", "ViewModels", "PageViewModels.cs")));
+        Assert.Contains("RecipeViewModel", registration, StringComparison.Ordinal);
+        Assert.DoesNotContain("老化配置页将在后续任务实现。", registration, StringComparison.Ordinal);
     }
 
     private static string RepoRoot()

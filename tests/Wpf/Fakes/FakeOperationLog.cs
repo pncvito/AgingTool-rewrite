@@ -22,6 +22,10 @@ internal sealed class FakeOperationLog : IOperationLog
 
     public bool ThrowOnQuery { get; set; }
 
+    public TaskCompletionSource? QueryHold { get; set; }
+
+    public TaskCompletionSource? QueryEntered { get; set; }
+
     public void Record(OperationLogWrite entry) => Recorded.Add(entry);
 
     public AuditQueryResult Query(AuditQuery query)
@@ -34,6 +38,17 @@ internal sealed class FakeOperationLog : IOperationLog
         }
 
         return new AuditQueryResult(Filter(query), Integrity);
+    }
+
+    public async Task<AuditQueryResult> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default)
+    {
+        QueryEntered?.TrySetResult();
+        if (QueryHold is { } hold)
+        {
+            await hold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return Query(query);
     }
 
     public Task<OperationResult> ExportCsvAsync(

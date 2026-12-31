@@ -87,9 +87,11 @@ public class DebugViewTests
         var registration = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"));
         Assert.Contains("RegisterForNavigation<DebugView, DebugViewModel>(ViewNames.Debug)", registration, StringComparison.Ordinal);
 
-        var pages = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "ViewModels", "PageViewModels.cs"));
-        Assert.DoesNotContain("DebugViewModel", pages, StringComparison.Ordinal);
-        Assert.DoesNotContain("手动调试页将在后续任务实现", pages, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(RepoRoot(), "src", "AgingTool.App", "ViewModels", "PageViewModels.cs")));
+        Assert.False(File.Exists(Path.Combine(RepoRoot(), "src", "AgingTool.App", "ViewModels", "PlaceholderPageViewModel.cs")));
+        var registrationSource = registration;
+        Assert.Contains("DebugViewModel", registrationSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("手动调试页将在后续任务实现", registrationSource, StringComparison.Ordinal);
 
         var viewCode = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Views", "DebugView.xaml.cs"));
         Assert.Contains("OnViewLoaded", viewCode, StringComparison.Ordinal);
@@ -98,7 +100,10 @@ public class DebugViewTests
         Assert.Contains("JogReleaseAsync", viewCode, StringComparison.Ordinal);
 
         var timer = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Services", "DispatcherCoordinateRefreshTimer.cs"));
-        Assert.Contains("FromMilliseconds(200)", timer, StringComparison.Ordinal);
+        Assert.Contains("DebugPollInterval", timer, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), AgingTool.Shared.Contracts.Motion.MotionLimits.DebugPollInterval);
+        var shell = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"));
+        Assert.Contains("DebugPollInterval", shell, StringComparison.Ordinal);
     }
 
     private static string RepoRoot()

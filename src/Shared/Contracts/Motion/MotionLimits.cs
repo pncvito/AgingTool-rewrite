@@ -19,4 +19,7 @@ public static class MotionLimits
     public const int JogStopRetryCount = 2;
 
     public static readonly TimeSpan DebugPollInterval = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>运行监控页坐标刷新间隔，与原版 500 ms 一致（SPEC §8.4）。</summary>
+    public static readonly TimeSpan MonitorCoordinateRefreshInterval = TimeSpan.FromMilliseconds(500);
 }

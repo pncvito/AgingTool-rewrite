@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Windows;
 using AgingTool.App.Services;
 using AgingTool.Shared.Contracts.Alarm;
 using AgingTool.Shared.Contracts.Events;
@@ -45,7 +44,7 @@ public sealed class AlarmPanelViewModel : BindableBase, INavigationAware, IDispo
     private string _statusText = EmptyStateText;
 
     public AlarmPanelViewModel(IAlarmService alarms, IToastService toasts, IEventAggregator events)
-        : this(alarms, toasts, events, DispatchToUi)
+        : this(alarms, toasts, events, UiDispatch.BeginInvoke)
     {
     }
 
@@ -181,27 +180,9 @@ public sealed class AlarmPanelViewModel : BindableBase, INavigationAware, IDispo
 
     /// <summary>
     /// Background alarm callbacks must not touch bound collections. Production uses
-    /// <see cref="DispatchToUi"/> so updates run on the WPF dispatcher via BeginInvoke.
+    /// <see cref="UiDispatch.BeginInvoke"/> so updates run on the WPF dispatcher.
     /// </summary>
-    internal static void DispatchToUi(Action action)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            dispatcher.BeginInvoke(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher may already be shutting down.
-        }
-    }
+    internal static void DispatchToUi(Action action) => UiDispatch.BeginInvoke(action);
 
     private void ExecuteMute()
     {

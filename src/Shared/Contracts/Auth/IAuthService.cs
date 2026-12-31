@@ -24,7 +24,7 @@ public interface IAuthService
 
     bool HasPermission(Permission permission);
 
-    IReadOnlyList<AccountInfo> ListAccounts();
+    Task<IReadOnlyList<AccountInfo>> ListAccountsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>修改自己的密码。旧密码必须正确，新密码不能为空。</summary>
     Task<OperationResult> ChangeOwnPasswordAsync(

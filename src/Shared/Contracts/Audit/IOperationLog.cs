@@ -95,6 +95,9 @@ public interface IOperationLog
     /// <summary>最新的记录排在前面。同时给出所读范围内的哈希链结果。</summary>
     AuditQueryResult Query(AuditQuery query);
 
+    /// <summary>与 <see cref="Query"/> 相同的结果。等待写锁时不阻塞调用线程。</summary>
+    Task<AuditQueryResult> QueryAsync(AuditQuery query, CancellationToken cancellationToken = default);
+
     Task<OperationResult> ExportCsvAsync(
         AuditQuery query,
         string filePath,
