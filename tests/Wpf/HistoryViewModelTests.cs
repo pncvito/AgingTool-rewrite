@@ -273,6 +273,39 @@ public class HistoryViewModelTests
         Assert.True(harness.ViewModel.QueryCommand.CanExecute());
     }
 
+    [Fact]
+    public async Task Navigate_back_during_export_does_not_start_a_query_or_enable_buttons()
+    {
+        var harness = Harness.Create();
+        harness.History.Add("kept", Now, Now.AddHours(1), "admin");
+        harness.FileSave.NextPath = Path.Combine(harness.Directory, "history.csv");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.History.QueryHold = hold;
+        harness.History.QueryEntered = entered;
+
+        var export = harness.ViewModel.ExportAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var queriesDuringExport = harness.History.QueryCalls;
+
+        harness.ViewModel.OnNavigatedFrom(new NavigationContext(
+            null!,
+            new Uri(ViewNames.History, UriKind.Relative)));
+        harness.ViewModel.OnNavigatedTo(new NavigationContext(
+            null!,
+            new Uri(ViewNames.History, UriKind.Relative)));
+
+        Assert.Equal(queriesDuringExport, harness.History.QueryCalls);
+        Assert.False(harness.ViewModel.QueryCommand.CanExecute());
+        Assert.False(harness.ViewModel.ExportCommand.CanExecute());
+        Assert.False(export.IsCompleted);
+
+        hold.TrySetResult();
+        await export;
+        Assert.True(harness.ViewModel.QueryCommand.CanExecute());
+        Assert.True(harness.ViewModel.ExportCommand.CanExecute());
+    }
+
     private sealed class Harness : IDisposable
     {
         private Harness(

@@ -12,6 +12,8 @@ internal sealed class FakeOperationLog : IOperationLog
 
     public AuditQuery? LastQuery { get; private set; }
 
+    public int QueryCalls { get; private set; }
+
     public AuditQuery? LastExportQuery { get; private set; }
 
     public string? LastExportPath { get; private set; }
@@ -26,11 +28,16 @@ internal sealed class FakeOperationLog : IOperationLog
 
     public TaskCompletionSource? QueryEntered { get; set; }
 
+    public TaskCompletionSource? ExportHold { get; set; }
+
+    public TaskCompletionSource? ExportEntered { get; set; }
+
     public void Record(OperationLogWrite entry) => Recorded.Add(entry);
 
     public AuditQueryResult Query(AuditQuery query)
     {
         ArgumentNullException.ThrowIfNull(query);
+        QueryCalls++;
         LastQuery = query;
         if (ThrowOnQuery)
         {
@@ -51,7 +58,7 @@ internal sealed class FakeOperationLog : IOperationLog
         return Query(query);
     }
 
-    public Task<OperationResult> ExportCsvAsync(
+    public async Task<OperationResult> ExportCsvAsync(
         AuditQuery query,
         string filePath,
         CancellationToken cancellationToken = default)
@@ -59,6 +66,11 @@ internal sealed class FakeOperationLog : IOperationLog
         ArgumentNullException.ThrowIfNull(query);
         LastExportQuery = query;
         LastExportPath = filePath;
+        ExportEntered?.TrySetResult();
+        if (ExportHold is { } hold)
+        {
+            await hold.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
         if (ExportResult.Success)
         {
             var directory = Path.GetDirectoryName(filePath);
@@ -76,7 +88,7 @@ internal sealed class FakeOperationLog : IOperationLog
             File.WriteAllLines(filePath, lines);
         }
 
-        return Task.FromResult(ExportResult);
+        return ExportResult;
     }
 
     public AuditIntegrity Verify(DateOnly day) => Integrity;

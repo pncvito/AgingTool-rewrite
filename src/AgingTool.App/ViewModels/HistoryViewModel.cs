@@ -44,7 +44,9 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
     private string _statusText = "";
     private string _emptyText = "没有符合条件的历史记录。";
     private bool _busy;
+    private bool _exclusiveBusy;
     private int _queryGeneration;
+    private int _busyGeneration;
     private int _matchedCount;
     private HistoryRowViewModel? _selectedRun;
     private HistoryQuery _lastQuery = new();
@@ -183,7 +185,10 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         RaisePropertyChanged(nameof(IsActive));
         RaisePropertyChanged(nameof(LineStation));
         RaiseBusy();
-        Query();
+        if (!_busy)
+        {
+            Query();
+        }
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -210,14 +215,13 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
 
     public async Task QueryAsync()
     {
-        if (_disposed || !_auth.HasPermission(Permission.ViewStatus))
+        if (_disposed || _exclusiveBusy || !_auth.HasPermission(Permission.ViewStatus))
         {
             return;
         }
 
         var generation = Interlocked.Increment(ref _queryGeneration);
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginBusy();
         try
         {
             var query = BuildQuery();
@@ -250,11 +254,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
         finally
         {
-            if (generation == Volatile.Read(ref _queryGeneration))
-            {
-                _busy = false;
-                RaiseBusy();
-            }
+            EndBusy(busyOwner);
         }
     }
 
@@ -269,8 +269,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
             return;
         }
 
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginExclusiveBusy();
         try
         {
             var day = ResolveReportDay();
@@ -304,8 +303,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            EndExclusiveBusy(busyOwner);
         }
     }
 
@@ -320,8 +318,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
             return;
         }
 
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginExclusiveBusy();
         try
         {
             var suffix = _clock.GetLocalNow().ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
@@ -347,8 +344,7 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            EndExclusiveBusy(busyOwner);
         }
     }
 
@@ -553,6 +549,40 @@ public sealed class HistoryViewModel : BindableBase, INavigationAware, IDisposab
         {
             // The report or CSV already finished; a failed audit write must not hide that result.
         }
+    }
+
+    private int BeginBusy()
+    {
+        _busy = true;
+        RaiseBusy();
+        return Interlocked.Increment(ref _busyGeneration);
+    }
+
+    private void EndBusy(int owner)
+    {
+        if (owner != Volatile.Read(ref _busyGeneration))
+        {
+            return;
+        }
+
+        _busy = false;
+        RaiseBusy();
+    }
+
+    private int BeginExclusiveBusy()
+    {
+        _exclusiveBusy = true;
+        return BeginBusy();
+    }
+
+    private void EndExclusiveBusy(int owner)
+    {
+        if (owner == Volatile.Read(ref _busyGeneration))
+        {
+            _exclusiveBusy = false;
+        }
+
+        EndBusy(owner);
     }
 
     private bool CanRun() => !_disposed && !_busy && _auth.HasPermission(Permission.ViewStatus);

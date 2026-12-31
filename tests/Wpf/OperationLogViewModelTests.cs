@@ -232,6 +232,38 @@ public class OperationLogViewModelTests
     }
 
     [Fact]
+    public async Task Navigate_back_during_export_does_not_start_a_query_or_enable_buttons()
+    {
+        var harness = Harness.Create();
+        harness.Log.Add(Now, "admin", "账号", "登录", "kept", success: true);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Log.ExportHold = hold;
+        harness.Log.ExportEntered = entered;
+
+        var export = harness.ViewModel.ExportAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var queriesDuringExport = harness.Log.QueryCalls;
+
+        harness.ViewModel.OnNavigatedFrom(new NavigationContext(
+            null!,
+            new Uri(ViewNames.OperationLog, UriKind.Relative)));
+        harness.ViewModel.OnNavigatedTo(new NavigationContext(
+            null!,
+            new Uri(ViewNames.OperationLog, UriKind.Relative)));
+
+        Assert.Equal(queriesDuringExport, harness.Log.QueryCalls);
+        Assert.False(harness.ViewModel.QueryCommand.CanExecute());
+        Assert.False(harness.ViewModel.ExportCommand.CanExecute());
+        Assert.False(export.IsCompleted);
+
+        hold.TrySetResult();
+        await export;
+        Assert.True(harness.ViewModel.QueryCommand.CanExecute());
+        Assert.True(harness.ViewModel.ExportCommand.CanExecute());
+    }
+
+    [Fact]
     public void Navigate_to_loads_today_logs()
     {
         var harness = Harness.Create();

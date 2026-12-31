@@ -38,6 +38,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
     private readonly Action _currentChangedHandler;
     private bool _listening;
     private bool _disposed;
+    private int _reloadGeneration;
     private string _currentPassword = "";
     private string _newPassword = "";
     private string _confirmNewPassword = "";
@@ -211,6 +212,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
 
         StopListening();
+        Interlocked.Increment(ref _reloadGeneration);
         _disposed = true;
     }
 
@@ -321,7 +323,7 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
             NewUserName = "";
             NewUserPassword = "";
             SelectedRoleOption = RoleOptions[0];
-            await ReloadAccountsAsync().ConfigureAwait(true);
+            await ReloadAccountsAsync(Interlocked.Increment(ref _reloadGeneration)).ConfigureAwait(true);
             var message = string.IsNullOrWhiteSpace(result.Message) ? "账号已添加。" : result.Message;
             _toasts.Show(message, ToastKind.Success);
         }
@@ -376,11 +378,11 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
             if (!result.Success)
             {
                 ShowAdminError(string.IsNullOrWhiteSpace(result.Message) ? "删除账号失败。" : result.Message);
-                await ReloadAccountsAsync().ConfigureAwait(true);
+                await ReloadAccountsAsync(Interlocked.Increment(ref _reloadGeneration)).ConfigureAwait(true);
                 return;
             }
 
-            await ReloadAccountsAsync().ConfigureAwait(true);
+            await ReloadAccountsAsync(Interlocked.Increment(ref _reloadGeneration)).ConfigureAwait(true);
             var message = string.IsNullOrWhiteSpace(result.Message) ? "账号已删除。" : result.Message;
             _toasts.Show(message, ToastKind.Success);
         }
@@ -525,10 +527,11 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
 
     private async Task RefreshFromAuthAsync()
     {
+        var generation = Interlocked.Increment(ref _reloadGeneration);
         CanManageAccounts = HasManagePermission();
         if (CanManageAccounts)
         {
-            await ReloadAccountsAsync().ConfigureAwait(true);
+            await ReloadAccountsAsync(generation).ConfigureAwait(true);
         }
         else
         {
@@ -539,13 +542,13 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
     }
 
-    private async Task ReloadAccountsAsync()
+    private async Task ReloadAccountsAsync(int generation)
     {
         try
         {
             var selectedName = SelectedAccount?.UserName;
             var accounts = await _auth.ListAccountsAsync().ConfigureAwait(true);
-            if (_disposed)
+            if (!CanApplyReload(generation))
             {
                 return;
             }
@@ -564,12 +567,22 @@ public sealed class AccountManagementViewModel : BindableBase, INavigationAware,
         }
         catch (Exception ex)
         {
+            if (!CanApplyReload(generation))
+            {
+                return;
+            }
+
             Accounts.Clear();
             SelectedAccount = null;
             RaisePropertyChanged(nameof(HasAccounts));
             ShowAdminError("读取账号列表失败：" + ex.Message);
         }
     }
+
+    private bool CanApplyReload(int generation) =>
+        !_disposed
+        && generation == Volatile.Read(ref _reloadGeneration)
+        && HasManagePermission();
 
     private bool HasManagePermission() =>
         _auth.Current?.Role == UserRole.Admin

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using AgingTool.App.Services;
 using AgingTool.App.ViewModels;
 using AgingTool.Shared.Contracts.Aging;
@@ -339,11 +340,30 @@ public class RunMonitorViewModelTests
     [Fact]
     public void Monitor_timer_interval_is_500ms_and_debug_stays_200ms()
     {
+        TimeSpan? monitor = null;
+        TimeSpan? debug = null;
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                monitor = new DispatcherCoordinateRefreshTimer(MotionLimits.MonitorCoordinateRefreshInterval).Interval;
+                debug = new DispatcherCoordinateRefreshTimer().Interval;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(error);
+        Assert.Equal(TimeSpan.FromMilliseconds(500), monitor);
+        Assert.Equal(TimeSpan.FromMilliseconds(200), debug);
         Assert.Equal(TimeSpan.FromMilliseconds(500), MotionLimits.MonitorCoordinateRefreshInterval);
         Assert.Equal(TimeSpan.FromMilliseconds(200), MotionLimits.DebugPollInterval);
-        var shell = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AgingTool.App", "Composition", "AppShellRegistration.cs"));
-        Assert.Contains("MonitorCoordinateRefreshInterval", shell, StringComparison.Ordinal);
-        Assert.Contains("DebugPollInterval", shell, StringComparison.Ordinal);
     }
 
     private static string RepoRoot()

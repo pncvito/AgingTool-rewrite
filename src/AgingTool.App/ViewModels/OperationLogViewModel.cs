@@ -37,7 +37,9 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
     private string _statusText = "";
     private string _emptyText = "没有符合条件的操作日志。";
     private bool _busy;
+    private bool _exclusiveBusy;
     private int _queryGeneration;
+    private int _busyGeneration;
     private int _matchedCount;
 
     public OperationLogViewModel(
@@ -173,7 +175,10 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         IsActive = true;
         RaisePropertyChanged(nameof(IsActive));
         RaiseBusy();
-        _ = QueryAsync();
+        if (!_busy)
+        {
+            _ = QueryAsync();
+        }
     }
 
     public bool IsNavigationTarget(NavigationContext navigationContext) => true;
@@ -200,14 +205,13 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
 
     public async Task QueryAsync()
     {
-        if (_disposed || !_auth.HasPermission(Permission.ViewAuditLog))
+        if (_disposed || _exclusiveBusy || !_auth.HasPermission(Permission.ViewAuditLog))
         {
             return;
         }
 
         var generation = Interlocked.Increment(ref _queryGeneration);
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginBusy();
         try
         {
             var result = await _operationLog.QueryAsync(BuildQuery()).ConfigureAwait(true);
@@ -236,11 +240,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         }
         finally
         {
-            if (generation == Volatile.Read(ref _queryGeneration))
-            {
-                _busy = false;
-                RaiseBusy();
-            }
+            EndBusy(busyOwner);
         }
     }
 
@@ -255,8 +255,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
             return;
         }
 
-        _busy = true;
-        RaiseBusy();
+        var busyOwner = BeginExclusiveBusy();
         try
         {
             var query = BuildQuery();
@@ -281,8 +280,7 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         }
         finally
         {
-            _busy = false;
-            RaiseBusy();
+            EndExclusiveBusy(busyOwner);
         }
     }
 
@@ -360,6 +358,40 @@ public sealed class OperationLogViewModel : BindableBase, INavigationAware, IDis
         {
             // Export already finished; a failed audit write must not hide the CSV result.
         }
+    }
+
+    private int BeginBusy()
+    {
+        _busy = true;
+        RaiseBusy();
+        return Interlocked.Increment(ref _busyGeneration);
+    }
+
+    private void EndBusy(int owner)
+    {
+        if (owner != Volatile.Read(ref _busyGeneration))
+        {
+            return;
+        }
+
+        _busy = false;
+        RaiseBusy();
+    }
+
+    private int BeginExclusiveBusy()
+    {
+        _exclusiveBusy = true;
+        return BeginBusy();
+    }
+
+    private void EndExclusiveBusy(int owner)
+    {
+        if (owner == Volatile.Read(ref _busyGeneration))
+        {
+            _exclusiveBusy = false;
+        }
+
+        EndBusy(owner);
     }
 
     private bool CanRun() => !_disposed && !_busy && _auth.HasPermission(Permission.ViewAuditLog);
